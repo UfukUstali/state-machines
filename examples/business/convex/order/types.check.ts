@@ -46,8 +46,8 @@ export async function writes() {
   await ctx.db.insert("orders", {} as never);
   // @ts-expect-error delete must go through internal purge()
   await ctx.db.delete("orders", orderId);
-  // @ts-expect-error the library's own tables are protected too
-  await ctx.db.insert("machineHistory", {} as never);
+  // @ts-expect-error the payment's timers are its machine's too
+  await ctx.db.patch("orders", orderId, { paymentStateTimers: [] });
   // @ts-expect-error a document's ID isn't an order's
   await payment.send(ctx, documentId, { type: "CANCEL" });
 }

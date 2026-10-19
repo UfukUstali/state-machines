@@ -16,7 +16,7 @@ export async function writes() {
   // @ts-expect-error requeueing by hand: the run belongs to its machine
   await ctx.db.patch("jobs", jobId, { state: { kind: "queued", attempt: 2 } });
   // @ts-expect-error jobs are created by job.create()
-  await ctx.db.insert("jobs", { userId: "ana", prompt: "a cat", state: { kind: "queued", attempt: 1 } });
+  await ctx.db.insert("jobs", { userId: "ana", prompt: "a cat", state: { kind: "queued", attempt: 1 }, stateTimers: [] });
 }
 
 export async function creating() {

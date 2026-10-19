@@ -1,11 +1,13 @@
 // A separate test schema for timer contracts, not a deployed app table.
 import { defineSchema, defineTable, internalMutationGeneric, makeFunctionReference, mutationGeneric } from "convex/server";
 import { v } from "convex/values";
-import { defineMachine, defineMachines, machineTables, deliveryArgs } from "../../../convex/lib/machine";
+import { defineMachine, defineMachines, deliveryArgs, machineTimers } from "../../../convex/lib/machine";
 
 export const probeSchema = defineSchema({
-  ...machineTables,
-  counters: defineTable({ state: v.union(v.object({ kind: v.literal("running"), ticks: v.number() }), v.object({ kind: v.literal("done") })) }),
+  counters: defineTable({
+    state: v.union(v.object({ kind: v.literal("running"), ticks: v.number() }), v.object({ kind: v.literal("done") })),
+    stateTimers: machineTimers,
+  }),
 });
 export const counter = defineMachine(
   probeSchema,

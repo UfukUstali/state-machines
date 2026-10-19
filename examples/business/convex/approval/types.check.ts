@@ -14,7 +14,7 @@ export async function writes() {
   // @ts-expect-error approving by hand: the decision belongs to its machine
   await ctx.db.patch("approvals", approvalId, { state: { kind: "approved", decidedAt: 1 } });
   // @ts-expect-error approvals are created by the review's step
-  await ctx.db.insert("approvals", { documentId, round: 1, approverId: "ana", state: { kind: "pending" } });
+  await ctx.db.insert("approvals", { documentId, round: 1, approverId: "ana", state: { kind: "pending" }, stateTimers: [] });
   // Allowed: both fields drive the join or permissions, but they aren't protected.
   await ctx.db.patch("approvals", approvalId, { round: 2, approverId: "mallory" });
   // @ts-expect-error REQUEST belongs to the review, even create can't send it

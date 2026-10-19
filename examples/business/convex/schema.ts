@@ -1,6 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { machineTables } from "../../../convex/lib/machine";
+import { machineTimers } from "../../../convex/lib/machine";
 import { approvalState, reviewState } from "./approval/states";
 import { jobState } from "./job/states";
 import { fulfillmentState, orderLine, paymentState } from "./order/states";
@@ -9,12 +9,10 @@ import { firstResponseState, lifecycleState, resolutionState } from "./ticket/st
 
 // Five scenarios in one app. Each machine's states are a union from its
 // scenario's states.ts, on `state`, or on `<name>State` when a row holds
-// several machines. Nothing else about a machine is on the row: its timers
-// and history are the library's two tables, spread in first. Everything else
-// here is app data.
+// several machines. A machine with timers keeps them beside its state, in
+// `stateTimers` or `<name>StateTimers`, and the machines' history is in the
+// machineHistory component (convex.config.ts). Everything else here is app data.
 export default defineSchema({
-  ...machineTables,
-
   // ------------------------------------------------ 1. E-commerce order
   products: defineTable({
     name: v.string(),
@@ -28,6 +26,7 @@ export default defineSchema({
     lines: v.array(orderLine),
     total: v.number(),
     paymentState,
+    paymentStateTimers: machineTimers,
     fulfillmentState,
   })
     .index("by_customer", ["customerId"])
@@ -40,6 +39,7 @@ export default defineSchema({
     // move it. The write guard doesn't cover a plain field (writeGuard.test.ts).
     plan,
     state: subscriptionState,
+    stateTimers: machineTimers,
     // When the newest provider event applied so far happened. Webhooks can
     // arrive out of order; an older one is refused by a guard.
     providerEventAt: v.number(),
@@ -73,6 +73,7 @@ export default defineSchema({
     // effect, and what the `approver` role checks.
     approverId: v.string(),
     state: approvalState,
+    stateTimers: machineTimers,
   })
     .index("by_document_round", ["documentId", "round"])
     // "What's waiting for me".
@@ -85,8 +86,11 @@ export default defineSchema({
     subject: v.string(),
     priority: v.union(v.literal("normal"), v.literal("urgent")),
     lifecycleState,
+    lifecycleStateTimers: machineTimers,
     firstResponseState,
+    firstResponseStateTimers: machineTimers,
     resolutionState,
+    resolutionStateTimers: machineTimers,
   }).index("by_lifecycle", ["lifecycleState.kind"]),
 
   // ------------------------------------------------ 5. AI generation jobs
@@ -94,6 +98,7 @@ export default defineSchema({
     userId: v.string(),
     prompt: v.string(),
     state: jobState,
+    stateTimers: machineTimers,
   })
     // A user's running jobs, for the concurrency guard; queued ones, oldest first.
     .index("by_user_state", ["userId", "state.kind"])

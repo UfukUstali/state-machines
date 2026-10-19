@@ -13,13 +13,23 @@ import { fulfillment } from "./order/fulfillment";
 import { payment, WINDOW_MS } from "./order/payment";
 import { subscription } from "./subscription/subscription";
 import { firstResponse, lifecycle, resolution } from "./ticket/ticket";
-import { advance, created, errorOf, historyOf, initConvexTest, modules, orderSetup, timersOf } from "./test.setup";
+import { advance, created, errorOf, historyOf, initConvexTest, modules, orderSetup, timersOf, withHistory, type Test } from "./test.setup";
 
 // Links between machines. The catalog checks link names and sender roles
 // when it loads; a link's target IDs are checked at runtime (approval.test.ts).
 // Under `ignore`, a receiver's refusal leaves the sender's step standing and
 // is recorded in its history. A receiver's bug fails the sender either way.
 const all = [payment, fulfillment, subscription, review, approval, lifecycle, firstResponse, resolution, job];
+
+// What a failed step must leave as it was: the row, its machines' timers
+// (on the row too), and their history.
+const snapshot = async (t: Test, table: "orders" | "tickets", id: string, names: string[]) => ({
+  row: await t.run((ctx) => ctx.db.get(table, id as never)),
+  timers: await Promise.all(names.map((name) => timersOf(t, name, id))),
+  history: await Promise.all(names.map((name) => historyOf(t, name, id))),
+});
+const orderMachines = ["payment", "fulfillment"];
+const ticketMachines = ["lifecycle", "firstResponse", "resolution"];
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -79,11 +89,7 @@ test("timer expiry ignores a refusing fulfillment, while manual cancellation rol
 
 test("an ignored receiver's bug fails expiry, preserving stock, state, history and the pending timer until rearmed", async () => {
   const s = await orderSetup();
-  const before = await s.t.run(async (ctx) => ({
-    row: await ctx.db.get("orders", s.id),
-    history: await ctx.db.query("machineHistory").collect(),
-    timers: await ctx.db.query("machineTimers").collect(),
-  }));
+  const before = await snapshot(s.t, "orders", s.id, orderMachines);
   const broken = vi.spyOn(codeOf(fulfillment).effects, "cancel").mockImplementation(async (ctx) => {
     await ctx.db.insert("notifications", { to: "operator", text: "Receiver wrote" });
     await ctx.scheduler.runAfter(0, internal.machines.pruneHistory, { before: 0 });
@@ -91,15 +97,13 @@ test("an ignored receiver's bug fails expiry, preserving stock, state, history a
   });
   await advance(s.t, WINDOW_MS + 1_000);
   expect(await s.t.run((ctx) => ctx.db.get("products", s.productId))).toMatchObject({ stock: 4 });
-  expect(await s.t.run((ctx) => ctx.db.get("orders", s.id))).toEqual(before.row);
+  expect(await snapshot(s.t, "orders", s.id, orderMachines)).toEqual(before);
   expect(await s.t.run((ctx) => ctx.db.query("notifications").collect())).toEqual([]);
   const jobs = await s.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
   expect(jobs).toHaveLength(1);
   expect(jobs[0].state.kind).toBe("failed");
   expect(jobs).not.toContainEqual(expect.objectContaining({ name: "machines:pruneHistory" }));
-  expect(await s.t.run((ctx) => ctx.db.query("machineHistory").collect())).toEqual(before.history);
-  expect(await s.t.run((ctx) => ctx.db.query("machineTimers").collect())).toEqual(before.timers);
-  expect(await s.t.mutation(internal.machines.overdueTimers, {})).toMatchObject([{ machine: "payment", event: "NEVER_PAID", jobState: "failed" }]);
+  expect(await s.t.mutation(internal.machines.failedTimers, {})).toEqual([{ machine: "payment", id: s.id, event: "NEVER_PAID", dueAt: expect.any(Number) }]);
   broken.mockRestore();
   await s.t.mutation(internal.machines.rearmTimer, { machine: "payment", id: s.id, event: "NEVER_PAID" });
   await advance(s.t, 1_000);
@@ -116,19 +120,13 @@ test("SOLVE fails when an ignored SLA receiver has a bug, undoing even the earli
   const cara = t.withIdentity({ subject: "cara" });
   const agent = t.withIdentity({ subject: "alex", roles: ["agent"] });
   const id = await created(cara.mutation(api.ticket.tickets.open, { subject: "Billing", priority: "urgent" }));
-  const before = await t.run(async (ctx) => ({
-    row: await ctx.db.get("tickets", id),
-    history: await ctx.db.query("machineHistory").collect(),
-    timers: await ctx.db.query("machineTimers").collect(),
-  }));
+  const before = await snapshot(t, "tickets", id, ticketMachines);
   const broken = vi.spyOn(codeOf(resolution).effects, "meet").mockImplementation(async (ctx) => {
     await ctx.db.insert("notifications", { to: "operator", text: "SLA wrote" });
     throw new Error("SLA receiver bug");
   });
   expect(await errorOf(agent.mutation(api.ticket.tickets.agent, { ticketId: id, event: { type: "SOLVE" } }))).toContain("SLA receiver bug");
-  expect(await t.run((ctx) => ctx.db.get("tickets", id))).toEqual(before.row);
-  expect(await t.run((ctx) => ctx.db.query("machineTimers").collect())).toEqual(before.timers);
-  expect(await t.run((ctx) => ctx.db.query("machineHistory").collect())).toEqual(before.history);
+  expect(await snapshot(t, "tickets", id, ticketMachines)).toEqual(before);
   expect(await t.run((ctx) => ctx.db.query("notifications").collect())).toEqual([]);
   broken.mockRestore();
   expect(await agent.mutation(api.ticket.tickets.agent, { ticketId: id, event: { type: "SOLVE" } })).toMatchObject({
@@ -165,40 +163,30 @@ for (const code of ["LINK_DEPTH", "LINK_BUDGET"])
     const cara = t.withIdentity({ subject: "cara" });
     const agent = t.withIdentity({ subject: "alex", roles: ["agent"] });
     const id = await created(cara.mutation(api.ticket.tickets.open, { subject: "Billing", priority: "urgent" }));
-    const before = await t.run(async (ctx) => ({
-      row: await ctx.db.get("tickets", id),
-      history: await ctx.db.query("machineHistory").collect(),
-      timers: await ctx.db.query("machineTimers").collect(),
-    }));
+    const before = await snapshot(t, "tickets", id, ticketMachines);
     // Inject the library's structured error at the real receiver boundary.
     // The root suite covers reaching the actual depth and budget limits.
     vi.spyOn(codeOf(resolution).effects, "meet").mockRejectedValue(new ConvexError({ code, message: "Injected receiver limit" }));
     expect(await errorOf(agent.mutation(api.ticket.tickets.agent, { ticketId: id, event: { type: "SOLVE" } }))).toMatchObject({ code });
-    expect(
-      await t.run(async (ctx) => ({
-        row: await ctx.db.get("tickets", id),
-        history: await ctx.db.query("machineHistory").collect(),
-        timers: await ctx.db.query("machineTimers").collect(),
-      })),
-    ).toEqual(before);
+    expect(await snapshot(t, "tickets", id, ticketMachines)).toEqual(before);
   });
 
 test("a failed rollback below a timer's isolated receiver leaves only the timer sender committed", async () => {
-  const t = convexTest(isolationSchema, modules);
+  const t = withHistory(convexTest(isolationSchema, modules));
   await t.mutation(makeFunctionReference<"mutation">("isolationProbe.fixture:create"), {});
   vi.advanceTimersByTime(2_000);
   await t.finishInProgressScheduledFunctions();
-  expect(await t.run((ctx) => ctx.db.query("sources").unique())).toMatchObject({ state: { kind: "done" } });
+  const source = await t.run((ctx) => ctx.db.query("sources").unique());
+  expect(source).toMatchObject({ state: { kind: "done" }, stateTimers: [] });
   expect(await t.run((ctx) => ctx.db.query("receivers").unique())).toMatchObject({ state: { kind: "running" } });
   expect((await t.run((ctx) => ctx.db.query("notes").collect())).map((row) => row.text)).toEqual(["source"]);
-  expect(await t.run((ctx) => ctx.db.query("machineTimers").collect())).toEqual([]);
-  expect(await t.run((ctx) => ctx.db.query("machineHistory").collect())).toContainEqual(
-    expect.objectContaining({ machine: "source", kind: "ignored", reasons: [expect.stringContaining("source refused it")] }),
+  expect(await historyOf(t, "source", source!._id)).toContainEqual(
+    expect.objectContaining({ kind: "ignored", reasons: [expect.stringContaining("source refused it")] }),
   );
 });
 
 test("send reports the source's final state after an ignored receiver links back", async () => {
-  const t = convexTest(isolationSchema, modules);
+  const t = withHistory(convexTest(isolationSchema, modules));
   await t.mutation(makeFunctionReference<"mutation">("isolationProbe.fixture:create"), {});
   expect(await t.mutation(makeFunctionReference<"mutation">("isolationProbe.fixture:go"), {})).toEqual({
     status: "done",

@@ -117,13 +117,18 @@ describe("the join", () => {
 
   test("a close-round receiver bug fails the rejection and undoes earlier successful fan-out deliveries", async () => {
     const s = await setup();
-    const before = await s.t.run(async (ctx) => ({
-      document: await ctx.db.get("documents", s.documentId),
-      approvals: await ctx.db.query("approvals").collect(),
-      timers: await ctx.db.query("machineTimers").collect(),
-      history: await ctx.db.query("machineHistory").collect(),
-      notifications: await ctx.db.query("notifications").collect(),
-    }));
+    // Everything the rejection could write: the rows (each approval's timer is
+    // on its row), their history, and notifications.
+    const snapshot = async () => {
+      const approvals = await s.t.run((ctx) => ctx.db.query("approvals").collect());
+      return {
+        document: await s.document(),
+        approvals,
+        history: [await historyOf(s.t, "review", s.documentId), ...(await Promise.all(approvals.map((row) => historyOf(s.t, "approval", row._id))))],
+        notifications: await s.t.run((ctx) => ctx.db.query("notifications").collect()),
+      };
+    };
+    const before = await snapshot();
     const close = codeOf(approval).effects.close;
     const broken = vi.spyOn(codeOf(approval).effects, "close").mockImplementation(async (ctx, args) => {
       if (args.row.approverId === "cat") {
@@ -133,15 +138,7 @@ describe("the join", () => {
       return close(ctx, args);
     });
     expect(await errorOf(s.reject("ben", "Needs work"))).toContain("Close-round receiver bug");
-    expect(
-      await s.t.run(async (ctx) => ({
-        document: await ctx.db.get("documents", s.documentId),
-        approvals: await ctx.db.query("approvals").collect(),
-        timers: await ctx.db.query("machineTimers").collect(),
-        history: await ctx.db.query("machineHistory").collect(),
-        notifications: await ctx.db.query("notifications").collect(),
-      })),
-    ).toEqual(before);
+    expect(await snapshot()).toEqual(before);
     broken.mockRestore();
     expect(await s.reject("ben", "Needs work")).toMatchObject({ status: "done", to: "rejected" });
     expect((await s.approvals()).map((row) => row.state.kind)).toEqual(["cancelled", "rejected", "cancelled"]);

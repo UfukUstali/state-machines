@@ -40,7 +40,7 @@ export async function bookingShortcuts(slotId: Id<"slots">) {
   // @ts-expect-error offering a place by writing the state
   await ctx.db.patch("bookings", bookingId, { state: { kind: "offered", offeredAt: 0 } });
   // @ts-expect-error a machine owns inserts too
-  await ctx.db.insert("bookings", { slotId, customer: "Mia", state: { kind: "held" } });
+  await ctx.db.insert("bookings", { slotId, customer: "Mia", state: { kind: "held" }, stateTimers: [] });
   // @ts-expect-error a birth takes an event, not an initial state
   await booking.create(ctx, { slotId, customer: "Mia", state: { kind: "held" } }, { type: "REQUEST" });
   // @ts-expect-error every birth needs its start event
@@ -56,8 +56,8 @@ export async function bookingShortcuts(slotId: Id<"slots">) {
   await booking.send(ctx, bookingId, { type: "CANCEL" }, { requestId: "retry" });
   // @ts-expect-error use internal purge(), which cancels timers and records deletion
   await ctx.db.delete("bookings", bookingId);
-  // @ts-expect-error the library alone writes its bookkeeping
-  await ctx.db.patch("machineTimers", "" as Id<"machineTimers">, { dueAt: 0 });
+  // @ts-expect-error a booking's timers belong to the booking machine, like its state
+  await ctx.db.patch("bookings", bookingId, { stateTimers: [] });
   await ctx.db.patch("bookings", bookingId, { customer: "Mia Lee" });
 }
 
@@ -217,7 +217,7 @@ export const nestedFunctions: Effect<typeof booking, "cancel"> = async (effectCt
 // Operators need the internal brand. The casted fixture checks the runtime too.
 export async function publicOperatorsRefused() {
   // @ts-expect-error operators require the catalog's internal brand
-  await machines.overdueTimers(ctx, {});
+  await machines.failedTimers(ctx, {});
   // @ts-expect-error operators require the catalog's internal brand
   await machines.pruneHistory(ctx, { before: 0 });
   // @ts-expect-error operators require the catalog's internal brand

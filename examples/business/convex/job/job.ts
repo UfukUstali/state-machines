@@ -31,7 +31,8 @@ export const job = defineMachine(
   {
     name: "job",
     table: "jobs",
-    // No job-history reader: keep diagnostics, skip every heartbeat step.
+    // No job-history reader, and a row per heartbeat: record nothing. A
+    // refused timer goes to the logs instead.
     history: false,
     callers: { owner: "Only the job's owner can do that." },
     events: {

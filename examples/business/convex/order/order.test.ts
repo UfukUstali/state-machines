@@ -8,7 +8,7 @@ import { payment, WINDOW_MS } from "./payment";
 
 // Scenario 1: an order with two machines on one row, a free cancellation
 // window, and stock shared by every order. On convex-test, with the real
-// scheduler (fake time), the provider's actions and the library's tables.
+// scheduler (fake time), the provider's actions and the history component.
 
 type PaymentEvent = (typeof internal.order.orders.providerEvent)["_args"]["event"];
 type FulfillEvent = (typeof api.order.orders.fulfill)["_args"]["event"];
@@ -281,8 +281,9 @@ describe("birth is one transaction", () => {
     });
     expect(await t.stock(t.mug)).toBe(5);
     expect(await t.t.run((ctx) => ctx.db.query("orders").collect())).toEqual([]);
-    expect(await t.t.run((ctx) => ctx.db.query("machineTimers").collect())).toEqual([]);
-    expect(await t.t.run((ctx) => ctx.db.query("machineHistory").collect())).toEqual([]);
+    // No timer was armed, and nothing was recorded: pruning all history finds no row.
+    expect(await t.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).toEqual([]);
+    expect(await t.t.mutation(internal.machines.pruneHistory, { before: Date.now() + 1_000 })).toEqual({ deleted: 0, more: false });
   });
 
   test("stock writes before a later line fails roll back with the birth", async () => {

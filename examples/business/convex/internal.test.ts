@@ -1,11 +1,11 @@
 import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { internal } from "./_generated/api";
+import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { machines } from "./machines";
 import { probeSchema } from "./timerProbe.fixture";
-import { errorOf, historyOf, modules, orderSetup } from "./test.setup";
+import { errorOf, historyOf, modules, orderSetup, withHistory } from "./test.setup";
 
 // Server events and operator handlers. Both need the ctx of the catalog's
 // internalMutation, however a public mutation reaches them. Pruning history
@@ -29,7 +29,7 @@ test("the internal brand survives destructuring and never bypasses the customer'
 });
 
 test("server start events also require the internal brand", async () => {
-  const t = convexTest(probeSchema, modules);
+  const t = withHistory(convexTest(probeSchema, modules));
   const publicCreate = makeFunctionReference<"mutation", {}>("timerProbe.fixture:publicCreate");
   const create = makeFunctionReference<"mutation", {}, { status: "done"; id: string }>("timerProbe.fixture:create");
   const purge = makeFunctionReference<"mutation", { id: string }>("timerProbe.fixture:purge");
@@ -42,7 +42,7 @@ test("server start events also require the internal brand", async () => {
 test("all operator handlers reject an unbranded caller at runtime", async () => {
   const s = await orderSetup();
   for (const call of [
-    () => s.t.run((ctx) => machines.overdueTimers(ctx as never, {})),
+    () => s.t.run((ctx) => machines.failedTimers(ctx as never, {})),
     () => s.t.run((ctx) => machines.rearmTimer(ctx as never, { machine: "payment", id: s.id, event: "NEVER_PAID" })),
     () => s.t.run((ctx) => machines.pruneHistory(ctx as never, { before: Date.now() })),
     () => s.t.run((ctx) => machines.deliver(ctx as never, { machine: "payment", id: s.id, event: "NEVER_PAID", dueAt: Date.now() })),
@@ -54,19 +54,8 @@ test("bounded history pruning leaves the independent provider inbox intact", asy
   const s = await orderSetup();
   await s.t.mutation(internal.order.orders.providerEvent, { orderId: s.id, eventId: "auth", event: { type: "AUTHORISED", authorisationId: "a1" } });
   // More than a batch: pruning must stay bounded and tell the operator to continue.
-  await s.t.run(async (ctx) => {
-    for (let i = 0; i < 501; i++)
-      await ctx.db.insert("machineHistory", {
-        machine: "payment",
-        subject: s.id,
-        kind: "step",
-        event: "PROBE",
-        from: "awaiting",
-        to: "awaiting",
-        by: "server",
-        reasons: [],
-      });
-  });
+  const fact = { machine: "payment", subject: s.id, kind: "step" as const, event: "PROBE", from: "awaiting", to: "awaiting", by: "server", reasons: [] };
+  await s.t.run((ctx) => ctx.runMutation(components.machineHistory.lib.record, { facts: Array.from({ length: 501 }, () => fact) }));
   const before = Date.now() + 1_000;
   const pruned = await s.t.mutation(internal.machines.pruneHistory, { before });
   expect(pruned).toEqual({ deleted: 500, more: true });

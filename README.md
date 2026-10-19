@@ -2,7 +2,7 @@
 
 Write your app's lifecycles (an order, a build, a booking) as state machines that run inside your own Convex mutations. The rules are plain data, so the diagram is drawn from the same rules the code runs and can't drift from it. The state is a typed field on your own row, so you query it like any other field.
 
-It's experimental: not on npm yet, and not used in production. The library is `convex/lib/machine.ts` and `convex/lib/mermaid.ts`, and the rest of `convex/` is an example app built on it.
+It's experimental: not on npm yet, and not used in production. The library is `convex/lib/machine.ts` and `convex/lib/mermaid.ts`, with a small `machineHistory` component in `convex/lib/history/`. The rest of `convex/` is an example app built on it.
 
 ## Why
 
@@ -50,9 +50,8 @@ export const versionState = v.union(
 
 // convex/schema.ts
 export default defineSchema({
-  ...machineTables, // the library's timers and history
   projects: defineTable({ accountId: v.id("accounts"), name: v.string(), nextNumber: v.number(), state: projectState }),
-  versions: defineTable({ projectId: v.id("projects"), /* ... */ state: versionState })
+  versions: defineTable({ projectId: v.id("projects"), /* ... */ state: versionState, stateTimers: machineTimers }) // its timers, beside its state
     .index("by_project_state", ["projectId", "state.kind", "number"]),
 });
 ```
@@ -99,11 +98,20 @@ export const version = defineMachine(schema, {
 
 ### 3. Wiring it up
 
-Every machine goes in one catalog, which checks them together when the app loads and makes the app's mutation builders.
+Install the history component, then put every machine in one catalog, which checks them together when the app loads and makes the app's mutation builders.
 
 ```ts
+// convex/convex.config.ts
+const app = defineApp();
+app.use(machineHistory); // from ./lib/history/convex.config
+export default app;
+
 // convex/machines.ts
-export const machines: Machines<typeof schema> = defineMachines(schema, [project, version], { mutation, internalMutation, deliver: internal.machines.deliver });
+export const machines: Machines<typeof schema> = defineMachines(schema, [project, version], {
+  ...{ mutation, internalMutation }, // Convex's raw builders
+  deliver: internal.machines.deliver,
+  history: components.machineHistory,
+});
 export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver }); // timers and links
 
 // convex/functions.ts: what app code imports instead of ./_generated/server
@@ -164,8 +172,8 @@ stateDiagram-v2
 - **Effects** return the whole next state, typed as the state the transition enters. They can write your tables (the refund), never a machine's state.
 - **A row is born by an event.** `create(ctx, fields, event)` runs the `start` transition. A transition can also `creates` rows of another machine, as a project's BUILD creates a version.
 - **Links** tell another machine about a step, once it's saved. `rollback` means both steps happen or neither does. `ignore` means a refusal over there doesn't undo this step, and history records why. A bug over there fails this step either way, so it gets retried once it's fixed.
-- **Timers** are events the clock sends: `after` a delay, or `at` a time in the state's data. Leaving a state cancels them. A timer whose step throws stays pending, and `overdueTimers` and `rearmTimer` are there for an operator.
-- **History** is a row per step in `machineHistory`. Turn it off per machine with `history: false`.
+- **Timers** are events the clock sends: `after` a delay, or `at` a time in the state's data. A machine with timers keeps them on its row, in `stateTimers` beside its state: each one's event, due time and scheduled job. Leaving a state cancels them. A timer whose step throws stays pending, and `failedTimers` and `rearmTimer` are there for an operator.
+- **History** is a fact per step, kept by the `machineHistory` component and read with `machine.history(ctx, id, { paginationOpts })`. Each step makes one call to it. Turn it off per machine with `history: false`: then nothing is recorded, the machine never calls the component, and its refusals go to the logs.
 - **Deleting** a row is a transition into a final state. `purge` is for operators, and `ctx.db.delete` on a machine's table is refused.
 - **The write guard.** The app's builders give a `ctx.db` that can't write a machine's state: a type error, an error at runtime, and a lint rule for casts. `server` events and `purge` need the `internalMutation` builder's ctx.
 
@@ -184,10 +192,11 @@ stateDiagram-v2
 await project.create(ctx, fields, event)     // done { id, from: "start", to } or rejected { code, reasons }
 await project.send(ctx, id, event)           // done { from, to, created } or rejected { code, reasons }
 await project.inspect(ctx, id, eventsToTry?) // { kind, events this caller may send, timers }, or null
-await project.purge(ctx, id, { force? })     // internal ctx only: deletes a row in a final state, and its timers
+await project.purge(ctx, id, { force? })     // internal ctx only: deletes a row in a final state, and cancels its timers
+await project.history(ctx, id, { paginationOpts, order? }) // its history, oldest first, from the component
 project.events.owner, project.startEvents.owner // validators for an endpoint's args
 project.results.send                         // validators for its `returns`: create, send and inspect
-machines.overdueTimers(ctx), machines.rearmTimer(ctx, { machine, id, event }), machines.pruneHistory(ctx, { before }) // internal ctx only
+machines.failedTimers(ctx), machines.rearmTimer(ctx, { machine, id, event }), machines.pruneHistory(ctx, { before }) // internal ctx only
 // Refusals: NOT_ALLOWED, NOT_ACCEPTED, GUARD_BLOCKED. Thrown: ConvexError({ code, message }). A wiring mistake throws when the app loads.
 ```
 
@@ -225,6 +234,8 @@ machines.overdueTimers(ctx), machines.rearmTimer(ctx, { machine, id, event }), m
 convex/
   lib/machine.ts        the library
   lib/mermaid.ts        the diagrams, from the machines
+  lib/history/          the machineHistory component
+  convex.config.ts      installs it
   states.ts, schema.ts  the example's states and schema
   project.ts, version.ts  its two machines
   machines.ts           the catalog, the delivery mutation, and the operator's functions

@@ -4,8 +4,9 @@ import { v, type Infer } from "convex/values";
 // suspend it from any state, and lifting the suspension returns it to the
 // state it was in (XState's history state). Here that's data: `suspended`
 // keeps the state it interrupted, so these are declared once and used twice.
-// The link's 15 minutes are the machine's timer, in the library's
-// machineTimers table, so a state is the same value wherever it's kept.
+// The link's 15 minutes are the machine's timer, beside the state in
+// `stateTimers` (`onboardingStateTimers` on members), so a state is the same
+// value wherever it's kept.
 
 const emailUnverified = v.object({
   kind: v.literal("email_unverified"),

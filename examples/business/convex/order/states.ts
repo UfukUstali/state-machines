@@ -2,9 +2,9 @@ import { v } from "convex/values";
 
 // An order's two machines, as two unions on the same row: `paymentState` and
 // `fulfillmentState`. They move on their own, and each member holds only that
-// state's data. The timers' bookkeeping is in the library's machineTimers
-// table, not here. The order's lines and total are plain app data next to
-// them, and stock is plain app data on `products`.
+// state's data. The payment's timers sit beside it on the row, in
+// `paymentStateTimers` (schema.ts). The order's lines and total are plain app
+// data next to them, and stock is plain app data on `products`.
 
 // The money. The provider reports every step after `awaiting`, apart from
 // the two timers and the customer's cancel.

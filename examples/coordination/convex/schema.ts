@@ -1,6 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { machineTables } from "../../../convex/lib/machine";
+import { machineTimers } from "../../../convex/lib/machine";
 import { bookingState } from "./booking/states";
 import { deliveryState } from "./dispatch/states";
 import { accessState, kycState, onboardingState } from "./kyc/states";
@@ -9,12 +9,11 @@ import { postState, revisionState } from "./publishing/states";
 
 // Five scenarios, one app. Each machine's states are a union tagged with
 // `kind`, on its table's `state` field (each scenario's states.ts), or on
-// `<name>State` when a row holds two machines. Nothing else about a machine
-// is on the row: its timers and history are the library's two tables, spread
-// in first. Everything else is plain app data.
+// `<name>State` when a row holds two machines. A machine with timers keeps
+// them beside its state, in `stateTimers` (or `<name>StateTimers`), which only
+// the library writes. History is the machineHistory component's
+// (convex.config.ts). Everything else is plain app data.
 export default defineSchema({
-  ...machineTables,
-
   // ------------------------------------------------------------ 1. Booking
   slots: defineTable({
     label: v.string(),
@@ -27,6 +26,7 @@ export default defineSchema({
     // The identity's subject: the `customer` role checks it.
     customer: v.string(),
     state: bookingState,
+    stateTimers: machineTimers,
   })
     // Places taken are a count over this, per state. The line is the
     // waitlisted range, in joinedAt order (missing in every other state).
@@ -38,6 +38,7 @@ export default defineSchema({
     minPlayers: v.number(),
     maxPlayers: v.number(),
     state: matchState,
+    stateTimers: machineTimers,
   }),
   players: defineTable({
     matchId: v.id("matches"),
@@ -62,6 +63,7 @@ export default defineSchema({
     title: v.string(),
     body: v.string(),
     state: revisionState,
+    stateTimers: machineTimers,
   })
     .index("by_post", ["postId", "number"])
     .index("by_post_state", ["postId", "state.kind"]),
@@ -74,6 +76,7 @@ export default defineSchema({
     // needs the subject stored here.
     subject: v.string(),
     state: kycState,
+    stateTimers: machineTimers,
   })
     .index("by_email", ["email"])
     // The identity provider's webhook names the inquiry, not the user. While
@@ -81,10 +84,12 @@ export default defineSchema({
     .index("by_inquiry", ["state.inquiryId"])
     .index("by_resumed_inquiry", ["state.resume.inquiryId"]),
   // The same, as two machines on one row (kyc/parallel.ts), to compare.
+  // Only onboarding has a timer, so only it has a timer field.
   members: defineTable({
     email: v.string(),
     subject: v.string(),
     onboardingState,
+    onboardingStateTimers: machineTimers,
     accessState,
   }).index("by_inquiry", ["onboardingState.inquiryId"]),
   // The provider's webhook deliveries seen, by its own event ID, so a
@@ -100,6 +105,7 @@ export default defineSchema({
   deliveries: defineTable({
     order: v.string(),
     state: deliveryState,
+    stateTimers: machineTimers,
   }).index("by_state_driver", ["state.kind", "state.driver"]),
   // The driver's live position, one row per delivery on the road, so a ping
   // every few seconds never touches the delivery row the machine and its

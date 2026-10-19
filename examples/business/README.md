@@ -1,6 +1,6 @@
 # Business workflows
 
-A Convex app with five business workflows, built from nine state machines on the library at the repo root (`../../convex/lib/machine.ts`). Each machine owns one field on its table, a union of its states, and the library keeps timers and history in its own two tables. App code writes through the guarded builders in `convex/functions.ts`, so it can only change a machine's state by sending it an event. Diagrams of every machine, generated from their definitions, are in [docs/diagrams.md](docs/diagrams.md).
+A Convex app with five business workflows, built from nine state machines on the library at the repo root (`../../convex/lib/machine.ts`). Each machine owns one field on its table, a union of its states. A machine with timers keeps them beside it on the row, and the library's `machineHistory` component keeps every machine's history. App code writes through the guarded builders in `convex/functions.ts`, so it can only change a machine's state by sending it an event. Diagrams of every machine, generated from their definitions, are in [docs/diagrams.md](docs/diagrams.md).
 
 ## Running it
 
@@ -59,14 +59,15 @@ Files: `convex/ticket/`: `states.ts`, `ticket.ts`, the endpoints in `tickets.ts`
 
 One machine, `job`, on `jobs.state`, for a queue that workers outside Convex drain. A worker claims a queued job (a server START, guarded so a user has at most 3 running), sends heartbeats, and reports success or failure. Each heartbeat stays put and moves the `deadline` field, and the STALLED timer at that field moves with it. A failure or a stall retries after 1, 4 and 16 seconds, and the fourth is final. Every report carries its run's `attempt`, so a worker that lost its job can't touch the next run. The owner can cancel until it finishes.
 
-It shows server events from internal endpoints, a guard that counts other rows in the same transaction, a timer that moves with a field, a timer whose event picks between alternatives, and `history: false`, so heartbeats don't fill the history table.
+It shows server events from internal endpoints, a guard that counts other rows in the same transaction, a timer that moves with a field, a timer whose event picks between alternatives, and `history: false`, so heartbeats don't fill the history. It records nothing, and a refused timer goes to the logs.
 
 Files: `convex/job/`: `states.ts`, `job.ts`, the endpoints in `jobs.ts`, `job.test.ts` and `types.check.ts`.
 
 ## Shared files
 
-- `convex/schema.ts`: every table, plus the library's `machineTables`.
-- `convex/machines.ts`: the catalog of all nine machines, the delivery mutation for timers, and the operators' internal mutations (`overdueTimers`, `rearmTimer`, `pruneHistory`).
+- `convex/convex.config.ts`: installs the `machineHistory` component from the repo root.
+- `convex/schema.ts`: every table, with a timers field (`stateTimers` or `<name>StateTimers`) beside each state field whose machine has timers.
+- `convex/machines.ts`: the catalog of all nine machines, the delivery mutation for timers, and the operators' internal mutations (`failedTimers`, `rearmTimer`, `pruneHistory`).
 - `convex/functions.ts`: the guarded `mutation` and `internalMutation` the app uses.
 - `convex/lib/`: `auth.ts` (roles from the signed-in identity) and `webhooks.ts` (the provider inbox).
 - Tests that cover several scenarios: `links.test.ts`, `transactions.test.ts`, `internal.test.ts`, `timers.test.ts`, `definitions.test.ts`, `inspect.test.ts` and `writeGuard.test.ts`, with their fixtures in `*.fixture.ts`. Each scenario's `types.check.ts`, and `catalog.types.check.ts`, are compile-time checks that only the typecheck runs.

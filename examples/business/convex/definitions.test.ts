@@ -1,7 +1,8 @@
 import { defineSchema, defineTable, internalMutationGeneric, makeFunctionReference, mutationGeneric, type FunctionReference } from "convex/server";
 import { v } from "convex/values";
 import { expect, test } from "vitest";
-import { defineMachine, defineMachines, machineTables } from "../../../convex/lib/machine";
+import { defineMachine, defineMachines, machineTimers } from "../../../convex/lib/machine";
+import { components } from "./_generated/api";
 import { probeSchema } from "./timerProbe.fixture";
 
 // What defineMachine and defineMachines refuse when they load. The types
@@ -64,7 +65,7 @@ test("definitions refuse self re-entry, machine payloads, empty on or transition
 
 test("the catalog accepts rollback below an isolated timer receiver", () => {
   const state = v.union(v.object({ kind: v.literal("running") }), v.object({ kind: v.literal("done") }));
-  const schema = defineSchema({ ...machineTables, sources: defineTable({ state }), receivers: defineTable({ state }) });
+  const schema = defineSchema({ sources: defineTable({ state, stateTimers: machineTimers }), receivers: defineTable({ state }) });
   const source = defineMachine(
     schema,
     {
@@ -100,6 +101,6 @@ test("the catalog accepts rollback below an isolated timer receiver", () => {
     { links: { "source.BACK": () => [] } },
   );
   const deliver = makeFunctionReference<"mutation">("timerProbe.fixture:fire") as unknown as FunctionReference<"mutation", "internal">;
-  const builders = { mutation: mutationGeneric, internalMutation: internalMutationGeneric, deliver };
+  const builders = { mutation: mutationGeneric, internalMutation: internalMutationGeneric, deliver, history: components.machineHistory };
   expect(() => defineMachines(schema, [source, receiver], builders)).not.toThrow();
 });

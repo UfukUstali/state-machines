@@ -3,8 +3,8 @@ import { v } from "convex/values";
 // A booking for one place in a time slot. Holding a place, paying and turning
 // up are one machine, and so is waiting for a place: a waitlisted booking
 // becomes an ordinary one once it's offered a place and pays. The hold's and
-// the offer's timers are the machine's (booking.ts), in the library's
-// machineTimers table, so neither state carries one.
+// the offer's timers are the machine's (booking.ts), beside the state in
+// `stateTimers`, so neither state carries one.
 //
 // There's no `requested` state: a booking is born by REQUEST, held or
 // waitlisted by the start's guards.

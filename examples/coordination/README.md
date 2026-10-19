@@ -18,8 +18,9 @@ npm run dev            # the same, watching
 
 Shared files:
 
-- `convex/schema.ts`: every scenario's tables, with the library's `machineTables` spread in.
-- `convex/machines.ts`: the catalog, and the internal `deliver`, `rearmTimer`, `overdueTimers` and `pruneHistory` mutations.
+- `convex/schema.ts`: every scenario's tables. A machine with timers keeps them beside its state, in `stateTimers` (`onboardingStateTimers` for `onboardingState`).
+- `convex/convex.config.ts`: installs the library's `machineHistory` component (`convex/lib/history/` at the repo root), which keeps every machine's history.
+- `convex/machines.ts`: the catalog, and the internal `deliver`, `rearmTimer`, `failedTimers` and `pruneHistory` mutations.
 - `convex/functions.ts`: the guarded `mutation` and `internalMutation` builders, which refuse a direct write to a machine's state.
 - `convex/scenarios.check.ts`: compile-time probes. `convex/writes.fixture.ts`: the same mistakes at runtime, with casts.
 - `convex/library-rules.test.ts`: the library's timer and definition rules, on a schema of their own.
@@ -49,7 +50,7 @@ Files: `convex/lobby/` (`states.ts`, `match.ts`, `player.ts`, `functions.ts`, `l
 
 A post (the parent) and its revisions. The post is `draft`, `published` with its live revision, `unpublished` or `archived`. A revision goes `draft`, `in_review`, then `published` straight away or `scheduled` days ahead, and later `superseded`. Its author can discard a draft, and archiving the post discards any revision not yet live.
 
-It shows an `at` timer (PUBLISH_DUE at `publishAt`, so rescheduling moves it and leaving `scheduled` cancels it), `creates` (only the post's EDIT opens a revision, past its `noOpenRevision` guard), rollback links (publishing tells the post, which supersedes the old revision, in one transaction), ignore links (archiving withdraws open revisions), `history: false` on the post, an internal `purge`, `pruneHistory`, and failed timers that `overdueTimers` lists and `rearmTimer` retries.
+It shows an `at` timer (PUBLISH_DUE at `publishAt`, so rescheduling moves it and leaving `scheduled` cancels it), `creates` (only the post's EDIT opens a revision, past its `noOpenRevision` guard), rollback links (publishing tells the post, which supersedes the old revision, in one transaction), ignore links (archiving withdraws open revisions), `history: false` on the post (so it records nothing, not even its purge), an internal `purge`, `pruneHistory`, and failed timers that `failedTimers` lists and `rearmTimer` retries.
 
 A timer's link must use ignore, and a forced purge doesn't cascade to children, so a scheduled revision checks its post with a `postOpen` guard and discards itself if the post is gone. The post finds the publishing revision from `from.id`, a plain string it has to normalize. Revision content is app data: only the edit endpoint stops changes after publishing, not the machine.
 

@@ -3,16 +3,17 @@ import { validate } from "convex-helpers/validators";
 import { convexTest } from "convex-test";
 import { v } from "convex/values";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { defineMachine, defineMachines, machineTables } from "../../../convex/lib/machine";
+import { defineMachine, defineMachines, machineTimers } from "../../../convex/lib/machine";
 import { asInternal } from "../../../convex/test.setup";
-import { internal } from "./_generated/api";
+import { components, internal } from "./_generated/api";
+import { withHistory } from "./test.setup";
 
 // The library's timer and definition rules, outside any scenario, on a
 // schema of their own so the app's schema never changes for them.
 const schema = defineSchema({
-  ...machineTables,
   offers: defineTable({
     state: v.union(v.object({ kind: v.literal("offered"), round: v.number() }), v.object({ kind: v.literal("finished") })),
+    stateTimers: machineTimers,
   }),
 });
 const keepTicking = vi.fn(() => true);
@@ -39,6 +40,7 @@ const offer = defineMachine(schema, {
   },
 });
 const deliver = internal.machines.deliver;
+const history = components.machineHistory;
 const machines = defineMachines(schema, [offer], { mutation, internalMutation, deliver });
 // The timer tests deliver explicitly, so this file needs no deployed
 // function modules or a second backend.
@@ -47,10 +49,10 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => { vi.restoreAllMocks(); vi.clearAllTimers(); vi.useRealTimers(); });
 
 async function setup() {
-  const t = convexTest(schema, modules);
+  const t = withHistory(convexTest(schema, modules));
   const created = await t.run(async (ctx) => offer.create(await asInternal(machines, ctx), {}, { type: "CREATE" }));
   if (created.status !== "done") throw new Error("Not created.");
-  const timers = () => t.run((ctx) => ctx.db.query("machineTimers").collect());
+  const timers = () => t.run(async (ctx) => (await ctx.db.get("offers", created.id))!.stateTimers);
   return { t, id: created.id, timers };
 }
 
@@ -70,7 +72,7 @@ test("a stay-put after timer re-arms periodically", async () => {
   vi.setSystemTime(timer.dueAt);
   const result = await p.t.run(async (ctx) => {
     // Keep the test's pending callback from delivering a second time. Its
-    // timer row still exists, so the library runs the real delivery below.
+    // timer is still on the row, so the library runs the real delivery below.
     await ctx.scheduler.cancel(timer.job);
     return await machines.deliver(await asInternal(machines, ctx), { machine: "offer", id: p.id, event: "ELAPSED", dueAt: timer.dueAt });
   });
@@ -81,8 +83,9 @@ test("a stay-put after timer re-arms periodically", async () => {
   expect(next.job).not.toBe(timer.job);
 });
 
-test("a refused timer is spent and recorded even with history off", async () => {
+test("a refused timer is spent, and logged with history off", async () => {
   const p = await setup();
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
   const [timer] = await p.timers();
   vi.setSystemTime(timer.dueAt);
   keepTicking.mockReturnValueOnce(false);
@@ -92,9 +95,8 @@ test("a refused timer is spent and recorded even with history off", async () => 
   });
   expect(result).toMatchObject({ status: "rejected", reasons: ["Ticking is paused."] });
   expect(await p.timers()).toEqual([]);
-  expect(await p.t.run((ctx) => ctx.db.query("machineHistory").collect())).toMatchObject([
-    { kind: "refused", event: "ELAPSED", reasons: ["Ticking is paused."] },
-  ]);
+  // `history: false` records nothing, so the refusal goes to the logs.
+  expect(log).toHaveBeenCalledWith(`offer ${p.id}: refused ELAPSED. Ticking is paused.`);
 });
 
 test("the catalog allows rollback below an isolated timer delivery", () => {
@@ -117,7 +119,7 @@ test("the catalog allows rollback below an isolated timer delivery", () => {
     effects: { first: async () => ({ kind: "offered", round: 0 }) },
     links: { "chained.PULSE": ({ id }) => id, "chained.AGAIN": ({ id }) => id },
   });
-  expect(() => defineMachines(schema, [chained], { mutation, internalMutation, deliver })).not.toThrow();
+  expect(() => defineMachines(schema, [chained], { mutation, internalMutation, deliver, history })).not.toThrow();
 });
 
 test("an event can't have two sender groups", () => {
@@ -184,8 +186,8 @@ test("send returns the row's state after its links", async () => {
     effects: { first: async () => ({ kind: "offered", round: 0 }) },
     links: { "sender.FINISH": ({ id }) => id },
   });
-  const catalog = defineMachines(schema, [sender], { mutation, internalMutation });
-  const t = convexTest(schema, modules);
+  const catalog = defineMachines(schema, [sender], { mutation, internalMutation, history });
+  const t = withHistory(convexTest(schema, modules));
   const created = await t.run(async (ctx) => sender.create(await asInternal(catalog, ctx), {}, { type: "CREATE" }));
   if (created.status !== "done") throw new Error("Not created.");
   expect(await t.run(async (ctx) => sender.send(await asInternal(catalog, ctx), created.id, { type: "GO" })))

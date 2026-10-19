@@ -269,7 +269,7 @@ describe("the match", () => {
   });
 });
 
-test.each(["deliver", "rearm", "overdue", "prune"] as const)("a public mutation cannot run the %s operator", async (operation) => {
+test.each(["deliver", "rearm", "failedTimers", "prune"] as const)("a public mutation cannot run the %s operator", async (operation) => {
   const t = initConvexTest();
   const operator = makeFunctionReference<"mutation", { operation: typeof operation }>("writes.fixture:publicOperator");
   expect(await codeOf(t.mutation(operator, { operation }))).toBe("INTERNAL_ONLY");

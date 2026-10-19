@@ -65,7 +65,7 @@ test("an effect cannot swallow a failed child's birth and commit half a review r
   expect(await t.run((ctx) => ctx.db.get("documents", documentId))).toMatchObject({ state: { kind: "draft" } });
   expect(await t.run((ctx) => ctx.db.query("approvals").collect())).toEqual([]);
   expect(await t.run((ctx) => ctx.db.query("notifications").collect())).toEqual([]);
-  expect(await t.run((ctx) => ctx.db.query("machineTimers").collect())).toEqual([]);
+  expect(await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).toEqual([]);
 });
 
 test("callbacks receive frozen inputs, and mutating a nested order line fails without losing stock", async () => {

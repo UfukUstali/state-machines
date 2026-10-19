@@ -163,8 +163,9 @@ test("forced internal purge cancels every sibling's timers and records each mach
     expect(await timersOf(s.t, machine, s.id)).toEqual([]);
     expect((await historyOf(s.t, machine, s.id)).at(-1)).toMatchObject({ kind: "purged", event: "", to: "", by: "server" });
   }
+  // Every timer's job was cancelled, so none runs or waits.
   await advance(s.t, 5 * HOUR);
-  expect(await s.t.run((ctx) => ctx.db.query("machineTimers").collect())).toEqual([]);
+  expect((await s.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).filter((job) => job.state.kind !== "canceled")).toEqual([]);
 });
 
 test("purge refuses public code and unfinished siblings, then accepts a final row", async () => {

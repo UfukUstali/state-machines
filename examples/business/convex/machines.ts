@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { defineMachines, deliveryArgs, type Machines } from "../../../convex/lib/machine";
-import { internal } from "./_generated/api";
+import { components, internal } from "./_generated/api";
 import { internalMutation, mutation } from "./_generated/server";
 import { approval } from "./approval/approval";
 import { review } from "./approval/review";
@@ -19,12 +19,12 @@ import { firstResponse, lifecycle, resolution } from "./ticket/ticket";
 export const machines: Machines<typeof schema> = defineMachines(
   schema,
   [payment, fulfillment, subscription, review, approval, lifecycle, firstResponse, resolution, job],
-  { mutation, internalMutation, deliver: internal.machines.deliver },
+  { mutation, internalMutation, deliver: internal.machines.deliver, history: components.machineHistory },
 );
 
 // Timers and isolated ignore links share one branded delivery mutation.
 // Timers get one delivery each: if its step throws, the job
-// shows as failed (overdueTimers says so), and the timer stays pending until an
+// shows as failed (failedTimers lists it), and the timer stays pending until an
 // operator rearms it.
 export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver });
 
@@ -34,5 +34,5 @@ export const rearmTimer = machines.internalMutation({
 });
 
 // Operator recovery and bounded retention, separate from provider inboxes.
-export const overdueTimers = machines.internalMutation({ args: { limit: v.optional(v.number()) }, handler: machines.overdueTimers });
+export const failedTimers = machines.internalMutation({ args: { limit: v.optional(v.number()) }, handler: machines.failedTimers });
 export const pruneHistory = machines.internalMutation({ args: { before: v.number() }, handler: machines.pruneHistory });

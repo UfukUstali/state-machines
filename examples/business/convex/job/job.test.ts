@@ -171,14 +171,15 @@ describe("one job", () => {
     expect((await t.state(id)).kind).toBe("running");
   });
 
-  test("history is off: claims and heartbeats record no steps, and a forced purge is still recorded", async () => {
+  test("history is off: claims, heartbeats and a forced purge record nothing", async () => {
     const t = setup();
     const id = await t.enqueue(t.ana);
     await t.claim();
     await t.heartbeat(id, 1);
     expect(await historyOf(t.t, "job", id)).toEqual([]);
     await internalRun(t.t, (ctx) => job.purge(ctx, id, { force: true }));
-    expect(await historyOf(t.t, "job", id)).toMatchObject([{ kind: "purged" }]);
+    expect(await t.t.run((ctx) => ctx.db.get("jobs", id))).toBeNull();
+    expect(await historyOf(t.t, "job", id)).toEqual([]);
   });
 });
 

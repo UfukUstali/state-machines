@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { defineMachines, deliveryArgs, type Machines } from "../../../convex/lib/machine";
-import { internal } from "./_generated/api";
+import { components, internal } from "./_generated/api";
 import { internalMutation, mutation } from "./_generated/server";
 import { booking } from "./booking/booking";
 import { delivery } from "./dispatch/delivery";
@@ -17,11 +17,12 @@ import schema from "./schema";
 // from here, and it throws at load if a state field has no machine or two, or
 // if a link or a create doesn't line up.
 export const machines: Machines<typeof schema> = defineMachines(schema, [booking, match, player, post, revision, kyc, onboarding, access, delivery], {
-  mutation, internalMutation, deliver: internal.machines.deliver,
+  mutation, internalMutation, deliver: internal.machines.deliver, history: components.machineHistory,
 });
 
 // Timers and isolated ignore links share this branded internal mutation.
-// A thrown timer step keeps its timer until an operator rearms it.
+// A thrown timer step keeps its timer until an operator rearms it:
+// failedTimers lists it.
 export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver });
 
 export const rearmTimer = machines.internalMutation({
@@ -29,5 +30,5 @@ export const rearmTimer = machines.internalMutation({
   handler: machines.rearmTimer,
 });
 
-export const overdueTimers = machines.internalMutation({ args: { limit: v.optional(v.number()) }, handler: machines.overdueTimers });
+export const failedTimers = machines.internalMutation({ args: { limit: v.optional(v.number()) }, handler: machines.failedTimers });
 export const pruneHistory = machines.internalMutation({ args: { before: v.number() }, handler: machines.pruneHistory });
