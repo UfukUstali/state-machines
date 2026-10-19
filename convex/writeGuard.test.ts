@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { kinds } from "./fixtures/writes.fixture";
-import { initConvexTest } from "./test.setup";
+import { historyOf, initConvexTest } from "./test.setup";
 
 // App code can't change a machine's state, or delete its row, without the
 // machine; can't reach the raw db, server events or purge from a public
@@ -45,7 +45,7 @@ async function setup(build = true) {
   const row = () => base.run(async (ctx) => (await ctx.db.get("projects", projectId))!);
   const building = async () => ((await row()).state as { building: Id<"versions"> }).building;
   const credits = () => base.run(async (ctx) => (await ctx.db.query("accounts").first())!.credits);
-  const tables = () => base.run(async (ctx) => [await ctx.db.query("versions").collect(), await ctx.db.query("machineTimers").collect(), await ctx.db.query("machineHistory").collect()]);
+  const tables = async () => [await base.run((ctx) => ctx.db.query("versions").collect()), await historyOf(base, "project", projectId)];
   return { t, base, projectId, row, building, credits, tables, attempt: (kind: Kind) => codeOf(t.mutation(write, { kind, projectId })) };
 }
 
@@ -59,10 +59,9 @@ describe("the runtime guard", () => {
     expect(await t.tables()).toEqual(before.tables);
   });
 
-  test("the library's own tables are the library's", async () => {
+  test("a machine's timers are the library's, like its state", async () => {
     const t = await setup();
-    expect(await t.attempt("insertTimer")).toBe("STATE_WRITE_OUTSIDE_MACHINE");
-    expect(await t.attempt("deleteHistory")).toBe("STATE_WRITE_OUTSIDE_MACHINE");
+    expect(await t.attempt("patchTimers")).toBe("STATE_WRITE_OUTSIDE_MACHINE");
   });
 
   test("the app's own fields are still the app's", async () => {

@@ -1,6 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { machineTables } from "../lib/machine";
+import { machineTimers } from "../lib/machine";
 
 // Test-only tables for the library's own tests (machine.test.ts). Two dots
 // in the name, so none of this deploys.
@@ -52,16 +52,15 @@ export const testerState = v.union(
 );
 
 export default defineSchema({
-  ...machineTables,
   lamps: defineTable({ name: v.string(), powerState, colorState }),
-  jobs: defineTable({ owner: v.string(), state: jobState }),
+  jobs: defineTable({ owner: v.string(), state: jobState, stateTimers: machineTimers }),
   rooms: defineTable({ name: v.string(), state: roomState }),
   guests: defineTable({ roomId: v.id("rooms"), name: v.string(), state: guestState }).index("by_room", ["roomId"]),
   pings: defineTable({ state: pingState }),
-  polls: defineTable({ state: pollState }),
-  kits: defineTable({ name: v.string(), state: kitState }),
+  polls: defineTable({ state: pollState, stateTimers: machineTimers }),
+  kits: defineTable({ name: v.string(), state: kitState, stateTimers: machineTimers }),
   parts: defineTable({ kitId: v.id("kits"), flaky: v.boolean(), state: partState }),
   // What effects write besides a state: a part's charge, a tester's note.
   ledger: defineTable({ note: v.string() }),
-  testers: defineTable({ name: v.string(), state: testerState }),
+  testers: defineTable({ name: v.string(), state: testerState, stateTimers: machineTimers }),
 });

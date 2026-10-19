@@ -3,6 +3,7 @@ import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { query, type QueryCtx } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
+import { historyEntry } from "./lib/machine";
 import { accountOf, project } from "./project";
 import schema from "./schema";
 import { version } from "./version";
@@ -103,26 +104,12 @@ export const get = query({
   },
 });
 
-// The project's history, newest first: what happened and who did it, not
-// the library's rows.
-const fact = v.object({
-  kind: v.union(v.literal("step"), v.literal("refused"), v.literal("ignored"), v.literal("purged")),
-  event: v.string(),
-  from: v.string(),
-  to: v.string(),
-  by: v.string(),
-  at: v.number(),
-});
+// The project's history, newest first: what happened, who did it, and when.
 export const history = query({
   args: { projectId: v.id("projects"), paginationOpts: paginationOptsValidator },
-  returns: paginationResultValidator(fact),
+  returns: paginationResultValidator(historyEntry),
   handler: async (ctx, { projectId, paginationOpts }) => {
     if (!(await owned(ctx, projectId))) return { page: [], isDone: true, continueCursor: "" };
-    const result = await ctx.db
-      .query("machineHistory")
-      .withIndex("by_subject", (q) => q.eq("machine", project.name).eq("subject", projectId))
-      .order("desc")
-      .paginate(paginationOpts);
-    return { ...result, page: result.page.map(({ kind, event, from, to, by, _creationTime }) => ({ kind, event, from, to, by, at: _creationTime })) };
+    return await project.history(ctx, projectId, { paginationOpts, order: "desc" });
   },
 });

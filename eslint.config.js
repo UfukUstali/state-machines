@@ -30,10 +30,11 @@ export default [
   },
   // App code writes through the guarded builders in convex/functions.ts,
   // which the catalog makes from the raw ones in convex/machines.ts. The raw
-  // ones skip the write guard, compile-time and runtime.
+  // ones skip the write guard, compile-time and runtime. The history
+  // component has its own tables, and its own builders.
   {
     files: ["convex/**/*.ts"],
-    ignores: ["convex/machines.ts"],
+    ignores: ["convex/machines.ts", "convex/lib/history/**"],
     rules: {
       "no-restricted-imports": [
         "error",

@@ -8,7 +8,15 @@ type VersionState = { kind: "building"; model: string } | { kind: "ready"; model
 export type DataModel = {
   accounts: { document: { _id: GenericId<"accounts">; _creationTime: number; name: string; credits: number } };
   projects: { document: { _id: GenericId<"projects">; _creationTime: number; accountId: GenericId<"accounts">; name: string; state: ProjectState } };
-  versions: { document: { _id: GenericId<"versions">; _creationTime: number; projectId: GenericId<"projects">; state: VersionState } };
+  versions: {
+    document: {
+      _id: GenericId<"versions">;
+      _creationTime: number;
+      projectId: GenericId<"projects">;
+      state: VersionState;
+      stateTimers: { event: string; dueAt: number; job: GenericId<"_scheduled_functions"> }[];
+    };
+  };
   // A plain `state` that isn't a machine's: a string.
   drafts: { document: { _id: GenericId<"drafts">; _creationTime: number; state: string } };
 };

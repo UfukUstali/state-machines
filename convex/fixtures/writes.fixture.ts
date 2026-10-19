@@ -35,8 +35,7 @@ export const kinds = [
   "patchVersionState",
   "deleteProject",
   "deleteVersionLegacy",
-  "insertTimer",
-  "deleteHistory",
+  "patchTimers",
   "rawBySymbolFor",
   "rawByOwnSymbols",
   "sendServerEvent",
@@ -84,14 +83,9 @@ export const write = mutation({
         return await db.delete("projects", projectId);
       case "deleteVersionLegacy":
         return await db.delete(building);
-      // The library's own tables.
-      case "insertTimer":
-        await db.insert("machineTimers", { machine: "version", subject: building, event: "TIMED_OUT", dueAt: 1 });
-        return;
-      case "deleteHistory": {
-        const first = await ctx.db.query("machineHistory").first();
-        return await db.delete("machineHistory", first?._id);
-      }
+      // A machine's timers, beside its state.
+      case "patchTimers":
+        return await db.patch("versions", building, { stateTimers: [] });
       // The raw db under the guarded one, by a global symbol and by an own property.
       case "rawBySymbolFor":
         return await (ctx.db as unknown as Record<symbol, Writer>)[Symbol.for("convex-machines.rawDb")].patch(projectId, { state: { kind: "noApp" } });

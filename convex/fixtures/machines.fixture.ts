@@ -1,5 +1,6 @@
 import { internalMutationGeneric, makeFunctionReference, mutationGeneric, type FunctionReference } from "convex/server";
 import { v, type GenericId, type ObjectType } from "convex/values";
+import { components } from "../_generated/api";
 import { defineMachine, defineMachines, deliveryArgs } from "../lib/machine";
 import schema from "./schema.fixture";
 
@@ -403,6 +404,7 @@ export const machines = defineMachines(schema, [power, color, job, poll, room, g
   mutation: mutationGeneric,
   internalMutation: internalMutationGeneric,
   deliver: makeFunctionReference("fixtures/machines.fixture:deliver") as unknown as DeliveryRef,
+  history: components.machineHistory,
 });
 export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver });
 

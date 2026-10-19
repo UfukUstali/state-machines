@@ -1,15 +1,13 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { machineTables } from "./lib/machine";
+import { machineTimers } from "./lib/machine";
 import { projectState, versionState } from "./states";
 
 // Let's Build It. Each machine's states are its table's `state` field
-// (convex/states.ts), and nothing else about a machine is on the row: its
-// timers and history are the library's two tables. Credits are plain app
-// data on `accounts`: effects spend and refund them.
+// (convex/states.ts). A version's watchdog timer sits beside its state, in
+// `stateTimers`, and the machines' history is in the machineHistory component.
+// Credits are plain app data on `accounts`: effects spend and refund them.
 export default defineSchema({
-  ...machineTables,
-
   // A kid's account, found by their identity's `subject`.
   accounts: defineTable({
     subject: v.string(),
@@ -31,8 +29,9 @@ export default defineSchema({
     purpose: v.union(v.literal("create"), v.literal("edit")),
     request: v.string(),
     cost: v.number(),
-    // The version machine's state (version.ts).
+    // The version machine's state (version.ts), and its watchdog timer.
     state: versionState,
+    stateTimers: machineTimers,
   })
     .index("by_project", ["projectId", "number"])
     // A project's newest ready version before a number, without a scan (PROMOTE).

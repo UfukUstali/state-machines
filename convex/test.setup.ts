@@ -1,17 +1,32 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
+import type { GenericDataModel, GenericQueryCtx } from "convex/server";
 import { vi } from "vitest";
+import { components } from "./_generated/api";
 import fixtureSchema from "./fixtures/schema.fixture";
+import historySchema from "./lib/history/schema";
 import type { InternalCtx } from "./lib/machine";
 import schema from "./schema";
 
 // Multiple dots in the name, so the Convex bundler skips this file, as it
 // skips ./fixtures. Let's Build It's tests run on the app's schema, and the
-// library's on the fixtures' (which has the library's tables too).
-export const modules = import.meta.glob("./**/*.*s");
+// library's on the fixtures'. Both get the history component, whose files
+// are its own, not the app's.
+export const modules = import.meta.glob(["./**/*.*s", "!./lib/history/**"]);
+const historyModules = import.meta.glob("./lib/history/**/*.*s");
+export const withHistory = <T extends { registerComponent(path: string, schema: typeof historySchema, glob: typeof historyModules): void }>(t: T) => {
+  t.registerComponent("machineHistory", historySchema, historyModules);
+  return t;
+};
 
-export const initConvexTest = () => convexTest(schema, modules);
-export const initFixtureTest = () => convexTest(fixtureSchema, modules);
+export const initConvexTest = () => withHistory(convexTest(schema, modules));
+export const initFixtureTest = () => withHistory(convexTest(fixtureSchema, modules));
+
+/** A row's history, oldest first, as the component keeps it. */
+export async function historyOf(t: { run<R>(fn: (ctx: { runQuery: GenericQueryCtx<GenericDataModel>["runQuery"] }) => Promise<R>): Promise<R> }, machine: string, subject: string) {
+  const list = await t.run((ctx) => ctx.runQuery(components.machineHistory.lib.list, { machine, subject, paginationOpts: { numItems: 1000, cursor: null } }));
+  return list.page;
+}
 
 /**
  * Runs `handler` as Convex runs the body of a function built with the

@@ -3,7 +3,7 @@ import { v, type Infer, type ObjectType } from "convex/values";
 import type { DataModel, Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx as RawMutationCtx } from "./_generated/server";
 import type { MutationCtx } from "./functions";
-import { defineMachine, defineMachines, deliveryArgs, machineTables, type InternalCtx } from "./lib/machine";
+import { defineMachine, defineMachines, deliveryArgs, machineTimers, type InternalCtx } from "./lib/machine";
 import { machines } from "./machines";
 // @ts-expect-error the library exports what an app uses, not its type machinery
 import type { Validate } from "./lib/machine";
@@ -83,9 +83,9 @@ export async function senders() {
   // @ts-expect-error a public mutation's ctx can't purge
   await project.purge(ctx, projectId);
   // Nor run the operator's functions, or a delivery.
-  await machines.overdueTimers(internalCtx, {});
-  // @ts-expect-error a public mutation's ctx can't list the overdue timers
-  await machines.overdueTimers(ctx, {});
+  await machines.failedTimers(internalCtx, {});
+  // @ts-expect-error a public mutation's ctx can't list the failed timers
+  await machines.failedTimers(ctx, {});
   // @ts-expect-error nor rearm one
   await machines.rearmTimer(ctx, { machine: "version", id: versionId, event: "TIMED_OUT" });
   // @ts-expect-error nor prune history
@@ -541,8 +541,7 @@ defineMachine(
 
 // A number field, but optional: when it's missing there's no due time.
 const looseSchema = defineSchema({
-  ...machineTables,
-  tasks: defineTable({ state: v.union(v.object({ kind: v.literal("waiting"), retryAt: v.optional(v.number()) }), v.object({ kind: v.literal("done") })) }),
+  tasks: defineTable({ state: v.union(v.object({ kind: v.literal("waiting"), retryAt: v.optional(v.number()) }), v.object({ kind: v.literal("done") })), stateTimers: machineTimers }),
 });
 defineMachine(
   looseSchema,
@@ -581,7 +580,6 @@ export async function appWrites() {
   await ctx.db.replace("projects", projectId, { accountId, name: "Sneaky", nextNumber: 1, state: { kind: "noApp" } });
   // @ts-expect-error deleting a building version would leave its project building forever: a final state, or purge()
   await ctx.db.delete("versions", versionId);
-  const row = { machine: "project", subject: projectId, kind: "step", event: "BUILD", from: "noApp", to: "ready", by: "owner", reasons: [] } as const;
-  // @ts-expect-error the library's tables are the library's
-  await ctx.db.insert("machineHistory", row);
+  // @ts-expect-error a version's timers belong to the version machine, like its state
+  await ctx.db.patch("versions", versionId, { stateTimers: [] });
 }

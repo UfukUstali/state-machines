@@ -71,7 +71,7 @@ syntaxTester.run("no-direct-state-writes", rule, {
       errors: [
         {
           message:
-            "This patch writes `state`, a machine's state on projects. Only its machine changes it: send it an event, `<machine>.send(ctx, id, event)`. If no event does what you need, add a transition to the machine.",
+            "This patch writes `state`, which belongs to a machine on projects. Only its machine changes it: send it an event, `<machine>.send(ctx, id, event)`. If no event does what you need, add a transition to the machine.",
         },
       ],
     },
@@ -207,12 +207,9 @@ syntaxTester.run("no-direct-state-writes", rule, {
       code: `const write = ctx.db.replace; await write("projects", id, { ...project, state: next });`,
       errors: [{ messageId: "replace" }],
     },
-    // The library's own tables, by name: an agent "fixing" a stuck timer.
-    {
-      code: `await ctx.db.delete("machineTimers", timer._id);`,
-      errors: [{ message: "machineTimers is the machine library's table: only the library writes it." }],
-    },
-    { code: `await ctx.db.insert("machineHistory", { machine: "project", subject: id, event: "EDIT", from: "ready", to: "editing", by: "owner" });`, errors: [{ messageId: "library" }] },
+    // A machine's timers, beside its state: an agent "fixing" a stuck timer.
+    { code: `await ctx.db.patch("versions", id, { stateTimers: [] });`, errors: [{ messageId: "patch", data: { verb: "writes", via: "", key: "stateTimers", table: "versions" } }] },
+    { code: `await ctx.db.patch("lamps", id, { powerStateTimers: [] });`, errors: [{ messageId: "patch", data: { verb: "writes", via: "", key: "powerStateTimers", table: "lamps" } }] },
     // A write it can't read is reported, not passed: spread arguments, as a helper extraction makes.
     {
       code: `const args = ["projects", id, { name }]; await ctx.db.patch(...args);`,
@@ -262,6 +259,11 @@ typedTester.run("no-direct-state-writes, with types", rule, {
     `declare const value: Record<string, unknown>; await ctx.db.patch(accountId, value);`,
   ]),
   invalid: typed(prelude, [
+    // A version's timers, which the data model has beside its state.
+    {
+      code: `await ctx.db.patch(versionId, { stateTimers: [] });`,
+      errors: [{ messageId: "patch", data: { verb: "writes", via: "", key: "stateTimers", table: "versions" } }],
+    },
     // The brief's example again: now the ID's type names the table.
     {
       code: `declare const current: Id<"versions">;
@@ -308,7 +310,7 @@ typedTester.run("no-direct-state-writes, with types", rule, {
       errors: [
         {
           message:
-            "versions rows hold a machine's state (state), and deleting one skips the machine: a pending timer, a refund or a link never happens. Send it to a final state (a deletion is a transition, like a project's DELETE), or from internal code `<machine>.purge(ctx, id)`, which deletes its timers and records it.",
+            "versions rows hold a machine's state (state), and deleting one skips the machine: a pending timer, a refund or a link never happens. Send it to a final state (a deletion is a transition, like a project's DELETE), or from internal code `<machine>.purge(ctx, id)`, which cancels its timers and records it.",
         },
       ],
     },

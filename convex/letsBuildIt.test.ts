@@ -10,7 +10,7 @@ import { defineMachines, deliveryArgs } from "./lib/machine";
 import { machines } from "./machines";
 import { project } from "./project";
 import schema from "./schema";
-import { advance, asInternal, initConvexTest, modules } from "./test.setup";
+import { advance, asInternal, historyOf as readHistory, initConvexTest, modules, withHistory } from "./test.setup";
 import { version } from "./version";
 
 // Let's Build It on two linked machines, on convex-test: a real scheduler
@@ -71,19 +71,13 @@ async function setup(startCredits = START, base = initConvexTest()) {
     if (now.kind !== "building" && now.kind !== "editing") throw new Error(`Not building: ${now.kind}`);
     return now.building;
   };
-  const timersOf = (versionId: Id<"versions">) =>
-    base.run(async (ctx) =>
-      (await ctx.db.query("machineTimers").withIndex("by_subject", (q) => q.eq("subject", versionId).eq("machine", "version")).collect()).map(
-        ({ event, dueAt, job }) => ({ event, dueAt, job }),
-      ),
-    );
+  const timersOf = (versionId: Id<"versions">) => base.run(async (ctx) => (await ctx.db.get("versions", versionId))?.stateTimers ?? []);
   // The pipeline reporting on a version (the one building, by default), with a fresh report ID.
   const report = async (event: VersionEvent, versionId?: Id<"versions">, reportId: string = crypto.randomUUID()) =>
     base.mutation(internal.projects.report, { versionId: versionId ?? (await building()), event, reportId });
   const succeed = async () => expect((await report(SUCCEEDED)).status).toBe("done");
   const inspect = () => t.query(api.projects.nextSteps, { projectId });
-  const historyOf = (machine: string, subject: string) =>
-    base.run((ctx) => ctx.db.query("machineHistory").withIndex("by_subject", (q) => q.eq("machine", machine).eq("subject", subject)).collect());
+  const historyOf = (machine: string, subject: string) => readHistory(base, machine, subject);
   const history = () => historyOf("project", projectId);
   return { t, base, accountId, projectId, send, sendAll, row, state, credits, versions, building, timersOf, report, succeed, inspect, history, historyOf };
 }
@@ -363,7 +357,7 @@ describe("bugs from Let's Build It, refused by the machines", () => {
     // A second building version, which no step of the project made (only a
     // raw write can: app code can't insert versions, or create one by BUILD).
     const stray = await t.base.run((ctx) =>
-      ctx.db.insert("versions", { projectId: t.projectId, number: 7, purpose: "edit", request: "stray", cost: 0, state: { kind: "building", model: "primary" } }),
+      ctx.db.insert("versions", { projectId: t.projectId, number: 7, purpose: "edit", request: "stray", cost: 0, state: { kind: "building", model: "primary" }, stateTimers: [] }),
     );
     // Its ending is its own fact. The project's refusal (isItsBuild, by `from`) is recorded, not undone.
     expect(await t.report(SUCCEEDED, stray)).toEqual({ status: "done", from: "building", to: "ready", created: {} });
@@ -407,19 +401,20 @@ describe("bugs from Let's Build It, refused by the machines", () => {
     expect((await t.history()).at(-1)).toMatchObject({ kind: "ignored", event: "DELETE", reasons: [`version ${v1} refused CANCEL: No versions row with that ID.`] });
   });
 
-  test("#753: a step that fails halfway rolls back whole: no state, no timer change, no link", async () => {
+  test("#753: a step that fails halfway rolls back whole: no refund, no state, no timer change, no link", async () => {
     const t = await setup();
     await t.sendAll(BUILD);
     const v1 = await t.building();
-    const before = { row: await t.row(), versions: await t.versions(), timers: await t.timersOf(v1) };
+    const before = { row: await t.row(), versions: await t.versions(), credits: await t.credits() };
     const reportFailing = makeFunctionReference<"mutation", { versionId: Id<"versions">; event: VersionEvent; table: string; nth: number }>(
       "fixtures/writes.fixture:reportFailing",
     );
-    // The version's state and timers are written, then its history row fails.
-    expect(await errorOf(t.base.mutation(reportFailing, { versionId: v1, event: SUCCEEDED, table: "machineHistory", nth: 1 }))).toContain("The machineHistory write failed.");
+    // The refund is written, then the version's own write (its state and timers) fails.
+    const failed: VersionEvent = { type: "FAILED", error: "The model gave up" };
+    expect(await errorOf(t.base.mutation(reportFailing, { versionId: v1, event: failed, table: "versions", nth: 1 }))).toContain("The versions write failed.");
+    expect(await t.credits()).toBe(before.credits);
     expect(await t.row()).toEqual(before.row);
     expect(await t.versions()).toEqual(before.versions);
-    expect(await t.timersOf(v1)).toEqual(before.timers);
     await t.succeed();
     expect((await t.state()).kind).toBe("ready");
   });
@@ -474,8 +469,8 @@ describe("who may send what", () => {
     // Mia reads all of it.
     expect((await t.t.query(api.projects.get, { projectId: t.projectId }))!.versions).toHaveLength(1);
     expect((await t.t.query(api.projects.history, { projectId: t.projectId, ...page })).page).toEqual([
-      { kind: "step", event: "BUILD", from: "noApp", to: "building", by: "owner", at: expect.any(Number) },
-      { kind: "step", event: "CREATE", from: "start", to: "noApp", by: "owner", at: expect.any(Number) },
+      { kind: "step", event: "BUILD", from: "noApp", to: "building", by: "owner", reasons: [], at: expect.any(Number) },
+      { kind: "step", event: "CREATE", from: "start", to: "noApp", by: "owner", reasons: [], at: expect.any(Number) },
     ]);
     void v1;
   });
@@ -584,7 +579,7 @@ describe("transactions, links and the boundary", () => {
       },
     });
     const real = modules["./machines.ts"];
-    return { bug, base: convexTest(schema, { ...modules, "./machines.ts": async () => ({ ...((await real()) as object), deliver: brokenDeliver }) }) };
+    return { bug, base: withHistory(convexTest(schema, { ...modules, "./machines.ts": async () => ({ ...((await real()) as object), deliver: brokenDeliver }) })) };
   }
 
   test("a bug in the project's step fails the pipeline's report, which isn't kept, so the retry runs once it's fixed", async () => {
@@ -611,14 +606,14 @@ describe("transactions, links and the boundary", () => {
     // The link to the project threw, so the whole timeout rolled back: no refund yet, and the timer waits with its job failed.
     expect((await t.versions())[0].state.kind).toBe("building");
     expect(await t.credits()).toBe(START - BUILD_COST);
-    expect(await errorOf(t.base.mutation(internal.machines.failedTimers, {}))).toContain(`version TIMED_OUT on ${v1}`);
+    expect(await errorOf(t.base.mutation(internal.machines.checkTimers, {}))).toContain(`version TIMED_OUT on ${v1}`);
     bug.on = false;
     await t.base.mutation(internal.machines.rearmTimer, { machine: "version", id: v1, event: "TIMED_OUT" });
     await advance(t.base, 100);
     expect((await t.versions())[0].state).toEqual({ kind: "timedOut", model: "primary", refunded: BUILD_COST });
     expect(await t.state()).toEqual({ kind: "failed", lastBuild: v1 });
     expect(await t.credits()).toBe(START);
-    expect(await t.base.mutation(internal.machines.failedTimers, {})).toBeNull();
+    expect(await t.base.mutation(internal.machines.checkTimers, {})).toBeNull();
   });
 
   test("the results' validators are this machine's: `created` has only the tables it creates, and inspect's events are its own", () => {
@@ -652,15 +647,13 @@ describe("transactions, links and the boundary", () => {
     const seeded = (await t.mutation(internal.seed.seed, {}))!;
     const quiz = seeded.projects["Maths quiz"];
     expect(await t.run(async (ctx) => (await ctx.db.get("projects", quiz))!.state)).toEqual({ kind: "noApp" });
-    expect(
-      await t.run((ctx) => ctx.db.query("machineHistory").withIndex("by_subject", (q) => q.eq("machine", "project").eq("subject", quiz)).collect()),
-    ).toMatchObject([{ kind: "step", event: "IMPORT", from: "start", to: "noApp", by: "server" }]);
+    expect(await readHistory(t, "project", quiz)).toMatchObject([{ kind: "step", event: "IMPORT", from: "start", to: "noApp", by: "server" }]);
     // Building it is Mia's to do, with her identity.
     expect(await t.withIdentity(MIA).mutation(api.projects.send, { projectId: quiz, event: BUILD })).toMatchObject({ status: "done" });
     expect(await t.mutation(internal.seed.seed, {})).toBeNull();
     // Reset purges every row through its machines, so the build's timer goes with it.
     await t.mutation(internal.seed.reset, {});
-    expect(await t.run(async (ctx) => [await ctx.db.query("projects").collect(), await ctx.db.query("versions").collect(), await ctx.db.query("machineTimers").collect()])).toEqual([[], [], []]);
+    expect(await t.run(async (ctx) => [await ctx.db.query("projects").collect(), await ctx.db.query("versions").collect()])).toEqual([[], []]);
     expect(await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).map((job) => job.state.kind))).toEqual(["canceled"]);
   });
 

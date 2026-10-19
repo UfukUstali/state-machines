@@ -1,9 +1,9 @@
 import {
   bindingOf,
   isLoose,
-  isStateName,
+  isOwnedName,
+  isTimersName,
   keyName,
-  LIBRARY_TABLES,
   literalsAt,
   looksLikeDb,
   memberName,
@@ -51,18 +51,17 @@ const isObjectAssign = (node) =>
 export default {
   meta: {
     type: "problem",
-    docs: { description: "Only a machine writes its state, and its rows go through it: no db writes to a machine's state, row or the library's tables." },
+    docs: { description: "Only a machine writes its state and timers, and its rows go through it: no db writes to a machine's state, timers or row." },
     schema: [],
     messages: {
       patch:
-        "This patch {{verb}} `{{key}}`{{via}}, a machine's state on {{table}}. Only its machine changes it: send it an event, `<machine>.send(ctx, id, event)`. If no event does what you need, add a transition to the machine.",
+        "This patch {{verb}} `{{key}}`{{via}}, which belongs to a machine on {{table}}. Only its machine changes it: send it an event, `<machine>.send(ctx, id, event)`. If no event does what you need, add a transition to the machine.",
       insert:
         "{{table}} rows hold a machine's state ({{owned}}), so they're born by an event: `<machine>.create(ctx, fields, event)` runs its start transition and arms its timers. Don't insert them directly.",
       replace:
         "A replace on {{table}} rewrites a machine's state ({{owned}}). Patch the app's own fields instead, and change the state by sending the machine an event.",
       delete:
-        "{{table}} rows hold a machine's state ({{owned}}), and deleting one skips the machine: a pending timer, a refund or a link never happens. Send it to a final state (a deletion is a transition, like a project's DELETE), or from internal code `<machine>.purge(ctx, id)`, which deletes its timers and records it.",
-      library: "{{table}} is the machine library's table: only the library writes it.",
+        "{{table}} rows hold a machine's state ({{owned}}), and deleting one skips the machine: a pending timer, a refund or a link never happens. Send it to a final state (a deletion is a transition, like a project's DELETE), or from internal code `<machine>.purge(ctx, id)`, which cancels its timers and records it.",
       unknownTable:
         "This {{method}} {{verb}} `{{key}}`{{via}}, which by its name is a machine's state. If that's so, send the machine an event instead. If it isn't, name the table, `{{named}}`, so this rule can tell.",
       unresolved:
@@ -124,7 +123,7 @@ export default {
     function keysIn(value, keys) {
       const found = new Map();
       const add = (key, node, verb, via) => {
-        if ((keys ? keys.has(key) : isStateName(key)) && !found.has(key)) found.set(key, { key, node, verb, via });
+        if ((keys ? keys.has(key) : isOwnedName(key)) && !found.has(key)) found.set(key, { key, node, verb, via });
       };
       collect(value, { at: value, via: "", keys, add, depth: 0 });
       if (types)
@@ -210,8 +209,6 @@ export default {
             : literalsAt(types, args[0])
           : tablesOfId(types, args[0]);
 
-        const library = tables?.find((table) => LIBRARY_TABLES.includes(table));
-        if (library) return report("library", { table: library });
         // With types, the data model says which tables hold a machine. Without
         // them, a key named like a state field is taken to be one.
         const fields = tables && owned ? tables.flatMap((table) => owned.get(table) ?? []) : null;
@@ -219,7 +216,9 @@ export default {
         const table = tables?.[0];
         const written = value ? keysIn(value, fields ? new Set(fields) : null) : [];
         if (method !== "patch") {
-          if (fields || written.length) report(method, { table: table ?? "this table", owned: (fields ?? written.map((item) => item.key)).join(", ") });
+          // The message names the state fields; their timers go with them.
+          const named = (fields ?? written.map((item) => item.key)).filter((key) => !isTimersName(key) || !(fields ?? []).includes(key.slice(0, -"Timers".length)));
+          if (fields || written.length) report(method, { table: table ?? "this table", owned: named.join(", ") });
           return;
         }
         for (const { key, node, verb, via } of written)

@@ -27,7 +27,7 @@ export const projectState = v.union(
 );
 
 // One version's build. It ends once. Its 20-second watchdog is the version
-// machine's timer, kept in the library's machineTimers table, not here.
+// machine's timer, kept beside the state on the row (schema.ts), not here.
 const model = v.union(...MODELS.map((name) => v.literal(name)));
 export const versionState = v.union(
   v.object({ kind: v.literal("building"), model }),
