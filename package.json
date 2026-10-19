@@ -1,0 +1,28 @@
+{
+  "name": "state-machines",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "convex dev",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p convex && tsc --noEmit -p . && tsc --noEmit -p eslint-rules",
+    "lint": "eslint . && vitest run --config eslint-rules/vitest.config.ts",
+    "diagrams": "tsx scripts/diagrams.ts",
+    "check": "npm run typecheck && npm test && npm run lint && tsx scripts/diagrams.ts --check",
+    "check:examples": "npm run check --prefix examples/business && npm run check --prefix examples/coordination"
+  },
+  "dependencies": {
+    "convex": "1.46.0",
+    "convex-helpers": "0.1.128"
+  },
+  "devDependencies": {
+    "@edge-runtime/vm": "^5.0.0",
+    "@types/node": "^24.19.2",
+    "convex-test": "0.0.61",
+    "eslint": "^10.12.0",
+    "tsx": "^4.20.0",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.71.2",
+    "vitest": "^4.1.10"
+  }
+}

@@ -1,0 +1,210 @@
+import { codeOf } from "./test.code";
+import { convexTest } from "convex-test";
+import { makeFunctionReference } from "convex/server";
+import { ConvexError } from "convex/values";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { api, internal } from "./_generated/api";
+import { machines } from "./machines";
+import { approval } from "./approval/approval";
+import { review } from "./approval/review";
+import { isolationSchema } from "./isolationProbe.fixture";
+import { job } from "./job/job";
+import { fulfillment } from "./order/fulfillment";
+import { payment, WINDOW_MS } from "./order/payment";
+import { subscription } from "./subscription/subscription";
+import { firstResponse, lifecycle, resolution } from "./ticket/ticket";
+import { advance, created, errorOf, historyOf, initConvexTest, modules, orderSetup, timersOf } from "./test.setup";
+
+// Links between machines. The catalog checks link names and sender roles
+// when it loads; a link's target IDs are checked at runtime (approval.test.ts).
+// Under `ignore`, a receiver's refusal leaves the sender's step standing and
+// is recorded in its history. A receiver's bug fails the sender either way.
+const all = [payment, fulfillment, subscription, review, approval, lifecycle, firstResponse, resolution, job];
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+test("every declared link names an event its target receives from the sender, and every received event is sent", () => {
+  expect(all.map((machine) => `${machine.table}.${machine.field}`)).toEqual([
+    "orders.paymentState",
+    "orders.fulfillmentState",
+    "subscriptions.state",
+    "documents.state",
+    "approvals.state",
+    "tickets.lifecycleState",
+    "tickets.firstResponseState",
+    "tickets.resolutionState",
+    "jobs.state",
+  ]);
+  expect(machines.manifests).toHaveLength(9);
+  expect(machines.manifests.map((item) => item.name)).toEqual(all.map((item) => item.name));
+});
+
+test("constant fragments expand into every intended state in all five scenarios", () => {
+  const sources = (machine: (typeof machines.manifests)[number], event: string) =>
+    machine.transitions
+      .filter((step) => step.event === event)
+      .map((step) => step.from)
+      .sort();
+  for (const [name, event, states] of [
+    ["payment", "CANCEL", ["awaiting", "authorised"]],
+    ["subscription", "CANCEL", ["trialing", "active", "past_due", "charging", "grace", "paused"]],
+    ["approval", "APPROVE", ["pending", "escalated"]],
+    ["lifecycle", "SOLVE", ["open", "pending_customer", "on_hold"]],
+    ["job", "CANCEL", ["queued", "running", "retrying"]],
+  ] as const)
+    expect(
+      sources(
+        machines.manifests.find((machine) => machine.name === name)!,
+        event,
+      ),
+      name,
+    ).toEqual([...states].sort());
+});
+
+test("timer expiry ignores a refusing fulfillment, while manual cancellation rolls back", async () => {
+  const s = await orderSetup();
+  // A divergent row, as a bad import might leave it: fulfillment already finished.
+  await s.t.run((ctx) => ctx.db.patch("orders", s.id, { fulfillmentState: { kind: "cancelled", cancelledAt: Date.now() } }));
+  expect(await errorOf(s.ana.mutation(api.order.orders.cancel, { orderId: s.id }))).toMatchObject({ code: "LINK_REFUSED" });
+  expect(await s.t.run((ctx) => ctx.db.get("products", s.productId))).toMatchObject({ stock: 4 });
+  await advance(s.t, WINDOW_MS + 1_000);
+  expect(await s.t.run((ctx) => ctx.db.get("products", s.productId))).toMatchObject({ stock: 5 });
+  expect(await s.t.run((ctx) => ctx.db.get("orders", s.id))).toMatchObject({ paymentState: { kind: "voided", reason: "unpaid" } });
+  expect((await historyOf(s.t, "payment", s.id)).at(-1)).toMatchObject({ kind: "ignored", event: "NEVER_PAID" });
+});
+
+test("an ignored receiver's bug fails expiry, preserving stock, state, history and the pending timer until rearmed", async () => {
+  const s = await orderSetup();
+  const before = await s.t.run(async (ctx) => ({
+    row: await ctx.db.get("orders", s.id),
+    history: await ctx.db.query("machineHistory").collect(),
+    timers: await ctx.db.query("machineTimers").collect(),
+  }));
+  const broken = vi.spyOn(codeOf(fulfillment).effects, "cancel").mockImplementation(async (ctx) => {
+    await ctx.db.insert("notifications", { to: "operator", text: "Receiver wrote" });
+    await ctx.scheduler.runAfter(0, internal.machines.pruneHistory, { before: 0 });
+    throw new Error("Fulfillment cancellation bug");
+  });
+  await advance(s.t, WINDOW_MS + 1_000);
+  expect(await s.t.run((ctx) => ctx.db.get("products", s.productId))).toMatchObject({ stock: 4 });
+  expect(await s.t.run((ctx) => ctx.db.get("orders", s.id))).toEqual(before.row);
+  expect(await s.t.run((ctx) => ctx.db.query("notifications").collect())).toEqual([]);
+  const jobs = await s.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+  expect(jobs).toHaveLength(1);
+  expect(jobs[0].state.kind).toBe("failed");
+  expect(jobs).not.toContainEqual(expect.objectContaining({ name: "machines:pruneHistory" }));
+  expect(await s.t.run((ctx) => ctx.db.query("machineHistory").collect())).toEqual(before.history);
+  expect(await s.t.run((ctx) => ctx.db.query("machineTimers").collect())).toEqual(before.timers);
+  expect(await s.t.mutation(internal.machines.overdueTimers, {})).toMatchObject([{ machine: "payment", event: "NEVER_PAID", jobState: "failed" }]);
+  broken.mockRestore();
+  await s.t.mutation(internal.machines.rearmTimer, { machine: "payment", id: s.id, event: "NEVER_PAID" });
+  await advance(s.t, 1_000);
+  expect(await s.t.run((ctx) => ctx.db.get("orders", s.id))).toMatchObject({
+    paymentState: { kind: "voided" },
+    fulfillmentState: { kind: "cancelled" },
+  });
+  expect(await s.t.run((ctx) => ctx.db.get("products", s.productId))).toMatchObject({ stock: 5 });
+  expect(await timersOf(s.t, "payment", s.id)).toEqual([]);
+});
+
+test("SOLVE fails when an ignored SLA receiver has a bug, undoing even the earlier successful first-response link", async () => {
+  const t = initConvexTest();
+  const cara = t.withIdentity({ subject: "cara" });
+  const agent = t.withIdentity({ subject: "alex", roles: ["agent"] });
+  const id = await created(cara.mutation(api.ticket.tickets.open, { subject: "Billing", priority: "urgent" }));
+  const before = await t.run(async (ctx) => ({
+    row: await ctx.db.get("tickets", id),
+    history: await ctx.db.query("machineHistory").collect(),
+    timers: await ctx.db.query("machineTimers").collect(),
+  }));
+  const broken = vi.spyOn(codeOf(resolution).effects, "meet").mockImplementation(async (ctx) => {
+    await ctx.db.insert("notifications", { to: "operator", text: "SLA wrote" });
+    throw new Error("SLA receiver bug");
+  });
+  expect(await errorOf(agent.mutation(api.ticket.tickets.agent, { ticketId: id, event: { type: "SOLVE" } }))).toContain("SLA receiver bug");
+  expect(await t.run((ctx) => ctx.db.get("tickets", id))).toEqual(before.row);
+  expect(await t.run((ctx) => ctx.db.query("machineTimers").collect())).toEqual(before.timers);
+  expect(await t.run((ctx) => ctx.db.query("machineHistory").collect())).toEqual(before.history);
+  expect(await t.run((ctx) => ctx.db.query("notifications").collect())).toEqual([]);
+  broken.mockRestore();
+  expect(await agent.mutation(api.ticket.tickets.agent, { ticketId: id, event: { type: "SOLVE" } })).toMatchObject({
+    status: "done",
+    to: "solved",
+    created: {},
+  });
+  expect(await t.run((ctx) => ctx.db.get("tickets", id))).toMatchObject({
+    lifecycleState: { kind: "solved" },
+    firstResponseState: { kind: "met" },
+    resolutionState: { kind: "met" },
+  });
+  expect(await timersOf(t, "resolution", id)).toEqual([]);
+});
+
+test("a rollback link propagates a receiver bug too, and undoes the sender", async () => {
+  const s = await orderSetup();
+  vi.spyOn(codeOf(fulfillment).effects, "cancel").mockImplementation(async (ctx) => {
+    await ctx.db.insert("notifications", { to: "operator", text: "Receiver wrote" });
+    throw new Error("Cancellation receiver bug");
+  });
+  expect(await errorOf(s.ana.mutation(api.order.orders.cancel, { orderId: s.id }))).toContain("Cancellation receiver bug");
+  expect(await s.t.run((ctx) => ctx.db.get("orders", s.id))).toMatchObject({
+    paymentState: { kind: "awaiting" },
+    fulfillmentState: { kind: "unfulfilled" },
+  });
+  expect(await s.t.run((ctx) => ctx.db.get("products", s.productId))).toMatchObject({ stock: 4 });
+  expect(await s.t.run((ctx) => ctx.db.query("notifications").collect())).toEqual([]);
+});
+
+for (const code of ["LINK_DEPTH", "LINK_BUDGET"])
+  test(`an ignored SLA receiver's ${code} fails SOLVE rather than recording an ignored delivery`, async () => {
+    const t = initConvexTest();
+    const cara = t.withIdentity({ subject: "cara" });
+    const agent = t.withIdentity({ subject: "alex", roles: ["agent"] });
+    const id = await created(cara.mutation(api.ticket.tickets.open, { subject: "Billing", priority: "urgent" }));
+    const before = await t.run(async (ctx) => ({
+      row: await ctx.db.get("tickets", id),
+      history: await ctx.db.query("machineHistory").collect(),
+      timers: await ctx.db.query("machineTimers").collect(),
+    }));
+    // Inject the library's structured error at the real receiver boundary.
+    // The root suite covers reaching the actual depth and budget limits.
+    vi.spyOn(codeOf(resolution).effects, "meet").mockRejectedValue(new ConvexError({ code, message: "Injected receiver limit" }));
+    expect(await errorOf(agent.mutation(api.ticket.tickets.agent, { ticketId: id, event: { type: "SOLVE" } }))).toMatchObject({ code });
+    expect(
+      await t.run(async (ctx) => ({
+        row: await ctx.db.get("tickets", id),
+        history: await ctx.db.query("machineHistory").collect(),
+        timers: await ctx.db.query("machineTimers").collect(),
+      })),
+    ).toEqual(before);
+  });
+
+test("a failed rollback below a timer's isolated receiver leaves only the timer sender committed", async () => {
+  const t = convexTest(isolationSchema, modules);
+  await t.mutation(makeFunctionReference<"mutation">("isolationProbe.fixture:create"), {});
+  vi.advanceTimersByTime(2_000);
+  await t.finishInProgressScheduledFunctions();
+  expect(await t.run((ctx) => ctx.db.query("sources").unique())).toMatchObject({ state: { kind: "done" } });
+  expect(await t.run((ctx) => ctx.db.query("receivers").unique())).toMatchObject({ state: { kind: "running" } });
+  expect((await t.run((ctx) => ctx.db.query("notes").collect())).map((row) => row.text)).toEqual(["source"]);
+  expect(await t.run((ctx) => ctx.db.query("machineTimers").collect())).toEqual([]);
+  expect(await t.run((ctx) => ctx.db.query("machineHistory").collect())).toContainEqual(
+    expect.objectContaining({ machine: "source", kind: "ignored", reasons: [expect.stringContaining("source refused it")] }),
+  );
+});
+
+test("send reports the source's final state after an ignored receiver links back", async () => {
+  const t = convexTest(isolationSchema, modules);
+  await t.mutation(makeFunctionReference<"mutation">("isolationProbe.fixture:create"), {});
+  expect(await t.mutation(makeFunctionReference<"mutation">("isolationProbe.fixture:go"), {})).toEqual({
+    status: "done",
+    from: "running",
+    to: "done",
+    created: {},
+  });
+  expect(await t.run((ctx) => ctx.db.query("sources").unique())).toMatchObject({ state: { kind: "done" } });
+});
