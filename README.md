@@ -10,6 +10,8 @@ We've been climbing the abstraction ladder for a long time now. We used to under
 
 To be totally honest, most of us don't really read the code anymore either, the agents write it. So if we still want to understand our apps at all, I think our understanding has to move up a level too. What I'm proposing is that the next level is the state machine: the states your app can be in, and the ways it can get from one to another.
 
+Now this won't give you the whole picture. Plenty of an app isn't a state machine, so there's other work you'll still need to do to understand the rest of it. But it does bite off a good chunk: the lifecycles, the things in your app that move through stages over time, which in my experience is where a lot of the nasty bugs live.
+
 The important bit is that the diagram isn't something someone drew after the fact. It's generated from the same rules the code runs, so you can look at it and see what your agent actually built, without reading the code.
 
 The great thing about doing this on Convex is that the states live right in your schema, so you can see exactly which states a row can be in, and the database holds you to them. A row's state has to be one of those states, with exactly that state's data, or Convex won't store it. So a project can't be `building` without the version it's building, for example.
@@ -249,6 +251,16 @@ The rules are code, so a change applies to every row from its next event. Rows d
 - Removing or renaming a state means moving the rows in it first. Convex checks every row against the schema when you deploy, so it refuses a deploy that would leave a row in a state the union no longer has. Keep the old member, migrate those rows out, then remove it.
 - Changing a state's data is an ordinary schema change: widen, migrate, narrow.
 - Renaming an event breaks callers still sending the old name (`INVALID_EVENT`). Renaming a machine starts its history again, as history is kept by the machine's name.
+
+**What shouldn't be a state machine?**
+A machine is for something that moves through stages over time, where what's allowed depends on the stage, and people, servers, timers or other rows can move it. Most of an app isn't like that, so leave the rest as plain code:
+- Fields you just edit, like a name, a profile, settings or a prompt, stay plain fields on the row. The exception is a field that only the machine may change: see "A field every state shares" under Patterns.
+- Numbers that go up and down, like credits, stock or a position, aren't states. Guards and effects read and write them. Something that changes every few seconds belongs in a table of its own.
+- What a page shows, search and aggregates are queries.
+- A straight pipeline with retries draws a single line. [The workflow component](https://www.convex.dev/components/workflow) may fit it better.
+- Rules across many rows, and the logic inside an effect, stay in code. The diagram shows a guard's or an effect's name, not what it does.
+
+So the diagrams show your app's lifecycles, not the whole app.
 
 **And when I change a timer?**
 A pending timer keeps the due time it was armed with. Change an `after` and rows already waiting keep their old deadline, until they next enter the state or you call `armTimers`. Remove a timer and the row's next step cancels it. If it fires before that, its state refuses it, and it's spent.
