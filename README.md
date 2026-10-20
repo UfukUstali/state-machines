@@ -6,9 +6,15 @@ It's a Convex component, `@convex-dev/state-machines`: a library your mutations 
 
 ## Why
 
-Agents write most of the code now. A state machine gives you a picture of what they wrote that you can trust, because the picture is generated from the code that runs. You can see every state a project can be in, every way it can move, who can move it and why they might not be allowed, without reading the code.
+We've been climbing the abstraction ladder for a long time now. We used to understand machine code, then assembly, then C, then higher-level languages like Java and JavaScript, and at each step most of us stopped reading the level below.
 
-And it's built for how Convex works:
+To be totally honest, most of us don't really read the code anymore either, the agents write it. So if we still want to understand our apps at all, I think our understanding has to move up a level too. What I'm proposing is that the next level is the state machine: the states your app can be in, and the ways it can get from one to another.
+
+The important bit is that the diagram isn't something someone drew after the fact. It's generated from the same rules the code runs, so you can look at it and see what your agent actually built, without reading the code.
+
+The great thing about doing this on Convex is that the states live right in your schema, so you can see exactly which states a row can be in, and the database holds you to them. A row's state has to be one of those states, with exactly that state's data, or Convex won't store it. So a project can't be `building` without the version it's building, for example.
+
+## How it works on Convex
 
 - **The state lives on your row.** It's a union in your schema, one member per state, tagged with `kind`. Each state carries only its own data, so a combination that makes no sense can't be stored, and `state.kind` takes an ordinary index.
 - **A step is one mutation.** Guards can read the database, effects write your tables, and the new state commits with them, or nothing does.
