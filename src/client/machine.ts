@@ -13,6 +13,7 @@
 //   send(ctx, id, event)         an event, after its role's check. `server` events need the internal ctx
 //   inspect(ctx, id)             what this caller may do now, and why not, without writing
 //   purge(ctx, id)               internal code: delete a row in a final state, and its timers
+//   armTimers(ctx, id)           internal code: arm a row's timers for its state, as a migration needs
 //
 // `decide` is the one code path send and inspect share, so inspect predicts
 // the role check and the transition send would take (LBI #635). It can't
@@ -373,6 +374,12 @@ export type Machine<DM extends DM0, C> = {
   inspect(ctx: ReadCtx<DM>, id: GenericId<TableOf<C>>, events?: ForRow<RoleEvent<C>, C>[]): Promise<Inspection<TypeOf<ForRow<RoleEvent<C>, C>>, KindOf<DM, C>> | null>;
   /** Internal code only: deletes a row whose machines are all in final states (or any, with `force`), cancels its timers, and records it. */
   purge(ctx: StepCtx<DM> & InternalCtx, id: GenericId<TableOf<C>>, options?: { force?: boolean }): Promise<void>;
+  /**
+   * Internal code only: arms the timers the row's state has, as if it had
+   * just entered it, and cancels any it had. For a row a migration moved into
+   * a state, which has none yet. Returns what it armed.
+   */
+  armTimers(ctx: StepCtx<DM> & InternalCtx, id: GenericId<TableOf<C>>): Promise<{ event: string; dueAt: number }[]>;
   /** The row's history, oldest first unless `order` is "desc". Empty for a machine with `history: false`. */
   history(ctx: HistoryCtx, id: GenericId<TableOf<C>>, options: { paginationOpts: PaginationOptions; order?: "asc" | "desc" }): Promise<PaginationResult<HistoryEntry>>;
   readonly "~types": { rules: C; table: TableOf<C>; fields: FieldsOf<DM, C>; state: StateOf<DM, C>; kind: KindOf<DM, C> };
@@ -769,7 +776,7 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
   // so a timer whose step stays put is periodic. A fired `at` timer whose
   // field didn't move is spent: its time has passed. A timer no state has any
   // more (the rules changed) is cancelled. No timers before or after: no work.
-  async function armTimers(ctx: AnyCtx, id: string, current: readonly Timer[], before: State | null, after: State, fired?: string) {
+  async function nextTimers(ctx: AnyCtx, id: string, current: readonly Timer[], before: State | null, after: State, fired?: string) {
     const moved = before?.kind !== after.kind;
     const wanted = manifest.states.find((state) => state.kind === after.kind)!.timers;
     const kept: Timer[] = [];
@@ -917,7 +924,7 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
       step.run.wrote = true;
       const { next, created } = await effect(ctx, transition, args, step);
       const current = timersOf(runtime, row);
-      const armed = timers && (await armTimers(ctx, id, current, state, next, by.kind === "timer" ? event.type : undefined));
+      const armed = timers && (await nextTimers(ctx, id, current, state, next, by.kind === "timer" ? event.type : undefined));
       // Staying put with nothing changed doesn't write the row, so nothing reading it re-runs.
       const changed = { ...(same(next, stored) ? {} : { [field]: next }), ...(timers && !same(armed, current) ? { [timers]: armed } : {}) };
       if (Object.keys(changed).length) await db.patch(id as GenericId<string>, changed as never);
@@ -936,7 +943,7 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
     begin: async (ctx: AnyCtx, fields: Loose, event: Event, by: By, transition: Item0) =>
       (await effect(ctx, transition, { id: undefined, row: snapshot(fields), state: undefined, event: snapshot(event), from: fromOf(by) }, null)).next,
     async born(ctx: AnyCtx, id: string, state: State, event: Event, by: By) {
-      const armed = timers ? await armTimers(ctx, id, [], null, state) : [];
+      const armed = timers ? await nextTimers(ctx, id, [], null, state) : [];
       if (armed.length) await raw(ctx).patch(id as GenericId<string>, { [timers!]: armed } as never);
       await record(ctx, { subject: id, kind: "step", event: event.type, from: "start", to: state.kind, by, reasons: [] });
     },
@@ -978,6 +985,19 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
           await machine.record(ctx, { subject: id, kind: "purged", event: "", from, to: "", by: { kind: "server" }, reasons });
         }
         await db.delete(normal as GenericId<string>);
+      });
+    },
+    async armTimers(ctx: AnyCtx, id: string) {
+      catalogOf(runtime);
+      internalOnly(ctx, `${name}.armTimers`);
+      return await exclusive(ctx, async (shared) => {
+        const db = raw(ctx);
+        const row = (await loadRow(db, id)) ?? fail("NOT_FOUND", `No ${table} row with that ID.`);
+        if (!timers) return [];
+        shared.wrote = true;
+        const armed = await nextTimers(ctx, id, timersOf(runtime, row), null, row[field] as State);
+        await db.patch(id as GenericId<string>, { [timers]: armed } as never);
+        return armed.map(({ event, dueAt }) => ({ event, dueAt }));
       });
     },
     async history(ctx: HistoryCtx, id: string, { paginationOpts, order }: { paginationOpts: PaginationOptions; order?: "asc" | "desc" }) {

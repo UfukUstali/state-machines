@@ -266,6 +266,23 @@ describe("timers", () => {
     expect(await timers(t, "tester", id)).toEqual([timer]);
   });
 
+  test("armTimers arms a migrated row's timers for its state, as if it had just entered it, from internal code only", async () => {
+    const t = initFixtureTest();
+    const [id] = await makeTesters(t, 1);
+    const { dueAt } = (await testerState(t, id)) as { dueAt: number };
+    // A row a migration moved into `idle`: the state, and no timers yet.
+    await t.run((ctx) => ctx.db.patch("testers", id, { stateTimers: [] }));
+    expect(await codeOf(t.run((ctx) => tester.armTimers(ctx as never, id)))).toBe("INTERNAL_ONLY");
+    expect(await t.run(async (ctx) => tester.armTimers(await internal(ctx), id))).toEqual([{ event: "DUE", dueAt }]);
+    // Again replaces it: still one timer.
+    expect(await t.run(async (ctx) => tester.armTimers(await internal(ctx), id))).toEqual([{ event: "DUE", dueAt }]);
+    expect(await timers(t, "tester", id)).toEqual([expect.objectContaining({ event: "DUE", dueAt })]);
+    // It fires as any timer does, once.
+    await advance(t, 61_000);
+    expect(await testerState(t, id)).toMatchObject({ n: 1 });
+    expect(await timers(t, "tester", id)).toEqual([]);
+  });
+
   test("a failed timer goes with its state: the row can still move on another way", async () => {
     const t = initFixtureTest();
     const [id] = await makeTesters(t, 1);

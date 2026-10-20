@@ -82,6 +82,10 @@ export async function senders() {
   await project.purge(internalCtx, projectId, { force: true });
   // @ts-expect-error a public mutation's ctx can't purge
   await project.purge(ctx, projectId);
+  // Arming a migrated row's timers is internal code's too.
+  await version.armTimers(internalCtx, versionId);
+  // @ts-expect-error a public mutation's ctx can't arm timers
+  await version.armTimers(ctx, versionId);
   // Nor run the operator's functions, or a delivery.
   await machines.failedTimers(internalCtx, {});
   // @ts-expect-error a public mutation's ctx can't list the failed timers

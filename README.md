@@ -180,11 +180,10 @@ You can move one lifecycle at a time: an order, a build, a booking. Each one doe
 1. **Write the machine** from what your code does today: its states, events, guards and effects. Draw it with `stateDiagram` and check the picture matches the lifecycle you think you have. It often doesn't, and that's the point.
 2. **Migrate the rows** the usual Convex way. Add `state` (and `stateTimers`) as optional fields, have the code that writes the status set `state` too, and backfill every row from its old fields with a migration ([the migrations component](https://www.convex.dev/components/migrations) helps). Then, in one deploy, make the fields required and add the machine: `defineMachine` needs the field required. A migration writes `state` directly, which the lint rule flags, so give its `eslint-disable` a reason.
 3. **Switch the code** that touches the table onto the catalog's builders (`convex/functions.ts`), one function at a time, turning each status write into an event. Code still on Convex's own builders isn't guarded, which is what lets you switch gradually. Once nothing uses the old fields, drop them, and refuse the raw builders with a lint rule (the example apps' `no-restricted-imports`), so nothing slips back.
-4. **Timers.** A row you migrate into a state with a timer starts with none. Let those rows finish the way they did before, or arm their timers in the migration:
+4. **Arm the timers.** A row you migrate into a state with a timer starts with none. Once the machine is live, run a migration that calls `armTimers` on those rows: it arms what the row's state has, as if the row had just entered it. It needs the internal brand, so build that migration's mutation with the catalog's `internalMutation`.
 
 ```ts
-const job = await ctx.scheduler.runAt(dueAt, internal.machines.deliver, { machine: "version", id, event: "TIMED_OUT", dueAt });
-await ctx.db.patch("versions", id, { stateTimers: [{ event: "TIMED_OUT", dueAt, job }] });
+await version.armTimers(ctx, versionId); // [{ event: "TIMED_OUT", dueAt }]
 ```
 
 History starts from the first step each row takes through the machine.
@@ -217,6 +216,7 @@ await project.create(ctx, fields, event)     // done { id, from: "start", to } o
 await project.send(ctx, id, event)           // done { from, to, created } or rejected { code, reasons }
 await project.inspect(ctx, id, eventsToTry?) // { kind, events this caller may send, timers }, or null
 await project.purge(ctx, id, { force? })     // internal ctx only: deletes a row in a final state, and cancels its timers
+await project.armTimers(ctx, id)             // internal ctx only: arms its state's timers, as if it had just entered it
 await project.history(ctx, id, { paginationOpts, order? }) // its history, oldest first, from the component
 project.events.owner, project.startEvents.owner // validators for an endpoint's args
 project.results.send                         // validators for its `returns`: create, send and inspect
@@ -234,6 +234,46 @@ machines.failedTimers(ctx), machines.rearmTimer(ctx, { machine, id, event }), ma
 - **Suspend and restore.** Keep the state to go back to in the suspended state's data, and give the restoring event a guarded list, one guard per state it can return to.
 - **Calling an outside service.** A step is one mutation, so its effect schedules an action, the state says the call is out (`building`), and the action reports back through an internal mutation as a `server` event (`projects.report`).
 - **Two independent things on one row.** Give each its own machine on its own field (`paymentState`, `fulfillmentState`), both born by the same event. Each draws its own diagram.
+
+## FAQ
+
+**What happens to rows when I change a machine?**
+The rules are code, so a change applies to every row from its next event. Rows don't pin a version. What a row stores is its state, so that's the part to be careful with:
+- Adding a state, an event, a guard or a transition needs nothing else.
+- Removing or renaming a state means moving the rows in it first. Convex checks every row against the schema when you deploy, so it refuses a deploy that would leave a row in a state the union no longer has. Keep the old member, migrate those rows out, then remove it.
+- Changing a state's data is an ordinary schema change: widen, migrate, narrow.
+- Renaming an event breaks callers still sending the old name (`INVALID_EVENT`). Renaming a machine starts its history again, as history is kept by the machine's name.
+
+**And when I change a timer?**
+A pending timer keeps the due time it was armed with. Change an `after` and rows already waiting keep their old deadline, until they next enter the state or you call `armTimers`. Remove a timer and the row's next step cancels it. If it fires before that, its state refuses it, and it's spent.
+
+**How do I migrate a machine's rows?**
+With a migration, like any Convex data ([the migrations component](https://www.convex.dev/components/migrations) helps). A migration that sets `state` goes round the machine on purpose: no guards, no effects, no history. Build it with Convex's own `internalMutation`, as the catalog's refuses that write, and give the lint rule's `eslint-disable` a reason. Then call `armTimers` for the rows that land in a state with timers. [Using it in an existing app](#using-it-in-an-existing-app) walks through it.
+
+**What if a row ends up somewhere it shouldn't?**
+- A step threw: nothing commits, so the row is still where it was. Fix the bug and send the event again.
+- A timer's step threw: the row stays in its state, and the timer stays pending with its job failed. `failedTimers` lists it, and a cron can check it, as the example's `checkTimers` does. Fix the bug, then `rearmTimer`.
+- Its stored state doesn't match its member (an import, or a deploy with schema validation off): `send` and `inspect` refuse it with `UNKNOWN_STATE` rather than hand a guard half a state. Fix it with a migration.
+- It needs moving by hand: add an event for it, such as an admin's `RESET`, so the move is on the diagram and in history. A raw write works too, as a migration does, but it skips everything the machine does.
+- It needs to go: `purge(ctx, id, { force: true })` deletes it from any state, cancels its timers, and records that it was forced.
+
+**Do two events on one row conflict?**
+They queue. Each step reads and writes its row, so Convex runs them one after the other, retrying the second. Events on different rows don't touch each other, unless a guard reads a row the other writes, like an account's credits. Within one mutation, await each `send` in turn.
+
+**What does it cost?**
+A step is your own mutation, plus one call to the component when history is on. Timers live on the row, so reading them costs nothing extra. `inspect` is a query that runs the guards, so it reads what they read. An `ignore` link runs its receiver as a nested mutation.
+
+**What does history keep?**
+For each step: the event's name, the state before and after, who sent it (a role, `server`, a timer, or the row that linked it), and why a refusal or an ignored link happened. Not the event's payload, so nothing a user typed ends up in it. Prune it with `pruneHistory`, or turn it off per machine.
+
+**Where does auth go?**
+In your app, as roles. Each role's check gets `ctx.auth` and the row, and runs before any guard. The component never sees auth: history records the role's name.
+
+**How do I find rows in a state?**
+`state.kind` is an ordinary field, so index it: `.index("by_project_state", ["projectId", "state.kind", "number"])`.
+
+**Are there limits?**
+Links go 4 deep and 100 per step. Past either, the step fails. To tell more rows than that, see "A wide fan-out" under Patterns.
 
 ## Testing
 
