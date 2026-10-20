@@ -165,6 +165,30 @@ stateDiagram-v2
   cancelled --> [*]
 ```
 
+## Using it in an existing app
+
+You can move one lifecycle at a time: an order, a build, a booking. Each one does mean reshaping the table it lives on, and changing the code that writes to it. Your other tables stay as they are.
+
+**What changes**
+
+- **The table.** A status field, and the optional fields only some statuses use (`status: "failed"` with `error?` and `refundedAt?`), become one `state` field: a union with a member per state, each holding only its own data. Add `stateTimers: machineTimers` beside it if any state has a timer. The table's other fields stay.
+- **Reads.** `row.status` becomes `row.state.kind`, and an index on `status` becomes one on `state.kind`.
+- **Writes.** A patch that sets the status becomes an event, `machine.send(ctx, id, event)`. An insert becomes `machine.create(ctx, fields, event)`, and a delete becomes a transition into a final state, or `purge`. Webhooks and actions report back through an internal mutation, as `server` events.
+
+**How to move one over**
+
+1. **Write the machine** from what your code does today: its states, events, guards and effects. Draw it with `stateDiagram` and check the picture matches the lifecycle you think you have. It often doesn't, and that's the point.
+2. **Migrate the rows** the usual Convex way. Add `state` (and `stateTimers`) as optional fields, have the code that writes the status set `state` too, and backfill every row from its old fields with a migration ([the migrations component](https://www.convex.dev/components/migrations) helps). Then, in one deploy, make the fields required and add the machine: `defineMachine` needs the field required. A migration writes `state` directly, which the lint rule flags, so give its `eslint-disable` a reason.
+3. **Switch the code** that touches the table onto the catalog's builders (`convex/functions.ts`), one function at a time, turning each status write into an event. Code still on Convex's own builders isn't guarded, which is what lets you switch gradually. Once nothing uses the old fields, drop them, and refuse the raw builders with a lint rule (the example apps' `no-restricted-imports`), so nothing slips back.
+4. **Timers.** A row you migrate into a state with a timer starts with none. Let those rows finish the way they did before, or arm their timers in the migration:
+
+```ts
+const job = await ctx.scheduler.runAt(dueAt, internal.machines.deliver, { machine: "version", id, event: "TIMED_OUT", dueAt });
+await ctx.db.patch("versions", id, { stateTimers: [{ event: "TIMED_OUT", dueAt, job }] });
+```
+
+History starts from the first step each row takes through the machine.
+
 ## The pieces
 
 - **Events, by who sends them.** A role (`owner`), `server` (internal code), another machine, or a timer. A role comes with the sentence a refused caller gets, and its check runs before any guard.
@@ -208,19 +232,8 @@ machines.failedTimers(ctx), machines.rearmTimer(ctx, { machine, id, event }), ma
 - **A wide fan-out.** One step sends 100 links at most. To tell more rows than that, have the effect schedule an internal mutation that sends a server event to one page of rows and schedules the next.
 - **Webhook dedupe.** Keep the provider's event ID once the step is done, as `projects.report` does, so a retry is dropped and a refused report can run again.
 - **Suspend and restore.** Keep the state to go back to in the suspended state's data, and give the restoring event a guarded list, one guard per state it can return to.
-
-## Not supported
-
-| | What to do instead |
-| --- | --- |
-| Parallel regions | Two machines on one row, each on its own `<name>State` field |
-| History states | Keep the state to go back to in the data, with a guarded list |
-| Entry and exit effects | Do the work in each transition's effect. Timers are armed on entry and cancelled on exit |
-| `always` (eventless) transitions | A guarded list on the event that leads there |
-| Compound states and shared transitions | A constant spread into each state's `on` |
-| A link with a payload | The receiver reads the sender's row by `from.id` |
-| An effect calling `ctx.runMutation` | Use `sends`, which the library delivers |
-| Invoking a service | The effect schedules an action, and the action reports back through an internal mutation (`projects.report`) |
+- **Calling an outside service.** A step is one mutation, so its effect schedules an action, the state says the call is out (`building`), and the action reports back through an internal mutation as a `server` event (`projects.report`).
+- **Two independent things on one row.** Give each its own machine on its own field (`paymentState`, `fulfillmentState`), both born by the same event. Each draws its own diagram.
 
 ## Testing
 
