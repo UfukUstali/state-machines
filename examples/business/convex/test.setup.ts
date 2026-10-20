@@ -3,24 +3,24 @@ import { convexTest } from "convex-test";
 import type { GenericDataModel, GenericQueryCtx } from "convex/server";
 import type { GenericId } from "convex/values";
 import { vi } from "vitest";
-import historySchema from "../../../convex/lib/history/schema";
 import { api, components } from "./_generated/api";
 import schema from "./schema";
 import type { MutationCtx } from "./functions";
 import { machines } from "./machines";
-import type { InternalCtx } from "../../../convex/lib/machine";
+import type { InternalCtx } from "@convex-dev/state-machines";
+import { register, throughInternal } from "@convex-dev/state-machines/test";
+export { asInternal, throughInternal } from "@convex-dev/state-machines/test";
 
 // Multiple dots in the file name, so the Convex bundler skips this file.
-// Every test instance gets the history component, whose files are the
-// library's, at the repo root.
+// Every test instance gets the package's component.
 export const modules = import.meta.glob("./**/*.*s");
-const historyModules = import.meta.glob("../../../convex/lib/history/**/*.*s");
-export const withHistory = <T extends { registerComponent(path: string, schema: typeof historySchema, glob: typeof historyModules): void }>(t: T) => {
-  t.registerComponent("machineHistory", historySchema, historyModules);
+/** A test instance with the stateMachines component registered, as convex.config.ts installs it. */
+export const withComponent = <T extends Parameters<typeof register>[0]>(t: T) => {
+  register(t);
   return t;
 };
 
-export const initConvexTest = () => withHistory(convexTest(schema, modules));
+export const initConvexTest = () => withComponent(convexTest(schema, modules));
 export type Test = ReturnType<typeof initConvexTest>;
 
 // Moves fake time on by `ms`, letting everything due on the way run. A
@@ -74,24 +74,11 @@ export const timersOf = (t: Test, machine: string, subject: string) =>
     const row = (await ctx.db.get(table as never, subject as never)) as Record<string, unknown> | null;
     return (row?.[`${field}Timers`] ?? []) as { event: string; dueAt: number; job: GenericId<"_scheduled_functions"> }[];
   });
-/** A row's history, oldest first, as the machineHistory component keeps it. */
+/** A row's history, oldest first, as the component keeps it. */
 export async function historyOf(t: { run<R>(fn: (ctx: { runQuery: GenericQueryCtx<GenericDataModel>["runQuery"] }) => Promise<R>): Promise<R> }, machine: string, subject: string) {
-  const list = await t.run((ctx) => ctx.runQuery(components.machineHistory.lib.list, { machine, subject, paginationOpts: { numItems: 1000, cursor: null } }));
+  const list = await t.run((ctx) => ctx.runQuery(components.stateMachines.lib.list, { machine, subject, paginationOpts: { numItems: 1000, cursor: null } }));
   return list.page;
 }
-
-/** Runs through the catalog's internal builder, including its error rethrow. */
-export async function throughInternal<Ctx extends object, R>(
-  catalog: { internalMutation: unknown },
-  ctx: Ctx,
-  handler: (ctx: Ctx & InternalCtx) => Promise<R>,
-) {
-  // Convex exposes _handler at runtime; its published type omits this test hook.
-  const fn = (catalog.internalMutation as (fn: object) => { _handler: (ctx: Ctx, args: object) => Promise<R> })({ args: {}, handler });
-  return await fn._handler(ctx, {});
-}
-export const asInternal = <Ctx extends object>(catalog: { internalMutation: unknown }, ctx: Ctx) =>
-  throughInternal(catalog, ctx, async (inner) => inner);
 
 /** Exercise the real internal builder, including its error rethrow. */
 export const internalRun = <R>(t: Pick<Test, "mutation">, handler: (ctx: MutationCtx & InternalCtx) => Promise<R>) =>

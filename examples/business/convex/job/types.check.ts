@@ -1,5 +1,5 @@
-import type { InternalCtx } from "../../../../convex/lib/machine";
-import { defineMachine } from "../../../../convex/lib/machine";
+import type { InternalCtx } from "@convex-dev/state-machines";
+import { defineMachine } from "@convex-dev/state-machines";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../functions";
 import schema from "../schema";

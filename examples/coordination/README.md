@@ -1,13 +1,13 @@
 # Coordination
 
-A Convex app with five state machines built on the library at the repo root (`convex/lib/machine.ts`). Each scenario coordinates more than one row: a waitlist that offers freed places, a match and its players, a post and its revisions, a user whose suspension remembers where it was, and deliveries passed between drivers. They share one schema and one catalog, and the tests run them on convex-test's fake clock and real scheduler.
+A Convex app with five state machines built on `@convex-dev/state-machines`, installed as any app would. Each scenario coordinates more than one row: a waitlist that offers freed places, a match and its players, a post and its revisions, a user whose suspension remembers where it was, and deliveries passed between drivers. They share one schema and one catalog, and the tests run them on convex-test's fake clock and real scheduler.
 
 ## Running it
 
-This folder has no packages of its own: everything resolves from the repo root's `node_modules`, so run `npm install` there first. Then, from here:
+Run `npm install` at the repo root first: this folder's package resolves to the root's. The tests run from the root, with every other suite (`npm test`). From here:
 
 ```bash
-npm run check          # typecheck convex/ and scripts/, run the tests, lint, check docs/diagrams.md is current
+npm run typecheck      # convex/ and scripts/
 npm run diagrams       # rewrite docs/diagrams.md from the catalog
 npm run check:probes   # slower: each @ts-expect-error in convex/scenarios.check.ts must fail on its own
 npm run codegen        # deploy once to an anonymous local backend (ports 3260/3261) and regenerate convex/_generated
@@ -19,7 +19,7 @@ npm run dev            # the same, watching
 Shared files:
 
 - `convex/schema.ts`: every scenario's tables. A machine with timers keeps them beside its state, in `stateTimers` (`onboardingStateTimers` for `onboardingState`).
-- `convex/convex.config.ts`: installs the library's `machineHistory` component (`convex/lib/history/` at the repo root), which keeps every machine's history.
+- `convex/convex.config.ts`: installs the package's `stateMachines` component, which keeps every machine's history.
 - `convex/machines.ts`: the catalog, and the internal `deliver`, `rearmTimer`, `failedTimers` and `pruneHistory` mutations.
 - `convex/functions.ts`: the guarded `mutation` and `internalMutation` builders, which refuse a direct write to a machine's state.
 - `convex/scenarios.check.ts`: compile-time probes. `convex/writes.fixture.ts`: the same mistakes at runtime, with casts.

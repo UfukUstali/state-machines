@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { defineMachine } from "../../../../convex/lib/machine";
+import { defineMachine } from "@convex-dev/state-machines";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { DatabaseReader } from "../_generated/server";
 import type { MutationCtx } from "../functions";

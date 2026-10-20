@@ -3,23 +3,22 @@ import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
 import type { GenericId } from "convex/values";
 import { vi } from "vitest";
-import historySchema from "../../../convex/lib/history/schema";
+import { register } from "@convex-dev/state-machines/test";
 import { components } from "./_generated/api";
 import { machines } from "./machines";
 import schema from "./schema";
-export { asInternal, throughInternal } from "../../../convex/test.setup";
+export { asInternal, throughInternal } from "@convex-dev/state-machines/test";
 
 // Multiple dots in the file name, so the Convex bundler skips this file.
-// Every test instance gets the history component, whose files are the
-// library's, at the repo root.
+// Every test instance gets the package's component.
 export const modules = import.meta.glob("./**/*.*s");
-const historyModules = import.meta.glob("../../../convex/lib/history/**/*.*s");
-export const withHistory = <T extends { registerComponent(path: string, schema: typeof historySchema, glob: typeof historyModules): void }>(t: T) => {
-  t.registerComponent("machineHistory", historySchema, historyModules);
+/** A test instance with the stateMachines component registered, as convex.config.ts installs it. */
+export const withComponent = <T extends Parameters<typeof register>[0]>(t: T) => {
+  register(t);
   return t;
 };
 
-export const initConvexTest = () => withHistory(convexTest(schema, modules));
+export const initConvexTest = () => withComponent(convexTest(schema, modules));
 export type Test = ReturnType<typeof initConvexTest>;
 
 // Moves fake time on by `ms`, jumping from one due job to the next so a
@@ -59,7 +58,7 @@ export async function codeOf(promise: Promise<unknown>) {
 
 /** A row's history, newest first, as the history component keeps it. Empty for a machine with `history: false`. */
 export async function historyOf(t: Test, machine: string, subject: string) {
-  const list = await t.run((ctx) => ctx.runQuery(components.machineHistory.lib.list, { machine, subject, order: "desc", paginationOpts: { numItems: 1000, cursor: null } }));
+  const list = await t.run((ctx) => ctx.runQuery(components.stateMachines.lib.list, { machine, subject, order: "desc", paginationOpts: { numItems: 1000, cursor: null } }));
   return list.page;
 }
 
@@ -80,5 +79,5 @@ export async function timersOf(t: Test, machine: string, subject: string) {
 /** A timer's scheduled job state: "pending", "failed", "success", "canceled", or "none" with no such timer. */
 export async function jobOf(t: Test, machine: string, subject: string, event: string) {
   const timer = (await timersOnRow(t, machine, subject)).find((item) => item.event === event);
-  return timer ? await t.run(async (ctx) => (await ctx.db.system.get(timer.job))?.state.kind) : "none";
+  return timer ? await t.run(async (ctx) => (await ctx.db.system.get("_scheduled_functions", timer.job))?.state.kind) : "none";
 }

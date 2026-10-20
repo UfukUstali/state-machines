@@ -1,7 +1,7 @@
 import type { Code } from "../capture.setup";
 import type { Infer } from "convex/values";
 import { makeFunctionReference } from "convex/server";
-import { defineMachine, defineMachines, type InternalCtx } from "../../../convex/lib/machine";
+import { defineMachine, defineMachines, type InternalCtx } from "@convex-dev/state-machines";
 import type { Doc, Id } from "./_generated/dataModel";
 import { booking } from "./booking/booking";
 import { delivery } from "./dispatch/delivery";

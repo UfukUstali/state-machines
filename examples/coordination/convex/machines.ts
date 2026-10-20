@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { defineMachines, deliveryArgs, type Machines } from "../../../convex/lib/machine";
+import { defineMachines, deliveryArgs, type Machines } from "@convex-dev/state-machines";
 import { components, internal } from "./_generated/api";
 import { internalMutation, mutation } from "./_generated/server";
 import { booking } from "./booking/booking";
@@ -17,7 +17,7 @@ import schema from "./schema";
 // from here, and it throws at load if a state field has no machine or two, or
 // if a link or a create doesn't line up.
 export const machines: Machines<typeof schema> = defineMachines(schema, [booking, match, player, post, revision, kyc, onboarding, access, delivery], {
-  mutation, internalMutation, deliver: internal.machines.deliver, history: components.machineHistory,
+  mutation, internalMutation, deliver: internal.machines.deliver, component: components.stateMachines,
 });
 
 // Timers and isolated ignore links share this branded internal mutation.

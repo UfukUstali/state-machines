@@ -1,12 +1,12 @@
 # Business workflows
 
-A Convex app with five business workflows, built from nine state machines on the library at the repo root (`../../convex/lib/machine.ts`). Each machine owns one field on its table, a union of its states. A machine with timers keeps them beside it on the row, and the library's `machineHistory` component keeps every machine's history. App code writes through the guarded builders in `convex/functions.ts`, so it can only change a machine's state by sending it an event. Diagrams of every machine, generated from their definitions, are in [docs/diagrams.md](docs/diagrams.md).
+A Convex app with five business workflows, built from nine state machines on `@convex-dev/state-machines`, installed as any app would. Each machine owns one field on its table, a union of its states. A machine with timers keeps them beside it on the row, and the library's `machineHistory` component keeps every machine's history. App code writes through the guarded builders in `convex/functions.ts`, so it can only change a machine's state by sending it an event. Diagrams of every machine, generated from their definitions, are in [docs/diagrams.md](docs/diagrams.md).
 
 ## Running it
 
-The app has no packages of its own and resolves them from the repo root, so run `npm install` there first. Then, from this folder:
+Run `npm install` at the repo root first: this folder's package resolves to the root's. The tests run from the root, with every other suite (`npm test`). From this folder:
 
-- `npm run check` typechecks, runs the tests, lints with the library's rules and checks the diagrams are current.
+- `npm run typecheck` typechecks `convex/` and `scripts/`.
 - `npm test` runs the tests alone, on convex-test with fake time.
 - `npm run diagrams` regenerates `docs/diagrams.md`.
 - `npm run codegen` runs `convex dev --once` against a local anonymous deployment, which regenerates `convex/_generated/`.
@@ -65,7 +65,7 @@ Files: `convex/job/`: `states.ts`, `job.ts`, the endpoints in `jobs.ts`, `job.te
 
 ## Shared files
 
-- `convex/convex.config.ts`: installs the `machineHistory` component from the repo root.
+- `convex/convex.config.ts`: installs the package's `stateMachines` component.
 - `convex/schema.ts`: every table, with a timers field (`stateTimers` or `<name>StateTimers`) beside each state field whose machine has timers.
 - `convex/machines.ts`: the catalog of all nine machines, the delivery mutation for timers, and the operators' internal mutations (`failedTimers`, `rearmTimer`, `pruneHistory`).
 - `convex/functions.ts`: the guarded `mutation` and `internalMutation` the app uses.

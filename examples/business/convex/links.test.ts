@@ -13,7 +13,7 @@ import { fulfillment } from "./order/fulfillment";
 import { payment, WINDOW_MS } from "./order/payment";
 import { subscription } from "./subscription/subscription";
 import { firstResponse, lifecycle, resolution } from "./ticket/ticket";
-import { advance, created, errorOf, historyOf, initConvexTest, modules, orderSetup, timersOf, withHistory, type Test } from "./test.setup";
+import { advance, created, errorOf, historyOf, initConvexTest, modules, orderSetup, timersOf, withComponent, type Test } from "./test.setup";
 
 // Links between machines. The catalog checks link names and sender roles
 // when it loads; a link's target IDs are checked at runtime (approval.test.ts).
@@ -172,7 +172,7 @@ for (const code of ["LINK_DEPTH", "LINK_BUDGET"])
   });
 
 test("a failed rollback below a timer's isolated receiver leaves only the timer sender committed", async () => {
-  const t = withHistory(convexTest(isolationSchema, modules));
+  const t = withComponent(convexTest(isolationSchema, modules));
   await t.mutation(makeFunctionReference<"mutation">("isolationProbe.fixture:create"), {});
   vi.advanceTimersByTime(2_000);
   await t.finishInProgressScheduledFunctions();
@@ -186,7 +186,7 @@ test("a failed rollback below a timer's isolated receiver leaves only the timer 
 });
 
 test("send reports the source's final state after an ignored receiver links back", async () => {
-  const t = withHistory(convexTest(isolationSchema, modules));
+  const t = withComponent(convexTest(isolationSchema, modules));
   await t.mutation(makeFunctionReference<"mutation">("isolationProbe.fixture:create"), {});
   expect(await t.mutation(makeFunctionReference<"mutation">("isolationProbe.fixture:go"), {})).toEqual({
     status: "done",

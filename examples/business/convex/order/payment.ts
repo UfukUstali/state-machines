@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { defineMachine } from "../../../../convex/lib/machine";
+import { defineMachine } from "@convex-dev/state-machines";
 import { internal } from "../_generated/api";
 import { signedInAs } from "../lib/auth";
 import schema from "../schema";

@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { defineMachines, deliveryArgs, type Machines } from "../../../convex/lib/machine";
+import { defineMachines, deliveryArgs, type Machines } from "@convex-dev/state-machines";
 import { components, internal } from "./_generated/api";
 import { internalMutation, mutation } from "./_generated/server";
 import { approval } from "./approval/approval";
@@ -19,7 +19,7 @@ import { firstResponse, lifecycle, resolution } from "./ticket/ticket";
 export const machines: Machines<typeof schema> = defineMachines(
   schema,
   [payment, fulfillment, subscription, review, approval, lifecycle, firstResponse, resolution, job],
-  { mutation, internalMutation, deliver: internal.machines.deliver, history: components.machineHistory },
+  { mutation, internalMutation, deliver: internal.machines.deliver, component: components.stateMachines },
 );
 
 // Timers and isolated ignore links share one branded delivery mutation.

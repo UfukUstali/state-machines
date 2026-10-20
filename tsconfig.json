@@ -1,15 +1,28 @@
 {
-  // For scripts/ and vitest.config.ts. convex/ has its own tsconfig.
+  // The package: src/, built to dist/ by tsconfig.build.json. The lint rules
+  // in src/eslint are plain JS, with their own tsconfig. Each example app has
+  // its own.
   "compilerOptions": {
     "strict": true,
     "target": "ESNext",
+    "lib": ["ES2023", "dom", "DOM.Iterable"],
+    "forceConsistentCasingInFileNames": true,
+    "allowSyntheticDefaultImports": true,
+    "noErrorTruncation": true,
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2023", "dom"],
-    "skipLibCheck": true,
-    "noEmit": true,
+    "types": ["node"],
+
+    "composite": true,
     "isolatedModules": true,
-    "types": ["node"]
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "rootDir": "./src",
+    "outDir": "./dist",
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true
   },
-  "include": ["scripts/**/*", "vitest.config.ts"]
+  "include": ["./src/**/*"],
+  "exclude": ["./src/eslint/**"]
 }

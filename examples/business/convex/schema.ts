@@ -1,6 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { machineTimers } from "../../../convex/lib/machine";
+import { machineTimers } from "@convex-dev/state-machines";
 import { approvalState, reviewState } from "./approval/states";
 import { jobState } from "./job/states";
 import { fulfillmentState, orderLine, paymentState } from "./order/states";

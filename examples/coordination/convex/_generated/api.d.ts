@@ -85,5 +85,5 @@ export declare const internal: FilterApi<
 >;
 
 export declare const components: {
-  machineHistory: import("../../../../convex/lib/history/_generated/component.js").ComponentApi<"machineHistory">;
+  stateMachines: import("@convex-dev/state-machines/_generated/component.js").ComponentApi<"stateMachines">;
 };

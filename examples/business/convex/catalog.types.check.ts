@@ -1,6 +1,6 @@
 // Compile-time checks for the catalog and its operators. Nothing runs this
 // file. Each expected error must really be an error when this app typechecks.
-import { defineMachine, defineMachines } from "../../../convex/lib/machine";
+import { defineMachine, defineMachines } from "@convex-dev/state-machines";
 import type { MutationCtx } from "./functions";
 import { machines } from "./machines";
 import { probeSchema, counter } from "./timerProbe.fixture";

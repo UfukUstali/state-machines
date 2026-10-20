@@ -1,4 +1,4 @@
-import { defineMachine } from "../../../../convex/lib/machine";
+import { defineMachine } from "@convex-dev/state-machines";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { DatabaseReader } from "../_generated/server";
 import schema from "../schema";

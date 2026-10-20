@@ -2,7 +2,7 @@
 // wraps defineMachine and keeps each machine's callbacks. Tests replace one
 // to act out a buggy deploy without changing production code.
 import { vi } from "vitest";
-import type { defineMachine } from "../../../convex/lib/machine";
+import type { defineMachine } from "@convex-dev/state-machines";
 import type schema from "./schema";
 import type { payment } from "./order/payment";
 import type { fulfillment } from "./order/fulfillment";
@@ -12,8 +12,8 @@ import type { lifecycle, firstResponse, resolution } from "./ticket/ticket";
 import type { review } from "./approval/review";
 
 const captured = vi.hoisted(() => new WeakMap<object, unknown>());
-vi.mock("../../../convex/lib/machine", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../../convex/lib/machine")>();
+vi.mock("@convex-dev/state-machines", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@convex-dev/state-machines")>();
   return {
     ...actual,
     defineMachine: (...args: Parameters<typeof actual.defineMachine>) => {

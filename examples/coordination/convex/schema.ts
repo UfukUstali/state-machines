@@ -1,6 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { machineTimers } from "../../../convex/lib/machine";
+import { machineTimers } from "@convex-dev/state-machines";
 import { bookingState } from "./booking/states";
 import { deliveryState } from "./dispatch/states";
 import { accessState, kycState, onboardingState } from "./kyc/states";
@@ -46,6 +46,7 @@ export default defineSchema({
     state: playerState,
   })
     // Join order is _creationTime, so the next host is the first row here.
+    // eslint-disable-next-line @convex-dev/no-duplicate-indexes -- by_match orders a match's players by when they joined; by_match_state orders them by state first.
     .index("by_match", ["matchId"])
     .index("by_match_state", ["matchId", "state.kind"]),
 

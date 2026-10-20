@@ -1,5 +1,5 @@
 import type { DataModel } from "./_generated/dataModel";
-import type { AppCtx } from "../../../convex/lib/machine";
+import type { AppCtx } from "@convex-dev/state-machines";
 import { machines } from "./machines";
 
 // The app's mutation builders. App code imports these, not the ones in

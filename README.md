@@ -2,7 +2,7 @@
 
 Write your app's lifecycles (an order, a build, a booking) as state machines that run inside your own Convex mutations. The rules are plain data, so the diagram is drawn from the same rules the code runs and can't drift from it. The state is a typed field on your own row, so you query it like any other field.
 
-It's experimental: not on npm yet, and not used in production. The library is `convex/lib/machine.ts` and `convex/lib/mermaid.ts`, with a small `machineHistory` component in `convex/lib/history/`. The rest of `convex/` is an example app built on it.
+It's a Convex component, `@convex-dev/state-machines`: a library your mutations call, and a small component that keeps each machine's history. It's experimental: not published to npm yet, and not used in production.
 
 ## Why
 
@@ -14,27 +14,26 @@ And it's built for how Convex works:
 - **A step is one mutation.** Guards can read the database, effects write your tables, and the new state commits with them, or nothing does.
 - **Asking is free.** `inspect` runs the same decision as `send` without writing, in a query, so a page can show what you can do next, and why not, reactively.
 
-## Try it
+## Install
 
 ```bash
-npm install
-npm run check            # types, tests, the lint rules, and the diagrams up to date
-npm run check:examples   # the ten machines in examples/
-npm run diagrams         # rewrite docs/diagrams.md from the machines
+npm install @convex-dev/state-machines
 ```
 
-To run the example app on a local backend:
+Then install its component in `convex/convex.config.ts`:
 
-```bash
-CONVEX_AGENT_MODE=anonymous npx convex dev --local-cloud-port 3300 --local-site-port 3301
-npx convex run seed:seed   # Mia, 40 credits and two projects: prints their IDs
-npx convex run --identity '{"subject":"mia"}' projects:send '{"projectId":"<project>","event":{"type":"BUILD"}}'
-npx convex run projects:report '{"versionId":"<version>","event":{"type":"SUCCEEDED"},"reportId":"r1"}'
+```ts
+import { defineApp } from "convex/server";
+import stateMachines from "@convex-dev/state-machines/convex.config.js";
+
+const app = defineApp();
+app.use(stateMachines);
+export default app;
 ```
 
-## How it looks
+## How to use it
 
-The example in `convex/` is Let's Build It, where kids build games by prompting an AI. A **project** goes from no app, to building, to ready, and through editing when the kid changes it. Each build is a **version**, with a 20-second watchdog, fallback models, and a refund if it fails.
+The walkthrough is [examples/lets-build-it](examples/lets-build-it/README.md): Let's Build It, where kids build games by prompting an AI. A **project** goes from no app, to building, to ready, and through editing when the kid changes it. Each build is a **version**, with a 20-second watchdog, fallback models, and a refund if it fails.
 
 ### 1. The states, in your schema
 
@@ -49,6 +48,8 @@ export const versionState = v.union(
 );
 
 // convex/schema.ts
+import { machineTimers } from "@convex-dev/state-machines";
+
 export default defineSchema({
   projects: defineTable({ accountId: v.id("accounts"), name: v.string(), nextNumber: v.number(), state: projectState }),
   versions: defineTable({ projectId: v.id("projects"), /* ... */ state: versionState, stateTimers: machineTimers }) // its timers, beside its state
@@ -62,6 +63,8 @@ The first argument is the rules, as data. The second is the code that the names 
 
 ```ts
 // convex/version.ts
+import { defineMachine } from "@convex-dev/state-machines";
+
 export const version = defineMachine(schema, {
   name: "version",
   table: "versions",
@@ -98,19 +101,16 @@ export const version = defineMachine(schema, {
 
 ### 3. Wiring it up
 
-Install the history component, then put every machine in one catalog, which checks them together when the app loads and makes the app's mutation builders.
+Every machine goes in one catalog, which checks them together when the app loads and makes the app's mutation builders.
 
 ```ts
-// convex/convex.config.ts
-const app = defineApp();
-app.use(machineHistory); // from ./lib/history/convex.config
-export default app;
-
 // convex/machines.ts
+import { defineMachines, deliveryArgs, type Machines } from "@convex-dev/state-machines";
+
 export const machines: Machines<typeof schema> = defineMachines(schema, [project, version], {
-  ...{ mutation, internalMutation }, // Convex's raw builders
+  ...{ mutation, internalMutation }, // Convex's raw builders, from ./_generated/server
   deliver: internal.machines.deliver,
-  history: components.machineHistory,
+  component: components.stateMachines,
 });
 export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver }); // timers and links
 
@@ -138,7 +138,7 @@ export const nextSteps = query({
 
 ### 5. The diagram
 
-`npm run diagrams` draws every machine into [docs/diagrams.md](docs/diagrams.md), and `npm run check` fails if it's out of date. Here's the version:
+`stateDiagram(manifest)` draws one machine as Mermaid, and `linkedDiagram(manifests)` draws every machine and the links between them, from `machines.manifests`. The example's `npm run diagrams` writes them all to [docs/diagrams.md](examples/lets-build-it/docs/diagrams.md), and its check fails if they're out of date. Here's the version:
 
 ```mermaid
 stateDiagram-v2
@@ -173,7 +173,7 @@ stateDiagram-v2
 - **A row is born by an event.** `create(ctx, fields, event)` runs the `start` transition. A transition can also `creates` rows of another machine, as a project's BUILD creates a version.
 - **Links** tell another machine about a step, once it's saved. `rollback` means both steps happen or neither does. `ignore` means a refusal over there doesn't undo this step, and history records why. A bug over there fails this step either way, so it gets retried once it's fixed.
 - **Timers** are events the clock sends: `after` a delay, or `at` a time in the state's data. A machine with timers keeps them on its row, in `stateTimers` beside its state: each one's event, due time and scheduled job. Leaving a state cancels them. A timer whose step throws stays pending, and `failedTimers` and `rearmTimer` are there for an operator.
-- **History** is a fact per step, kept by the `machineHistory` component and read with `machine.history(ctx, id, { paginationOpts })`. Each step makes one call to it. Turn it off per machine with `history: false`: then nothing is recorded, the machine never calls the component, and its refusals go to the logs.
+- **History** is a fact per step, kept by the `stateMachines` component and read with `machine.history(ctx, id, { paginationOpts })`. Each step makes one call to it. Turn it off per machine with `history: false`: then nothing is recorded, the machine never calls the component, and its refusals go to the logs.
 - **Deleting** a row is a transition into a final state. `purge` is for operators, and `ctx.db.delete` on a machine's table is refused.
 - **The write guard.** The app's builders give a `ctx.db` that can't write a machine's state: a type error, an error at runtime, and a lint rule for casts. `server` events and `purge` need the `internalMutation` builder's ctx.
 
@@ -222,27 +222,48 @@ machines.failedTimers(ctx), machines.rearmTimer(ctx, { machine, id, event }), ma
 | An effect calling `ctx.runMutation` | Use `sends`, which the library delivers |
 | Invoking a service | The effect schedules an action, and the action reports back through an internal mutation (`projects.report`) |
 
-## More
+## Testing
 
-- [eslint-rules/](eslint-rules/README.md): the lint rules that keep the design intact when an agent is in a hurry.
+`@convex-dev/state-machines/test` registers the component with [convex-test](https://docs.convex.dev/testing/convex-test), and has the helpers a machine's tests need:
+
+```ts
+import { advance, asInternal, register } from "@convex-dev/state-machines/test";
+
+const t = convexTest(schema, modules);
+register(t); // the component, as convex.config.ts installs it
+await t.run(async (ctx) => version.send(await asInternal(machines, ctx), versionId, { type: "SUCCEEDED" })); // a server event
+await advance(t, 20_000); // with vi.useFakeTimers(): runs every timer due on the way
+```
+
+## Lint rules
+
+`@convex-dev/state-machines/eslint` has four rules that keep the design intact when an agent is in a hurry: no optional fields beside a machine's state, no direct writes to its state or timers, no way round the internal brand, and a reason on any `eslint-disable` that turns one off. See [src/eslint](src/eslint/README.md).
+
+```js
+// eslint.config.js
+import machines from "@convex-dev/state-machines/eslint";
+
+export default [{ files: ["convex/**/*.ts"], ...machines.configs.recommended }];
+```
+
+## Examples
+
+- [examples/lets-build-it](examples/lets-build-it/README.md): the walkthrough above, a project and its versions.
 - [examples/business](examples/business/README.md): an order, a subscription, a document approval, a support ticket and an AI job queue.
 - [examples/coordination](examples/coordination/README.md): a booking, a game lobby, scheduled publishing, KYC checks and delivery dispatch.
 
-## Layout
+## Developing
+
+```bash
+npm install
+npm run dev     # builds the package, and runs Let's Build It on a Convex deployment
+npm run check   # build, typecheck, lint, every test, and every example's diagrams
+```
 
 ```
-convex/
-  lib/machine.ts        the library
-  lib/mermaid.ts        the diagrams, from the machines
-  lib/history/          the machineHistory component
-  convex.config.ts      installs it
-  states.ts, schema.ts  the example's states and schema
-  project.ts, version.ts  its two machines
-  machines.ts           the catalog, the delivery mutation, and the operator's functions
-  functions.ts          the app's mutation builders
-  projects.ts           the example's endpoints
-  *.test.ts             the tests; fixtures/ has test-only machines
-eslint-rules/           the lint rules and their tests
-examples/               ten more machines, in two apps
-scripts/diagrams.ts     writes docs/diagrams.md
+src/client/      the library: defineMachine, defineMachines, the diagrams, and its tests
+src/component/   the stateMachines component: history
+src/eslint/      the lint rules and their tests
+src/test.ts      @convex-dev/state-machines/test
+examples/        three apps that install the package
 ```

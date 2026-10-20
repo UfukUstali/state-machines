@@ -1,6 +1,6 @@
 import type { Auth } from "convex/server";
 import { v } from "convex/values";
-import { defineMachine } from "../../../../convex/lib/machine";
+import { defineMachine } from "@convex-dev/state-machines";
 import schema from "../schema";
 import type { Resumable } from "./states";
 

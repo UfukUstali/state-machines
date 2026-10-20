@@ -1,0 +1,18 @@
+{
+  // The rules are plain JS, which runs in Node: this lets typed lint read
+  // them, without type-checking them.
+  "compilerOptions": {
+    "strict": true,
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "dom"],
+    "skipLibCheck": true,
+    "noEmit": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "allowJs": true,
+    "types": ["node"]
+  },
+  "include": ["*.ts", "*.js"]
+}

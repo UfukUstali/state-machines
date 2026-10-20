@@ -5,7 +5,7 @@ import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { machines } from "./machines";
 import { probeSchema } from "./timerProbe.fixture";
-import { errorOf, historyOf, modules, orderSetup, withHistory } from "./test.setup";
+import { errorOf, historyOf, modules, orderSetup, withComponent } from "./test.setup";
 
 // Server events and operator handlers. Both need the ctx of the catalog's
 // internalMutation, however a public mutation reaches them. Pruning history
@@ -29,9 +29,9 @@ test("the internal brand survives destructuring and never bypasses the customer'
 });
 
 test("server start events also require the internal brand", async () => {
-  const t = withHistory(convexTest(probeSchema, modules));
-  const publicCreate = makeFunctionReference<"mutation", {}>("timerProbe.fixture:publicCreate");
-  const create = makeFunctionReference<"mutation", {}, { status: "done"; id: string }>("timerProbe.fixture:create");
+  const t = withComponent(convexTest(probeSchema, modules));
+  const publicCreate = makeFunctionReference<"mutation", Record<string, never>>("timerProbe.fixture:publicCreate");
+  const create = makeFunctionReference<"mutation", Record<string, never>, { status: "done"; id: string }>("timerProbe.fixture:create");
   const purge = makeFunctionReference<"mutation", { id: string }>("timerProbe.fixture:purge");
   expect(await errorOf(t.mutation(publicCreate, {}))).toMatchObject({ code: "INTERNAL_ONLY" });
   expect(await t.run((ctx) => ctx.db.query("counters").collect())).toEqual([]);
@@ -55,7 +55,7 @@ test("bounded history pruning leaves the independent provider inbox intact", asy
   await s.t.mutation(internal.order.orders.providerEvent, { orderId: s.id, eventId: "auth", event: { type: "AUTHORISED", authorisationId: "a1" } });
   // More than a batch: pruning must stay bounded and tell the operator to continue.
   const fact = { machine: "payment", subject: s.id, kind: "step" as const, event: "PROBE", from: "awaiting", to: "awaiting", by: "server", reasons: [] };
-  await s.t.run((ctx) => ctx.runMutation(components.machineHistory.lib.record, { facts: Array.from({ length: 501 }, () => fact) }));
+  await s.t.run((ctx) => ctx.runMutation(components.stateMachines.lib.record, { facts: Array.from({ length: 501 }, () => fact) }));
   const before = Date.now() + 1_000;
   const pruned = await s.t.mutation(internal.machines.pruneHistory, { before });
   expect(pruned).toEqual({ deleted: 500, more: true });

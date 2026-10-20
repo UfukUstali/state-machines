@@ -1,40 +1,51 @@
+import pluginJs from "@eslint/js";
+import convexPlugin from "@convex-dev/eslint-plugin";
+import globals from "globals";
 import tseslint from "typescript-eslint";
-import machines from "./eslint-rules/index.js";
+import machines from "./src/eslint/index.js";
 
-// The machines rules (eslint-rules/README.md): no optional or nullable fields
-// next to a machine's state union, no db writes to a machine's state or rows,
-// no way round the internal brand, and a reason on any eslint-disable that
-// turns one off. They find machines by the union's shape and the field's
-// name, and with types (convex/ is linted with them) by the app's DataModel.
+// Convex's own rules on every Convex function, and this package's rules
+// (src/eslint, `@convex-dev/state-machines/eslint`) on the example apps, as
+// an app would use them. With types, they read each app's DataModel.
 export default [
-  // The examples are apps of their own, with their own lint config (npm run check:examples).
-  { ignores: ["**/_generated/**", "**/node_modules/**", "examples/**"] },
   {
-    files: ["**/*.ts"],
-    languageOptions: { parser: tseslint.parser },
-    plugins: { machines, "@typescript-eslint": tseslint.plugin },
+    ignores: ["dist/**", "**/_generated/**", "**/node_modules/**", "**/.convex/**", "**/*.config.{js,mjs,cjs,ts}", "src/eslint/fixture/**"],
+  },
+  {
+    files: ["**/*.{js,mjs,ts}"],
+    languageOptions: { parser: tseslint.parser, parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
+    linterOptions: { reportUnusedDisableDirectives: "error" },
+  },
+  pluginJs.configs.recommended,
+  ...tseslint.configs.recommended,
+  {
     rules: {
-      "machines/no-optional-on-machine-tables": "error",
-      "machines/no-direct-state-writes": "error",
-      "machines/no-brand-bypass": "error",
-      "machines/require-disable-reason": "error",
+      "no-unused-vars": "off",
+      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+      "@typescript-eslint/no-unused-expressions": ["error", { allowShortCircuit: true, allowTernary: true, allowTaggedTemplates: true }],
     },
   },
-  // Types let the rules read the data model (which tables hold a machine),
-  // an ID's table, a spread's fields and a union imported from another file.
+  // Convex code: the package and each app's convex/ run in Convex's runtime.
   {
-    files: ["convex/**/*.ts", "scripts/**/*.ts"],
-    languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
-    linterOptions: { reportUnusedDisableDirectives: "error" },
-    rules: { "@typescript-eslint/no-explicit-any": "error" },
+    files: ["src/**/*.ts", "examples/*/convex/**/*.ts"],
+    languageOptions: { globals: globals.worker },
+    plugins: { "@convex-dev": convexPlugin },
+    rules: {
+      ...convexPlugin.configs.recommended[0].rules,
+      "@typescript-eslint/no-floating-promises": "error",
+    },
   },
+  // The lint rules, and the apps' scripts, run in Node.
+  { files: ["src/eslint/**/*.js", "examples/*/scripts/**/*.ts"], languageOptions: { globals: globals.node } },
+
+  // The package's rules on the example apps.
+  { files: ["examples/*/convex/**/*.ts"], ...machines.configs.recommended },
   // App code writes through the guarded builders in convex/functions.ts,
   // which the catalog makes from the raw ones in convex/machines.ts. The raw
-  // ones skip the write guard, compile-time and runtime. The history
-  // component has its own tables, and its own builders.
+  // ones skip the write guard, compile-time and runtime.
   {
-    files: ["convex/**/*.ts"],
-    ignores: ["convex/machines.ts", "convex/lib/history/**"],
+    files: ["examples/*/convex/**/*.ts"],
+    ignores: ["examples/*/convex/machines.ts", "examples/*/convex/functions.ts", "examples/*/convex/**/*.test.ts", "examples/*/convex/**/*.fixture.ts"],
     rules: {
       "no-restricted-imports": [
         "error",
@@ -51,22 +62,19 @@ export default [
       ],
     },
   },
-  // The library writes the machines' state. The tests, the compile-time probe
-  // and the fixtures write it on purpose, to prove the guards refuse it, and
-  // the rules' own tests are full of the mistakes they catch.
+  // The tests, the compile-time probes and the fixtures write a machine's
+  // state on purpose, to prove the guards refuse it, and run the delivery and
+  // reach for `_handler`, as the tests' way to the internal brand.
   {
-    files: ["convex/lib/machine.ts", "convex/**/*.test.ts", "convex/types.check.ts", "convex/fixtures/**"],
-    rules: { "machines/no-direct-state-writes": "off" },
+    files: ["examples/*/convex/**/*.test.ts", "examples/*/convex/**/*.check.ts", "examples/*/convex/**/*.fixture.ts", "examples/*/convex/test.*.ts", "examples/*/*.setup.ts"],
+    rules: { "machines/no-direct-state-writes": "off", "machines/no-brand-bypass": "off" },
   },
-  // convex/machines.ts registers the delivery. The tests, their setup, the
-  // probes and the fixtures run it, and reach for `_handler`, on purpose.
-  { files: ["convex/machines.ts"], rules: { "machines/no-brand-bypass": ["error", { deliver: false }] } },
+  // The compile-time probes (*.check.ts) are never run: their calls aren't
+  // awaited, and their arguments are there for their types.
   {
-    files: ["convex/**/*.test.ts", "convex/test.setup.ts", "convex/types.check.ts", "convex/fixtures/**"],
-    rules: { "machines/no-brand-bypass": "off" },
+    files: ["examples/*/convex/**/*.check.ts"],
+    rules: { "@typescript-eslint/no-floating-promises": "off", "@typescript-eslint/no-unused-vars": "off" },
   },
-  {
-    files: ["eslint-rules/**"],
-    rules: { "machines/no-optional-on-machine-tables": "off", "machines/no-direct-state-writes": "off", "machines/no-brand-bypass": "off" },
-  },
+  // Each app's convex/machines.ts registers the delivery.
+  { files: ["examples/*/convex/machines.ts"], rules: { "machines/no-brand-bypass": ["error", { deliver: false }] } },
 ];

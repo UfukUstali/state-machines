@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { defineMachine } from "../../../../convex/lib/machine";
+import { defineMachine } from "@convex-dev/state-machines";
 import schema from "../schema";
 
 // Scenario 3, the child. One revision of a post goes through review once:

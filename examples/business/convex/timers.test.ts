@@ -2,7 +2,7 @@ import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { probeSchema } from "./timerProbe.fixture";
-import { historyOf, modules, withHistory } from "./test.setup";
+import { historyOf, modules, withComponent } from "./test.setup";
 
 // Timers on a stay-put transition, with the counter machine in
 // timerProbe.fixture.ts: TICK stays running and counts, REFUSED is always
@@ -14,12 +14,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const create = makeFunctionReference<"mutation", {}, { status: "done"; id: string }>("timerProbe.fixture:create");
+const create = makeFunctionReference<"mutation", Record<string, never>, { status: "done"; id: string }>("timerProbe.fixture:create");
 const keep = makeFunctionReference<"mutation", { id: string }>("timerProbe.fixture:keep");
 const purge = makeFunctionReference<"mutation", { id: string }>("timerProbe.fixture:purge");
 
 test("a stay-put after timer repeats, and a refused one is spent and logged with history off", async () => {
-  const t = withHistory(convexTest(probeSchema, modules));
+  const t = withComponent(convexTest(probeSchema, modules));
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   const { id } = await t.mutation(create, {});
   // Advance separately: periodic timers deliberately never finishAll.
@@ -36,7 +36,7 @@ test("a stay-put after timer repeats, and a refused one is spent and logged with
 });
 
 test("staying in the state preserves existing after timers and leaves refused timers spent", async () => {
-  const t = withHistory(convexTest(probeSchema, modules));
+  const t = withComponent(convexTest(probeSchema, modules));
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   const { id } = await t.mutation(create, {});
   vi.advanceTimersByTime(2_000);

@@ -6,8 +6,8 @@
 //   npx tsx scripts/diagrams.ts           rewrite it
 //   npx tsx scripts/diagrams.ts --check   fail if it's out of date, or the links don't line up
 import { readFileSync, writeFileSync } from "node:fs";
-import type { Manifest } from "../../../convex/lib/machine";
-import { linkedDiagram, stateDiagram } from "../../../convex/lib/mermaid";
+import type { Manifest } from "@convex-dev/state-machines";
+import { linkedDiagram, stateDiagram } from "@convex-dev/state-machines";
 import { machines } from "../convex/machines";
 const all = machines.manifests;
 const manifest = (name: string) => all.find((item) => item.name === name)!;

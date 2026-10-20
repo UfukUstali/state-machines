@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { defineMachine } from "../../convex/lib/machine";
+import type { defineMachine } from "@convex-dev/state-machines";
 import type { booking } from "./convex/booking/booking";
 import type { delivery } from "./convex/dispatch/delivery";
 import type { kyc } from "./convex/kyc/kyc";
@@ -12,8 +12,8 @@ import type schema from "./convex/schema";
 // Capture callbacks for fault injection only in Vitest. Deployed machines
 // expose no implementation, and use the real library without this seam.
 const captured = vi.hoisted(() => new Map<string, unknown>());
-vi.mock("../../convex/lib/machine", async (original) => {
-  const library = await original<typeof import("../../convex/lib/machine")>();
+vi.mock("@convex-dev/state-machines", async (original) => {
+  const library = await original<typeof import("@convex-dev/state-machines")>();
   return {
     ...library,
     defineMachine: (...args: Parameters<typeof library.defineMachine>) => {

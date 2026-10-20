@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/**/*"],
+  // Tests, their fixtures and helpers stay out of dist. ./test is shipped as source.
+  "exclude": ["src/**/*.test.*", "src/test.ts", "src/client/fixtures/**", "src/client/_generated/**", "src/eslint/**"]
+}

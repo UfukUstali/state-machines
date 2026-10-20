@@ -1,4 +1,4 @@
-import type { AppCtx } from "../../../convex/lib/machine";
+import type { AppCtx } from "@convex-dev/state-machines";
 import type { DataModel } from "./_generated/dataModel";
 import { machines } from "./machines";
 

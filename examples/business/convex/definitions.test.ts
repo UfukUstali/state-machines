@@ -1,7 +1,7 @@
 import { defineSchema, defineTable, internalMutationGeneric, makeFunctionReference, mutationGeneric, type FunctionReference } from "convex/server";
 import { v } from "convex/values";
 import { expect, test } from "vitest";
-import { defineMachine, defineMachines, machineTimers } from "../../../convex/lib/machine";
+import { defineMachine, defineMachines, machineTimers } from "@convex-dev/state-machines";
 import { components } from "./_generated/api";
 import { probeSchema } from "./timerProbe.fixture";
 
@@ -101,6 +101,6 @@ test("the catalog accepts rollback below an isolated timer receiver", () => {
     { links: { "source.BACK": () => [] } },
   );
   const deliver = makeFunctionReference<"mutation">("timerProbe.fixture:fire") as unknown as FunctionReference<"mutation", "internal">;
-  const builders = { mutation: mutationGeneric, internalMutation: internalMutationGeneric, deliver, history: components.machineHistory };
+  const builders = { mutation: mutationGeneric, internalMutation: internalMutationGeneric, deliver, component: components.stateMachines };
   expect(() => defineMachines(schema, [source, receiver], builders)).not.toThrow();
 });

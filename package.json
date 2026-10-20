@@ -1,28 +1,92 @@
 {
-  "name": "state-machines",
-  "private": true,
+  "name": "@convex-dev/state-machines",
+  "description": "State machines for Convex: the rules are data, the state is a typed field on your own row, and the diagram is drawn from the rules the code runs.",
+  "repository": "github:convex/state-machines",
+  "homepage": "https://github.com/convex/state-machines#readme",
+  "bugs": {
+    "url": "https://github.com/convex/state-machines/issues"
+  },
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "keywords": [
+    "convex",
+    "component",
+    "state machine",
+    "statechart",
+    "workflow"
+  ],
   "type": "module",
+  "workspaces": [
+    "examples/*"
+  ],
   "scripts": {
-    "dev": "convex dev",
+    "dev": "convex dev --start 'npm run dev:build'",
+    "dev:build": "chokidar 'tsconfig*.json' 'src/**/*.ts' -i '**/*.test.ts' -c 'npm run build:codegen' --initial",
+    "predev": "convex init && npm run build:codegen",
+    "build": "tsc --project ./tsconfig.build.json",
+    "build:codegen": "npx convex codegen --component-dir ./src/component && npm run build",
+    "build:clean": "rm -rf dist *.tsbuildinfo && npm run build:codegen",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/eslint && npm run typecheck --workspaces",
+    "lint": "eslint .",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit -p convex && tsc --noEmit -p . && tsc --noEmit -p eslint-rules",
-    "lint": "eslint . && vitest run --config eslint-rules/vitest.config.ts",
-    "diagrams": "tsx scripts/diagrams.ts",
-    "check": "npm run typecheck && npm test && npm run lint && tsx scripts/diagrams.ts --check",
-    "check:examples": "npm run check --prefix examples/business && npm run check --prefix examples/coordination"
+    "test:watch": "vitest --clearScreen false",
+    "diagrams": "npm run diagrams --workspaces",
+    "check": "npm run build && npm run typecheck && npm run lint && npm test && npm run diagrams:check --workspaces && npm run check:probes -w examples/coordination",
+    "prepare": "npm run build",
+    "preversion": "npm ci && npm run build:clean && npm run check",
+    "alpha": "npm version prerelease --preid alpha && npm publish --tag alpha && git push --follow-tags",
+    "release": "npm version patch && npm publish && git push --follow-tags",
+    "version": "(npm whoami || npm login) && vim -c 'normal o' -c 'normal o## '$npm_package_version CHANGELOG.md && prettier -w CHANGELOG.md && git add CHANGELOG.md"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/client/index.d.ts",
+      "default": "./dist/client/index.js"
+    },
+    "./test": "./src/test.ts",
+    "./eslint": "./src/eslint/index.js",
+    "./_generated/component.js": {
+      "types": "./dist/component/_generated/component.d.ts"
+    },
+    "./_generated/component": {
+      "types": "./dist/component/_generated/component.d.ts"
+    },
+    "./convex.config.js": {
+      "types": "./dist/component/convex.config.d.ts",
+      "default": "./dist/component/convex.config.js"
+    },
+    "./convex.config": {
+      "types": "./dist/component/convex.config.d.ts",
+      "default": "./dist/component/convex.config.js"
+    }
+  },
+  "peerDependencies": {
+    "convex": "^1.46.0"
   },
   "dependencies": {
-    "convex": "1.46.0",
     "convex-helpers": "0.1.128"
   },
   "devDependencies": {
+    "@convex-dev/eslint-plugin": "^5.0.0",
     "@edge-runtime/vm": "^5.0.0",
+    "@eslint/js": "^10.0.1",
     "@types/node": "^24.19.2",
+    "chokidar-cli": "3.0.0",
+    "convex": "1.46.0",
     "convex-test": "0.0.61",
     "eslint": "^10.12.0",
+    "globals": "^17.13.0",
+    "prettier": "3.9.10",
     "tsx": "^4.20.0",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.71.2",
     "vitest": "^4.1.10"
-  }
+  },
+  "types": "./dist/client/index.d.ts",
+  "module": "./dist/client/index.js"
 }

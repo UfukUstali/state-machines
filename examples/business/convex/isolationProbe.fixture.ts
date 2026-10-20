@@ -3,7 +3,7 @@
 // step rolls back on its own and the timer's step stands.
 import { defineSchema, defineTable, internalMutationGeneric, makeFunctionReference, mutationGeneric } from "convex/server";
 import { v } from "convex/values";
-import { defineMachine, defineMachines, deliveryArgs, machineTimers } from "../../../convex/lib/machine";
+import { defineMachine, defineMachines, deliveryArgs, machineTimers } from "@convex-dev/state-machines";
 import { components } from "./_generated/api";
 
 const state = v.union(v.object({ kind: v.literal("running") }), v.object({ kind: v.literal("done") }));
@@ -71,7 +71,7 @@ const catalog = defineMachines(isolationSchema, [source, receiver], {
   mutation: mutationGeneric,
   internalMutation: internalMutationGeneric,
   deliver: delivery,
-  history: components.machineHistory,
+  component: components.stateMachines,
 });
 const internal = catalog.internalMutation;
 export const deliver = internal({ args: deliveryArgs, handler: catalog.deliver });

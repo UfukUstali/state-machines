@@ -1,0 +1,4 @@
+{
+  "functions": "examples/lets-build-it/convex",
+  "$schema": "./node_modules/convex/schemas/convex.schema.json"
+}

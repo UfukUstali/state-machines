@@ -11,5 +11,5 @@
     "isolatedModules": true,
     "types": ["node"]
   },
-  "include": ["scripts/**/*", "vitest.config.ts"]
+  "include": ["scripts/**/*", "vitest.config.ts", "capture.setup.ts"]
 }

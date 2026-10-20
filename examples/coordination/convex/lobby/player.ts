@@ -1,4 +1,4 @@
-import { defineMachine } from "../../../../convex/lib/machine";
+import { defineMachine } from "@convex-dev/state-machines";
 import schema from "../schema";
 
 // Scenario 2, the child. One player in one match: joined, ready, playing, and
