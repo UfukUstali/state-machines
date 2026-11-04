@@ -121,7 +121,8 @@ function fakeValue(field: string, now: number, rand: () => number): string | num
   const name = field.replace(/\?$/, "");
   if (/At$|deadline|until|dueAt/i.test(name)) return now + Math.round(rand() * 48) * HOUR;
   if (/model/i.test(name)) return MODELS[Math.floor(rand() * MODELS.length)];
-  if (/error|reason/i.test(name)) return ["Model returned an empty game", "Out of tokens", "Sandbox crashed"][Math.floor(rand() * 3)];
+  if (/error/i.test(name)) return ["Timed out upstream", "Provider returned 500", "Invalid response"][Math.floor(rand() * 3)];
+  if (/reason/i.test(name)) return ["Waiting on the customer", "Asked to by support", "Duplicate"][Math.floor(rand() * 3)];
   if (/refunded|amount|credits|count|attempt|retries|number/i.test(name)) return Math.ceil(rand() * 5);
   if (/prompt/i.test(name)) return ["make the cat jump higher", "add a boss level", "more stars"][Math.floor(rand() * 3)];
   return `${name}-${Math.floor(rand() * 900 + 100)}`;
@@ -150,7 +151,8 @@ function timersFor(m: Manifest, kind: string, enteredAt: number, data: Record<st
 export type SendResult = { world: World; ok: boolean; reason?: string; moved: { rowId: string; machine: string; from: string; to: string }[] };
 
 let idCounter = 0;
-const newId = (table: string) => `${table}-${(++idCounter).toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`;
+// Deterministic, so a page linking to a row made by a link survives a reload.
+const newId = (table: string) => `${table}-n${(++idCounter).toString(36)}`;
 
 function clone(world: World): World {
   return { ...world, rows: Object.fromEntries(Object.entries(world.rows).map(([id, r]) => [id, { ...r, states: { ...r.states }, timers: { ...r.timers }, history: [...r.history] }])) };
