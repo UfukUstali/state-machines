@@ -1,0 +1,2333 @@
+[
+  {
+    "name": "booking",
+    "table": "bookings",
+    "field": "state",
+    "history": true,
+    "states": [
+      {
+        "kind": "held",
+        "data": [],
+        "final": false,
+        "timers": [
+          {
+            "event": "HOLD_LAPSED",
+            "after": 600000
+          }
+        ]
+      },
+      {
+        "kind": "waitlisted",
+        "data": [
+          "joinedAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "offered",
+        "data": [
+          "offeredAt"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "OFFER_LAPSED",
+            "after": 900000
+          }
+        ]
+      },
+      {
+        "kind": "confirmed",
+        "data": [
+          "paymentId",
+          "paid"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "checked_in",
+        "data": [
+          "paymentId",
+          "checkedInAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "completed",
+        "data": [
+          "paymentId",
+          "completedAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "no_show",
+        "data": [
+          "paymentId",
+          "markedAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "cancelled",
+        "data": [
+          "refunded",
+          "cancelledAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "expired",
+        "data": [
+          "lapsed"
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "REQUEST",
+        "from": "customer",
+        "fields": []
+      },
+      {
+        "type": "CANCEL",
+        "from": "customer",
+        "fields": []
+      },
+      {
+        "type": "CHECK_IN",
+        "from": "desk",
+        "fields": []
+      },
+      {
+        "type": "COMPLETE",
+        "from": "desk",
+        "fields": []
+      },
+      {
+        "type": "NO_SHOW",
+        "from": "desk",
+        "fields": []
+      },
+      {
+        "type": "PAY",
+        "from": "server",
+        "fields": [
+          "paymentId"
+        ]
+      },
+      {
+        "type": "OFFER",
+        "from": "booking",
+        "fields": []
+      }
+    ],
+    "callers": {
+      "customer": "Only the customer who made this booking can do that.",
+      "desk": "Only the front desk can do that."
+    },
+    "guards": {
+      "placeFree": "The slot is full.",
+      "nobodyWaiting": "Others are already waiting for a place in this slot.",
+      "firstInLine": "Someone joined the waitlist before this booking.",
+      "slotStarted": "The slot hasn't started yet."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "REQUEST",
+        "to": "held",
+        "guards": [
+          "placeFree",
+          "nobodyWaiting"
+        ],
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 1,
+          "of": 2
+        }
+      },
+      {
+        "from": "start",
+        "event": "REQUEST",
+        "to": "waitlisted",
+        "guards": [],
+        "effect": "joinWaitlist",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 2,
+          "of": 2
+        }
+      },
+      {
+        "from": "held",
+        "event": "PAY",
+        "to": "confirmed",
+        "guards": [],
+        "effect": "confirm",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "held",
+        "event": "HOLD_LAPSED",
+        "to": "expired",
+        "guards": [],
+        "effect": "lapse",
+        "sends": [
+          {
+            "machine": "booking",
+            "event": "OFFER",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "held",
+        "event": "CANCEL",
+        "to": "cancelled",
+        "guards": [],
+        "effect": "cancel",
+        "sends": [
+          {
+            "machine": "booking",
+            "event": "OFFER",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "waitlisted",
+        "event": "OFFER",
+        "to": "offered",
+        "guards": [
+          "placeFree",
+          "firstInLine"
+        ],
+        "effect": "offerPlace",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "waitlisted",
+        "event": "CANCEL",
+        "to": "cancelled",
+        "guards": [],
+        "effect": "cancel",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "offered",
+        "event": "PAY",
+        "to": "confirmed",
+        "guards": [],
+        "effect": "confirm",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "offered",
+        "event": "OFFER_LAPSED",
+        "to": "expired",
+        "guards": [],
+        "effect": "lapse",
+        "sends": [
+          {
+            "machine": "booking",
+            "event": "OFFER",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "offered",
+        "event": "CANCEL",
+        "to": "cancelled",
+        "guards": [],
+        "effect": "cancel",
+        "sends": [
+          {
+            "machine": "booking",
+            "event": "OFFER",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "confirmed",
+        "event": "CHECK_IN",
+        "to": "checked_in",
+        "guards": [],
+        "effect": "checkIn",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "confirmed",
+        "event": "NO_SHOW",
+        "to": "no_show",
+        "guards": [
+          "slotStarted"
+        ],
+        "effect": "markNoShow",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "confirmed",
+        "event": "CANCEL",
+        "to": "cancelled",
+        "guards": [],
+        "effect": "cancel",
+        "sends": [
+          {
+            "machine": "booking",
+            "event": "OFFER",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "checked_in",
+        "event": "COMPLETE",
+        "to": "completed",
+        "guards": [],
+        "effect": "complete",
+        "sends": [],
+        "creates": []
+      }
+    ]
+  },
+  {
+    "name": "match",
+    "table": "matches",
+    "field": "state",
+    "history": true,
+    "states": [
+      {
+        "kind": "empty",
+        "data": [],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "waiting",
+        "data": [
+          "host"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "countdown",
+        "data": [
+          "host"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "GO",
+            "after": 10000
+          }
+        ]
+      },
+      {
+        "kind": "in_progress",
+        "data": [
+          "startedAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "finished",
+        "data": [
+          "winner",
+          "finishedAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "abandoned",
+        "data": [
+          "abandonedAt"
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "CREATE",
+        "from": "anyone",
+        "fields": []
+      },
+      {
+        "type": "JOIN",
+        "from": "anyone",
+        "fields": [
+          "name"
+        ]
+      },
+      {
+        "type": "START",
+        "from": "host",
+        "fields": []
+      },
+      {
+        "type": "PLAYER_LEFT",
+        "from": "player",
+        "fields": []
+      }
+    ],
+    "callers": {
+      "anyone": "Anyone can.",
+      "host": "Only the host can start the match."
+    },
+    "guards": {
+      "hasRoom": "The match is full.",
+      "enoughPlayers": "There aren't enough players yet.",
+      "everyoneReady": "Not everyone is ready.",
+      "nobodyLeft": "Players are still in the match.",
+      "oneLeft": "More than one player is still playing."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "CREATE",
+        "to": "empty",
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "empty",
+        "event": "JOIN",
+        "to": "waiting",
+        "guards": [],
+        "effect": "seatHost",
+        "sends": [],
+        "creates": [
+          {
+            "machine": "player",
+            "event": "SEAT"
+          }
+        ]
+      },
+      {
+        "from": "waiting",
+        "event": "JOIN",
+        "to": null,
+        "guards": [
+          "hasRoom"
+        ],
+        "effect": "seatPlayer",
+        "sends": [],
+        "creates": [
+          {
+            "machine": "player",
+            "event": "SEAT"
+          }
+        ]
+      },
+      {
+        "from": "waiting",
+        "event": "START",
+        "to": "countdown",
+        "guards": [
+          "enoughPlayers",
+          "everyoneReady"
+        ],
+        "effect": "startCountdown",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "waiting",
+        "event": "PLAYER_LEFT",
+        "to": "abandoned",
+        "guards": [
+          "nobodyLeft"
+        ],
+        "effect": "abandon",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 1,
+          "of": 2
+        }
+      },
+      {
+        "from": "waiting",
+        "event": "PLAYER_LEFT",
+        "to": null,
+        "guards": [],
+        "effect": "passHost",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 2,
+          "of": 2
+        }
+      },
+      {
+        "from": "countdown",
+        "event": "GO",
+        "to": "in_progress",
+        "guards": [],
+        "effect": "startMatch",
+        "sends": [
+          {
+            "machine": "player",
+            "event": "MATCH_STARTED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "countdown",
+        "event": "PLAYER_LEFT",
+        "to": "abandoned",
+        "guards": [
+          "nobodyLeft"
+        ],
+        "effect": "abandon",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 1,
+          "of": 2
+        }
+      },
+      {
+        "from": "countdown",
+        "event": "PLAYER_LEFT",
+        "to": "waiting",
+        "guards": [],
+        "effect": "passHost",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 2,
+          "of": 2
+        }
+      },
+      {
+        "from": "in_progress",
+        "event": "PLAYER_LEFT",
+        "to": "finished",
+        "guards": [
+          "oneLeft"
+        ],
+        "effect": "finish",
+        "sends": [
+          {
+            "machine": "player",
+            "event": "WON",
+            "onRefused": "rollback"
+          }
+        ],
+        "creates": [],
+        "order": {
+          "index": 1,
+          "of": 2
+        }
+      },
+      {
+        "from": "in_progress",
+        "event": "PLAYER_LEFT",
+        "to": null,
+        "guards": [],
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 2,
+          "of": 2
+        }
+      }
+    ]
+  },
+  {
+    "name": "player",
+    "table": "players",
+    "field": "state",
+    "history": true,
+    "states": [
+      {
+        "kind": "joined",
+        "data": [],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "ready",
+        "data": [],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "playing",
+        "data": [],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "won",
+        "data": [
+          "wonAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "left",
+        "data": [
+          "leftAt"
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "READY",
+        "from": "anyone",
+        "fields": []
+      },
+      {
+        "type": "LEAVE",
+        "from": "anyone",
+        "fields": []
+      },
+      {
+        "type": "SEAT",
+        "from": "match",
+        "fields": []
+      },
+      {
+        "type": "MATCH_STARTED",
+        "from": "match",
+        "fields": []
+      },
+      {
+        "type": "WON",
+        "from": "match",
+        "fields": []
+      }
+    ],
+    "callers": {
+      "anyone": "Anyone can."
+    },
+    "guards": {
+      "matchActive": "The match has ended or been removed."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "SEAT",
+        "to": "joined",
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "joined",
+        "event": "READY",
+        "to": "ready",
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "joined",
+        "event": "LEAVE",
+        "to": "left",
+        "guards": [
+          "matchActive"
+        ],
+        "effect": "leave",
+        "sends": [
+          {
+            "machine": "match",
+            "event": "PLAYER_LEFT",
+            "onRefused": "rollback"
+          }
+        ],
+        "creates": [],
+        "order": {
+          "index": 1,
+          "of": 2
+        }
+      },
+      {
+        "from": "joined",
+        "event": "LEAVE",
+        "to": "left",
+        "guards": [],
+        "effect": "leave",
+        "sends": [
+          {
+            "machine": "match",
+            "event": "PLAYER_LEFT",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": [],
+        "order": {
+          "index": 2,
+          "of": 2
+        }
+      },
+      {
+        "from": "ready",
+        "event": "MATCH_STARTED",
+        "to": "playing",
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "ready",
+        "event": "LEAVE",
+        "to": "left",
+        "guards": [
+          "matchActive"
+        ],
+        "effect": "leave",
+        "sends": [
+          {
+            "machine": "match",
+            "event": "PLAYER_LEFT",
+            "onRefused": "rollback"
+          }
+        ],
+        "creates": [],
+        "order": {
+          "index": 1,
+          "of": 2
+        }
+      },
+      {
+        "from": "ready",
+        "event": "LEAVE",
+        "to": "left",
+        "guards": [],
+        "effect": "leave",
+        "sends": [
+          {
+            "machine": "match",
+            "event": "PLAYER_LEFT",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": [],
+        "order": {
+          "index": 2,
+          "of": 2
+        }
+      },
+      {
+        "from": "playing",
+        "event": "WON",
+        "to": "won",
+        "guards": [],
+        "effect": "win",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "playing",
+        "event": "LEAVE",
+        "to": "left",
+        "guards": [
+          "matchActive"
+        ],
+        "effect": "leave",
+        "sends": [
+          {
+            "machine": "match",
+            "event": "PLAYER_LEFT",
+            "onRefused": "rollback"
+          }
+        ],
+        "creates": [],
+        "order": {
+          "index": 1,
+          "of": 2
+        }
+      },
+      {
+        "from": "playing",
+        "event": "LEAVE",
+        "to": "left",
+        "guards": [],
+        "effect": "leave",
+        "sends": [
+          {
+            "machine": "match",
+            "event": "PLAYER_LEFT",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": [],
+        "order": {
+          "index": 2,
+          "of": 2
+        }
+      }
+    ]
+  },
+  {
+    "name": "post",
+    "table": "posts",
+    "field": "state",
+    "history": false,
+    "states": [
+      {
+        "kind": "draft",
+        "data": [],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "published",
+        "data": [
+          "live",
+          "publishedAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "unpublished",
+        "data": [
+          "lastLive",
+          "unpublishedAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "archived",
+        "data": [
+          "archivedAt"
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "CREATE",
+        "from": "anyone",
+        "fields": []
+      },
+      {
+        "type": "EDIT",
+        "from": "anyone",
+        "fields": []
+      },
+      {
+        "type": "UNPUBLISH",
+        "from": "anyone",
+        "fields": []
+      },
+      {
+        "type": "REPUBLISH",
+        "from": "anyone",
+        "fields": []
+      },
+      {
+        "type": "ARCHIVE",
+        "from": "anyone",
+        "fields": []
+      },
+      {
+        "type": "REVISION_PUBLISHED",
+        "from": "revision",
+        "fields": []
+      }
+    ],
+    "callers": {
+      "anyone": "Anyone can."
+    },
+    "guards": {
+      "noOpenRevision": "A revision is already being written or reviewed."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "CREATE",
+        "to": "draft",
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "draft",
+        "event": "REVISION_PUBLISHED",
+        "to": "published",
+        "guards": [],
+        "effect": "goLive",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "draft",
+        "event": "EDIT",
+        "to": null,
+        "guards": [
+          "noOpenRevision"
+        ],
+        "effect": "startOver",
+        "sends": [],
+        "creates": [
+          {
+            "machine": "revision",
+            "event": "OPEN"
+          }
+        ]
+      },
+      {
+        "from": "draft",
+        "event": "ARCHIVE",
+        "to": "archived",
+        "guards": [],
+        "effect": "archive",
+        "sends": [
+          {
+            "machine": "revision",
+            "event": "POST_ARCHIVED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "published",
+        "event": "REVISION_PUBLISHED",
+        "to": null,
+        "guards": [],
+        "effect": "goLive",
+        "sends": [
+          {
+            "machine": "revision",
+            "event": "SUPERSEDED",
+            "onRefused": "rollback"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "published",
+        "event": "EDIT",
+        "to": null,
+        "guards": [
+          "noOpenRevision"
+        ],
+        "effect": "openRevision",
+        "sends": [],
+        "creates": [
+          {
+            "machine": "revision",
+            "event": "OPEN"
+          }
+        ]
+      },
+      {
+        "from": "published",
+        "event": "UNPUBLISH",
+        "to": "unpublished",
+        "guards": [],
+        "effect": "unpublish",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "published",
+        "event": "ARCHIVE",
+        "to": "archived",
+        "guards": [],
+        "effect": "archive",
+        "sends": [
+          {
+            "machine": "revision",
+            "event": "POST_ARCHIVED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "unpublished",
+        "event": "REVISION_PUBLISHED",
+        "to": "published",
+        "guards": [],
+        "effect": "goLive",
+        "sends": [
+          {
+            "machine": "revision",
+            "event": "SUPERSEDED",
+            "onRefused": "rollback"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "unpublished",
+        "event": "REPUBLISH",
+        "to": "published",
+        "guards": [],
+        "effect": "republish",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "unpublished",
+        "event": "ARCHIVE",
+        "to": "archived",
+        "guards": [],
+        "effect": "archive",
+        "sends": [
+          {
+            "machine": "revision",
+            "event": "POST_ARCHIVED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      }
+    ]
+  },
+  {
+    "name": "revision",
+    "table": "revisions",
+    "field": "state",
+    "history": true,
+    "states": [
+      {
+        "kind": "draft",
+        "data": [],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "in_review",
+        "data": [
+          "submittedAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "scheduled",
+        "data": [
+          "publishAt"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "PUBLISH_DUE",
+            "at": "publishAt"
+          }
+        ]
+      },
+      {
+        "kind": "published",
+        "data": [
+          "publishedAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "superseded",
+        "data": [
+          "publishedAt",
+          "supersededAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "discarded",
+        "data": [
+          "discardedAt"
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "SUBMIT",
+        "from": "anyone",
+        "fields": []
+      },
+      {
+        "type": "REQUEST_CHANGES",
+        "from": "anyone",
+        "fields": []
+      },
+      {
+        "type": "PUBLISH",
+        "from": "anyone",
+        "fields": []
+      },
+      {
+        "type": "SCHEDULE",
+        "from": "anyone",
+        "fields": [
+          "publishAt"
+        ]
+      },
+      {
+        "type": "UNSCHEDULE",
+        "from": "anyone",
+        "fields": []
+      },
+      {
+        "type": "DISCARD",
+        "from": "anyone",
+        "fields": []
+      },
+      {
+        "type": "OPEN",
+        "from": "post",
+        "fields": []
+      },
+      {
+        "type": "SUPERSEDED",
+        "from": "post",
+        "fields": []
+      },
+      {
+        "type": "POST_ARCHIVED",
+        "from": "post",
+        "fields": []
+      }
+    ],
+    "callers": {
+      "anyone": "Anyone can."
+    },
+    "guards": {
+      "inFuture": "The publish time has to be in the future.",
+      "postOpen": "The post was archived or removed."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "OPEN",
+        "to": "draft",
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "draft",
+        "event": "SUBMIT",
+        "to": "in_review",
+        "guards": [],
+        "effect": "submit",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "draft",
+        "event": "DISCARD",
+        "to": "discarded",
+        "guards": [],
+        "effect": "discard",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "draft",
+        "event": "POST_ARCHIVED",
+        "to": "discarded",
+        "guards": [],
+        "effect": "discard",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "in_review",
+        "event": "REQUEST_CHANGES",
+        "to": "draft",
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "in_review",
+        "event": "PUBLISH",
+        "to": "published",
+        "guards": [],
+        "effect": "publish",
+        "sends": [
+          {
+            "machine": "post",
+            "event": "REVISION_PUBLISHED",
+            "onRefused": "rollback"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "in_review",
+        "event": "SCHEDULE",
+        "to": "scheduled",
+        "guards": [
+          "inFuture"
+        ],
+        "effect": "schedule",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "in_review",
+        "event": "POST_ARCHIVED",
+        "to": "discarded",
+        "guards": [],
+        "effect": "discard",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "scheduled",
+        "event": "SCHEDULE",
+        "to": null,
+        "guards": [
+          "inFuture"
+        ],
+        "effect": "schedule",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "scheduled",
+        "event": "UNSCHEDULE",
+        "to": "in_review",
+        "guards": [],
+        "effect": "submit",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "scheduled",
+        "event": "PUBLISH",
+        "to": "published",
+        "guards": [],
+        "effect": "publish",
+        "sends": [
+          {
+            "machine": "post",
+            "event": "REVISION_PUBLISHED",
+            "onRefused": "rollback"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "scheduled",
+        "event": "PUBLISH_DUE",
+        "to": "published",
+        "guards": [
+          "postOpen"
+        ],
+        "effect": "publish",
+        "sends": [
+          {
+            "machine": "post",
+            "event": "REVISION_PUBLISHED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": [],
+        "order": {
+          "index": 1,
+          "of": 2
+        }
+      },
+      {
+        "from": "scheduled",
+        "event": "PUBLISH_DUE",
+        "to": "discarded",
+        "guards": [],
+        "effect": "discard",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 2,
+          "of": 2
+        }
+      },
+      {
+        "from": "scheduled",
+        "event": "POST_ARCHIVED",
+        "to": "discarded",
+        "guards": [],
+        "effect": "discard",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "published",
+        "event": "SUPERSEDED",
+        "to": "superseded",
+        "guards": [],
+        "effect": "supersede",
+        "sends": [],
+        "creates": []
+      }
+    ]
+  },
+  {
+    "name": "kyc",
+    "table": "users",
+    "field": "state",
+    "history": false,
+    "states": [
+      {
+        "kind": "email_unverified",
+        "data": [
+          "token",
+          "resends",
+          "expiresAt"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "LINK_EXPIRED",
+            "at": "expiresAt"
+          }
+        ]
+      },
+      {
+        "kind": "link_expired",
+        "data": [
+          "resends"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "email_verified",
+        "data": [
+          "verifiedAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "identity_pending",
+        "data": [
+          "inquiryId"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "verified",
+        "data": [
+          "inquiryId",
+          "verifiedAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "rejected",
+        "data": [
+          "inquiryId",
+          "reason",
+          "appealed"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "appeal",
+        "data": [
+          "inquiryId",
+          "reason",
+          "message"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "suspended",
+        "data": [
+          "reason",
+          "suspendedAt",
+          "resume"
+        ],
+        "final": false,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "SIGN_UP",
+        "from": "user",
+        "fields": []
+      },
+      {
+        "type": "VERIFY_EMAIL",
+        "from": "user",
+        "fields": [
+          "token"
+        ]
+      },
+      {
+        "type": "RESEND",
+        "from": "user",
+        "fields": []
+      },
+      {
+        "type": "START_IDENTITY",
+        "from": "user",
+        "fields": []
+      },
+      {
+        "type": "APPEAL",
+        "from": "user",
+        "fields": [
+          "message"
+        ]
+      },
+      {
+        "type": "SUSPEND",
+        "from": "admin",
+        "fields": [
+          "reason"
+        ]
+      },
+      {
+        "type": "LIFT",
+        "from": "admin",
+        "fields": []
+      },
+      {
+        "type": "UPHOLD_APPEAL",
+        "from": "admin",
+        "fields": []
+      },
+      {
+        "type": "DENY_APPEAL",
+        "from": "admin",
+        "fields": []
+      },
+      {
+        "type": "IDENTITY_APPROVED",
+        "from": "server",
+        "fields": [
+          "inquiryId"
+        ]
+      },
+      {
+        "type": "IDENTITY_DECLINED",
+        "from": "server",
+        "fields": [
+          "inquiryId",
+          "reason"
+        ]
+      }
+    ],
+    "callers": {
+      "user": "Only the user themselves can do that.",
+      "admin": "Only an admin can do that."
+    },
+    "guards": {
+      "tokenMatches": "That link isn't the latest one.",
+      "canResend": "The link was already sent 4 times.",
+      "sameInquiry": "That result is for another inquiry.",
+      "canAppeal": "This decision was already appealed.",
+      "was_email_unverified": "It wasn't waiting for an email link.",
+      "was_link_expired": "Its link hadn't expired.",
+      "was_email_verified": "It wasn't at email verified.",
+      "was_identity_pending": "It wasn't waiting for the identity check.",
+      "was_verified": "It wasn't verified.",
+      "was_rejected": "It wasn't rejected.",
+      "was_appeal": "It wasn't under appeal.",
+      "resumesPending": "It wasn't waiting for that identity check."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "SIGN_UP",
+        "to": "email_unverified",
+        "guards": [],
+        "effect": "sendFirstLink",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "email_unverified",
+        "event": "VERIFY_EMAIL",
+        "to": "email_verified",
+        "guards": [
+          "tokenMatches"
+        ],
+        "effect": "verifyEmail",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "email_unverified",
+        "event": "RESEND",
+        "to": null,
+        "guards": [
+          "canResend"
+        ],
+        "effect": "sendLink",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "email_unverified",
+        "event": "LINK_EXPIRED",
+        "to": "link_expired",
+        "guards": [],
+        "effect": "expireLink",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "email_unverified",
+        "event": "SUSPEND",
+        "to": "suspended",
+        "guards": [],
+        "effect": "suspend",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "link_expired",
+        "event": "RESEND",
+        "to": "email_unverified",
+        "guards": [
+          "canResend"
+        ],
+        "effect": "sendLink",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "link_expired",
+        "event": "SUSPEND",
+        "to": "suspended",
+        "guards": [],
+        "effect": "suspend",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "email_verified",
+        "event": "START_IDENTITY",
+        "to": "identity_pending",
+        "guards": [],
+        "effect": "startIdentity",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "email_verified",
+        "event": "SUSPEND",
+        "to": "suspended",
+        "guards": [],
+        "effect": "suspend",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "identity_pending",
+        "event": "IDENTITY_APPROVED",
+        "to": "verified",
+        "guards": [
+          "sameInquiry"
+        ],
+        "effect": "approve",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "identity_pending",
+        "event": "IDENTITY_DECLINED",
+        "to": "rejected",
+        "guards": [
+          "sameInquiry"
+        ],
+        "effect": "decline",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "identity_pending",
+        "event": "SUSPEND",
+        "to": "suspended",
+        "guards": [],
+        "effect": "suspend",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "verified",
+        "event": "SUSPEND",
+        "to": "suspended",
+        "guards": [],
+        "effect": "suspend",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "rejected",
+        "event": "APPEAL",
+        "to": "appeal",
+        "guards": [
+          "canAppeal"
+        ],
+        "effect": "appeal",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "rejected",
+        "event": "SUSPEND",
+        "to": "suspended",
+        "guards": [],
+        "effect": "suspend",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "appeal",
+        "event": "UPHOLD_APPEAL",
+        "to": "verified",
+        "guards": [],
+        "effect": "upholdAppeal",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "appeal",
+        "event": "DENY_APPEAL",
+        "to": "rejected",
+        "guards": [],
+        "effect": "denyAppeal",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "appeal",
+        "event": "SUSPEND",
+        "to": "suspended",
+        "guards": [],
+        "effect": "suspend",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "suspended",
+        "event": "LIFT",
+        "to": "email_unverified",
+        "guards": [
+          "was_email_unverified"
+        ],
+        "effect": "resume",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 1,
+          "of": 7
+        }
+      },
+      {
+        "from": "suspended",
+        "event": "LIFT",
+        "to": "link_expired",
+        "guards": [
+          "was_link_expired"
+        ],
+        "effect": "resume",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 2,
+          "of": 7
+        }
+      },
+      {
+        "from": "suspended",
+        "event": "LIFT",
+        "to": "email_verified",
+        "guards": [
+          "was_email_verified"
+        ],
+        "effect": "resume",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 3,
+          "of": 7
+        }
+      },
+      {
+        "from": "suspended",
+        "event": "LIFT",
+        "to": "identity_pending",
+        "guards": [
+          "was_identity_pending"
+        ],
+        "effect": "resume",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 4,
+          "of": 7
+        }
+      },
+      {
+        "from": "suspended",
+        "event": "LIFT",
+        "to": "verified",
+        "guards": [
+          "was_verified"
+        ],
+        "effect": "resume",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 5,
+          "of": 7
+        }
+      },
+      {
+        "from": "suspended",
+        "event": "LIFT",
+        "to": "rejected",
+        "guards": [
+          "was_rejected"
+        ],
+        "effect": "resume",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 6,
+          "of": 7
+        }
+      },
+      {
+        "from": "suspended",
+        "event": "LIFT",
+        "to": "appeal",
+        "guards": [
+          "was_appeal"
+        ],
+        "effect": "resume",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 7,
+          "of": 7
+        }
+      },
+      {
+        "from": "suspended",
+        "event": "IDENTITY_APPROVED",
+        "to": null,
+        "guards": [
+          "resumesPending"
+        ],
+        "effect": "resultMeanwhile",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "suspended",
+        "event": "IDENTITY_DECLINED",
+        "to": null,
+        "guards": [
+          "resumesPending"
+        ],
+        "effect": "resultMeanwhile",
+        "sends": [],
+        "creates": []
+      }
+    ]
+  },
+  {
+    "name": "onboarding",
+    "table": "members",
+    "field": "onboardingState",
+    "history": false,
+    "states": [
+      {
+        "kind": "email_unverified",
+        "data": [
+          "token",
+          "resends",
+          "expiresAt"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "LINK_EXPIRED",
+            "at": "expiresAt"
+          }
+        ]
+      },
+      {
+        "kind": "link_expired",
+        "data": [
+          "resends"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "email_verified",
+        "data": [
+          "verifiedAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "identity_pending",
+        "data": [
+          "inquiryId"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "verified",
+        "data": [
+          "inquiryId",
+          "verifiedAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "rejected",
+        "data": [
+          "inquiryId",
+          "reason",
+          "appealed"
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "SIGN_UP",
+        "from": "user",
+        "fields": []
+      },
+      {
+        "type": "VERIFY_EMAIL",
+        "from": "user",
+        "fields": [
+          "token"
+        ]
+      },
+      {
+        "type": "RESEND",
+        "from": "user",
+        "fields": []
+      },
+      {
+        "type": "START_IDENTITY",
+        "from": "user",
+        "fields": []
+      },
+      {
+        "type": "IDENTITY_APPROVED",
+        "from": "server",
+        "fields": [
+          "inquiryId"
+        ]
+      },
+      {
+        "type": "IDENTITY_DECLINED",
+        "from": "server",
+        "fields": [
+          "inquiryId",
+          "reason"
+        ]
+      }
+    ],
+    "callers": {
+      "user": "Only the user themselves can do that."
+    },
+    "guards": {
+      "active": "The account is suspended.",
+      "tokenMatches": "That link isn't the latest one.",
+      "canResend": "The link was already sent 4 times.",
+      "sameInquiry": "That result is for another inquiry."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "SIGN_UP",
+        "to": "email_unverified",
+        "guards": [],
+        "effect": "sendFirstLink",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "email_unverified",
+        "event": "VERIFY_EMAIL",
+        "to": "email_verified",
+        "guards": [
+          "active",
+          "tokenMatches"
+        ],
+        "effect": "verifyEmail",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "email_unverified",
+        "event": "RESEND",
+        "to": null,
+        "guards": [
+          "active",
+          "canResend"
+        ],
+        "effect": "sendLink",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "email_unverified",
+        "event": "LINK_EXPIRED",
+        "to": "link_expired",
+        "guards": [],
+        "effect": "expireLink",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "link_expired",
+        "event": "RESEND",
+        "to": "email_unverified",
+        "guards": [
+          "active",
+          "canResend"
+        ],
+        "effect": "sendLink",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "email_verified",
+        "event": "START_IDENTITY",
+        "to": "identity_pending",
+        "guards": [
+          "active"
+        ],
+        "effect": "startIdentity",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "identity_pending",
+        "event": "IDENTITY_APPROVED",
+        "to": "verified",
+        "guards": [
+          "sameInquiry"
+        ],
+        "effect": "approve",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "identity_pending",
+        "event": "IDENTITY_DECLINED",
+        "to": "rejected",
+        "guards": [
+          "sameInquiry"
+        ],
+        "effect": "decline",
+        "sends": [],
+        "creates": []
+      }
+    ]
+  },
+  {
+    "name": "access",
+    "table": "members",
+    "field": "accessState",
+    "history": false,
+    "states": [
+      {
+        "kind": "active",
+        "data": [],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "suspended",
+        "data": [
+          "reason",
+          "suspendedAt"
+        ],
+        "final": false,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "SIGN_UP",
+        "from": "user",
+        "fields": []
+      },
+      {
+        "type": "SUSPEND",
+        "from": "admin",
+        "fields": [
+          "reason"
+        ]
+      },
+      {
+        "type": "LIFT",
+        "from": "admin",
+        "fields": []
+      }
+    ],
+    "callers": {
+      "user": "Only the user themselves can do that.",
+      "admin": "Only an admin can do that."
+    },
+    "guards": {},
+    "transitions": [
+      {
+        "from": "start",
+        "event": "SIGN_UP",
+        "to": "active",
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "active",
+        "event": "SUSPEND",
+        "to": "suspended",
+        "guards": [],
+        "effect": "suspend",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "suspended",
+        "event": "LIFT",
+        "to": "active",
+        "guards": [],
+        "sends": [],
+        "creates": []
+      }
+    ]
+  },
+  {
+    "name": "delivery",
+    "table": "deliveries",
+    "field": "state",
+    "history": false,
+    "states": [
+      {
+        "kind": "ready_for_pickup",
+        "data": [
+          "passedOn"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "offered",
+        "data": [
+          "expiresAt",
+          "driver",
+          "passedOn"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "NO_ANSWER",
+            "at": "expiresAt"
+          }
+        ]
+      },
+      {
+        "kind": "assigned",
+        "data": [
+          "driver"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "picked_up",
+        "data": [
+          "driver",
+          "pickedUpAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "delivered",
+        "data": [
+          "driver",
+          "deliveredAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "failed_delivery",
+        "data": [
+          "driver",
+          "reason"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "returned",
+        "data": [
+          "returnedAt"
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "ACCEPT",
+        "from": "driver",
+        "fields": []
+      },
+      {
+        "type": "DECLINE",
+        "from": "driver",
+        "fields": []
+      },
+      {
+        "type": "PICK_UP",
+        "from": "driver",
+        "fields": [
+          "lat",
+          "lng"
+        ]
+      },
+      {
+        "type": "DELIVER",
+        "from": "driver",
+        "fields": []
+      },
+      {
+        "type": "FAIL",
+        "from": "driver",
+        "fields": [
+          "reason"
+        ]
+      },
+      {
+        "type": "RETURN",
+        "from": "driver",
+        "fields": []
+      },
+      {
+        "type": "CREATE",
+        "from": "server",
+        "fields": []
+      },
+      {
+        "type": "OFFER",
+        "from": "server",
+        "fields": []
+      },
+      {
+        "type": "DRIVER_FREE",
+        "from": "delivery",
+        "fields": []
+      }
+    ],
+    "callers": {
+      "driver": "Only the driver holding this delivery can do that."
+    },
+    "guards": {
+      "driverFree": "No driver is free who hasn't already passed on it."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "CREATE",
+        "to": "ready_for_pickup",
+        "guards": [],
+        "effect": "ready",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "ready_for_pickup",
+        "event": "OFFER",
+        "to": "offered",
+        "guards": [
+          "driverFree"
+        ],
+        "effect": "offerToNext",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "ready_for_pickup",
+        "event": "DRIVER_FREE",
+        "to": "offered",
+        "guards": [
+          "driverFree"
+        ],
+        "effect": "offerToNext",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "offered",
+        "event": "ACCEPT",
+        "to": "assigned",
+        "guards": [],
+        "effect": "assign",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "offered",
+        "event": "DECLINE",
+        "to": null,
+        "guards": [
+          "driverFree"
+        ],
+        "effect": "offerToNext",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 1,
+          "of": 2
+        }
+      },
+      {
+        "from": "offered",
+        "event": "DECLINE",
+        "to": "ready_for_pickup",
+        "guards": [],
+        "effect": "passOn",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 2,
+          "of": 2
+        }
+      },
+      {
+        "from": "offered",
+        "event": "NO_ANSWER",
+        "to": null,
+        "guards": [
+          "driverFree"
+        ],
+        "effect": "offerToNext",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 1,
+          "of": 2
+        }
+      },
+      {
+        "from": "offered",
+        "event": "NO_ANSWER",
+        "to": "ready_for_pickup",
+        "guards": [],
+        "effect": "passOn",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 2,
+          "of": 2
+        }
+      },
+      {
+        "from": "assigned",
+        "event": "PICK_UP",
+        "to": "picked_up",
+        "guards": [],
+        "effect": "pickUp",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "picked_up",
+        "event": "DELIVER",
+        "to": "delivered",
+        "guards": [],
+        "effect": "deliver",
+        "sends": [
+          {
+            "machine": "delivery",
+            "event": "DRIVER_FREE",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "picked_up",
+        "event": "FAIL",
+        "to": "failed_delivery",
+        "guards": [],
+        "effect": "fail",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "failed_delivery",
+        "event": "RETURN",
+        "to": "returned",
+        "guards": [],
+        "effect": "giveBack",
+        "sends": [
+          {
+            "machine": "delivery",
+            "event": "DRIVER_FREE",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      }
+    ]
+  }
+]

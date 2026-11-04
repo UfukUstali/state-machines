@@ -1,0 +1,459 @@
+[
+  {
+    "name": "project",
+    "table": "projects",
+    "field": "state",
+    "history": true,
+    "states": [
+      {
+        "kind": "noApp",
+        "data": [],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "building",
+        "data": [
+          "building"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "failed",
+        "data": [
+          "lastBuild"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "ready",
+        "data": [
+          "current"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "editing",
+        "data": [
+          "current",
+          "building"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "deleted",
+        "data": [
+          "deletedAt"
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "CREATE",
+        "from": "owner",
+        "fields": []
+      },
+      {
+        "type": "BUILD",
+        "from": "owner",
+        "fields": []
+      },
+      {
+        "type": "EDIT",
+        "from": "owner",
+        "fields": [
+          "prompt"
+        ]
+      },
+      {
+        "type": "RETRY",
+        "from": "owner",
+        "fields": []
+      },
+      {
+        "type": "PROMOTE",
+        "from": "owner",
+        "fields": []
+      },
+      {
+        "type": "DELETE",
+        "from": "owner",
+        "fields": []
+      },
+      {
+        "type": "IMPORT",
+        "from": "server",
+        "fields": []
+      },
+      {
+        "type": "BUILD_SUCCEEDED",
+        "from": "version",
+        "fields": []
+      },
+      {
+        "type": "BUILD_FAILED",
+        "from": "version",
+        "fields": []
+      }
+    ],
+    "callers": {
+      "owner": "Only the kid who owns this project can do that."
+    },
+    "guards": {
+      "canAffordBuild": "A build costs 9 credits, and there aren't enough. Add some credits first.",
+      "canAffordEdit": "An edit costs 5 credits, and there aren't enough. Add some credits first.",
+      "hasEarlierVersion": "There's no earlier working version to go back to.",
+      "isItsBuild": "That isn't the version this project is building."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "CREATE",
+        "to": "noApp",
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "start",
+        "event": "IMPORT",
+        "to": "noApp",
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "noApp",
+        "event": "BUILD",
+        "to": "building",
+        "guards": [
+          "canAffordBuild"
+        ],
+        "effect": "startBuild",
+        "sends": [],
+        "creates": [
+          {
+            "machine": "version",
+            "event": "BUILD"
+          }
+        ]
+      },
+      {
+        "from": "noApp",
+        "event": "DELETE",
+        "to": "deleted",
+        "guards": [],
+        "effect": "markDeleted",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "building",
+        "event": "BUILD_SUCCEEDED",
+        "to": "ready",
+        "guards": [
+          "isItsBuild"
+        ],
+        "effect": "useBuild",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "building",
+        "event": "BUILD_FAILED",
+        "to": "failed",
+        "guards": [
+          "isItsBuild"
+        ],
+        "effect": "keepFailedBuild",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "building",
+        "event": "DELETE",
+        "to": "deleted",
+        "guards": [],
+        "effect": "markDeleted",
+        "sends": [
+          {
+            "machine": "version",
+            "event": "CANCEL",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "failed",
+        "event": "RETRY",
+        "to": "building",
+        "guards": [
+          "canAffordBuild"
+        ],
+        "effect": "startBuild",
+        "sends": [],
+        "creates": [
+          {
+            "machine": "version",
+            "event": "BUILD"
+          }
+        ]
+      },
+      {
+        "from": "failed",
+        "event": "DELETE",
+        "to": "deleted",
+        "guards": [],
+        "effect": "markDeleted",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "ready",
+        "event": "EDIT",
+        "to": "editing",
+        "guards": [
+          "canAffordEdit"
+        ],
+        "effect": "startEdit",
+        "sends": [],
+        "creates": [
+          {
+            "machine": "version",
+            "event": "BUILD"
+          }
+        ]
+      },
+      {
+        "from": "ready",
+        "event": "PROMOTE",
+        "to": null,
+        "guards": [
+          "hasEarlierVersion"
+        ],
+        "effect": "useEarlierVersion",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "ready",
+        "event": "DELETE",
+        "to": "deleted",
+        "guards": [],
+        "effect": "markDeleted",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "editing",
+        "event": "BUILD_SUCCEEDED",
+        "to": "ready",
+        "guards": [
+          "isItsBuild"
+        ],
+        "effect": "useBuild",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "editing",
+        "event": "BUILD_FAILED",
+        "to": "ready",
+        "guards": [
+          "isItsBuild"
+        ],
+        "effect": "keepCurrent",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "editing",
+        "event": "DELETE",
+        "to": "deleted",
+        "guards": [],
+        "effect": "markDeleted",
+        "sends": [
+          {
+            "machine": "version",
+            "event": "CANCEL",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      }
+    ]
+  },
+  {
+    "name": "version",
+    "table": "versions",
+    "field": "state",
+    "history": true,
+    "states": [
+      {
+        "kind": "building",
+        "data": [
+          "model"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "TIMED_OUT",
+            "after": 20000
+          }
+        ]
+      },
+      {
+        "kind": "ready",
+        "data": [
+          "model",
+          "builtAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "failed",
+        "data": [
+          "model",
+          "error",
+          "refunded"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "timedOut",
+        "data": [
+          "model",
+          "refunded"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "cancelled",
+        "data": [
+          "refunded"
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "SUCCEEDED",
+        "from": "server",
+        "fields": []
+      },
+      {
+        "type": "FAILED",
+        "from": "server",
+        "fields": [
+          "error"
+        ]
+      },
+      {
+        "type": "TRY_FALLBACK",
+        "from": "server",
+        "fields": []
+      },
+      {
+        "type": "BUILD",
+        "from": "project",
+        "fields": []
+      },
+      {
+        "type": "CANCEL",
+        "from": "project",
+        "fields": []
+      }
+    ],
+    "callers": {},
+    "guards": {
+      "hasFallbackModel": "There's no other model left to try."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "BUILD",
+        "to": "building",
+        "guards": [],
+        "effect": "firstModel",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "building",
+        "event": "SUCCEEDED",
+        "to": "ready",
+        "guards": [],
+        "effect": "finish",
+        "sends": [
+          {
+            "machine": "project",
+            "event": "BUILD_SUCCEEDED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "building",
+        "event": "FAILED",
+        "to": "failed",
+        "guards": [],
+        "effect": "refundFailure",
+        "sends": [
+          {
+            "machine": "project",
+            "event": "BUILD_FAILED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "building",
+        "event": "TIMED_OUT",
+        "to": "timedOut",
+        "guards": [],
+        "effect": "refundTimeout",
+        "sends": [
+          {
+            "machine": "project",
+            "event": "BUILD_FAILED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "building",
+        "event": "TRY_FALLBACK",
+        "to": null,
+        "guards": [
+          "hasFallbackModel"
+        ],
+        "effect": "tryNextModel",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "building",
+        "event": "CANCEL",
+        "to": "cancelled",
+        "guards": [],
+        "effect": "refundCancel",
+        "sends": [],
+        "creates": []
+      }
+    ]
+  }
+]

@@ -1,0 +1,1916 @@
+[
+  {
+    "name": "payment",
+    "table": "orders",
+    "field": "paymentState",
+    "history": true,
+    "states": [
+      {
+        "kind": "awaiting",
+        "data": [],
+        "final": false,
+        "timers": [
+          {
+            "event": "NEVER_PAID",
+            "after": 1800000
+          }
+        ]
+      },
+      {
+        "kind": "authorised",
+        "data": [
+          "authorisationId"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "WINDOW_CLOSED",
+            "after": 1800000
+          }
+        ]
+      },
+      {
+        "kind": "capturing",
+        "data": [
+          "authorisationId"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "captured",
+        "data": [
+          "chargeId",
+          "capturedAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "refunding",
+        "data": [
+          "chargeId"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "refunded",
+        "data": [
+          "chargeId",
+          "refundedAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "voided",
+        "data": [
+          "reason",
+          "voidedAt"
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "PLACE",
+        "from": "customer",
+        "fields": []
+      },
+      {
+        "type": "CANCEL",
+        "from": "customer",
+        "fields": []
+      },
+      {
+        "type": "AUTHORISED",
+        "from": "server",
+        "fields": [
+          "authorisationId"
+        ]
+      },
+      {
+        "type": "CAPTURED",
+        "from": "server",
+        "fields": [
+          "chargeId"
+        ]
+      },
+      {
+        "type": "CAPTURE_FAILED",
+        "from": "server",
+        "fields": [
+          "reason"
+        ]
+      },
+      {
+        "type": "REFUNDED",
+        "from": "server",
+        "fields": []
+      },
+      {
+        "type": "RETURNED",
+        "from": "fulfillment",
+        "fields": []
+      }
+    ],
+    "callers": {
+      "customer": "Only the customer who placed the order can do that."
+    },
+    "guards": {},
+    "transitions": [
+      {
+        "from": "start",
+        "event": "PLACE",
+        "to": "awaiting",
+        "guards": [],
+        "effect": "reserve",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "awaiting",
+        "event": "AUTHORISED",
+        "to": "authorised",
+        "guards": [],
+        "effect": "hold",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "awaiting",
+        "event": "NEVER_PAID",
+        "to": "voided",
+        "guards": [],
+        "effect": "expireUnpaid",
+        "sends": [
+          {
+            "machine": "fulfillment",
+            "event": "ORDER_CANCELLED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "awaiting",
+        "event": "CANCEL",
+        "to": "voided",
+        "guards": [],
+        "effect": "cancelFree",
+        "sends": [
+          {
+            "machine": "fulfillment",
+            "event": "ORDER_CANCELLED",
+            "onRefused": "rollback"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "authorised",
+        "event": "WINDOW_CLOSED",
+        "to": "capturing",
+        "guards": [],
+        "effect": "requestCapture",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "authorised",
+        "event": "CANCEL",
+        "to": "voided",
+        "guards": [],
+        "effect": "cancelFree",
+        "sends": [
+          {
+            "machine": "fulfillment",
+            "event": "ORDER_CANCELLED",
+            "onRefused": "rollback"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "capturing",
+        "event": "CAPTURED",
+        "to": "captured",
+        "guards": [],
+        "effect": "recordCapture",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "capturing",
+        "event": "CAPTURE_FAILED",
+        "to": "voided",
+        "guards": [],
+        "effect": "decline",
+        "sends": [
+          {
+            "machine": "fulfillment",
+            "event": "ORDER_CANCELLED",
+            "onRefused": "rollback"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "captured",
+        "event": "RETURNED",
+        "to": "refunding",
+        "guards": [],
+        "effect": "requestRefund",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "refunding",
+        "event": "REFUNDED",
+        "to": "refunded",
+        "guards": [],
+        "effect": "recordRefund",
+        "sends": [],
+        "creates": []
+      }
+    ]
+  },
+  {
+    "name": "fulfillment",
+    "table": "orders",
+    "field": "fulfillmentState",
+    "history": true,
+    "states": [
+      {
+        "kind": "unfulfilled",
+        "data": [],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "packed",
+        "data": [
+          "packedAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "shipped",
+        "data": [
+          "carrier",
+          "trackingNumber",
+          "shippedAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "delivered",
+        "data": [
+          "trackingNumber",
+          "deliveredAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "returned",
+        "data": [
+          "trackingNumber",
+          "returnedAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "cancelled",
+        "data": [
+          "cancelledAt"
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "PLACE",
+        "from": "customer",
+        "fields": []
+      },
+      {
+        "type": "PACK",
+        "from": "warehouse",
+        "fields": []
+      },
+      {
+        "type": "SHIP",
+        "from": "warehouse",
+        "fields": [
+          "carrier",
+          "trackingNumber"
+        ]
+      },
+      {
+        "type": "DELIVERED",
+        "from": "warehouse",
+        "fields": []
+      },
+      {
+        "type": "RETURN_RECEIVED",
+        "from": "warehouse",
+        "fields": []
+      },
+      {
+        "type": "ORDER_CANCELLED",
+        "from": "payment",
+        "fields": []
+      }
+    ],
+    "callers": {
+      "customer": "Only the customer who placed the order can do that.",
+      "warehouse": "Only the warehouse can do that."
+    },
+    "guards": {
+      "windowClosed": "The customer can still cancel for free. Pack it once the 30-minute window has closed.",
+      "paymentCaptured": "The payment hasn't been captured, so it can't ship yet."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "PLACE",
+        "to": "unfulfilled",
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "unfulfilled",
+        "event": "PACK",
+        "to": "packed",
+        "guards": [
+          "windowClosed"
+        ],
+        "effect": "pack",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "unfulfilled",
+        "event": "ORDER_CANCELLED",
+        "to": "cancelled",
+        "guards": [],
+        "effect": "cancel",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "packed",
+        "event": "SHIP",
+        "to": "shipped",
+        "guards": [
+          "paymentCaptured"
+        ],
+        "effect": "ship",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "packed",
+        "event": "ORDER_CANCELLED",
+        "to": "cancelled",
+        "guards": [],
+        "effect": "cancel",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "shipped",
+        "event": "DELIVERED",
+        "to": "delivered",
+        "guards": [],
+        "effect": "deliver",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "delivered",
+        "event": "RETURN_RECEIVED",
+        "to": "returned",
+        "guards": [],
+        "effect": "receiveReturn",
+        "sends": [
+          {
+            "machine": "payment",
+            "event": "RETURNED",
+            "onRefused": "rollback"
+          }
+        ],
+        "creates": []
+      }
+    ]
+  },
+  {
+    "name": "subscription",
+    "table": "subscriptions",
+    "field": "state",
+    "history": true,
+    "states": [
+      {
+        "kind": "trialing",
+        "data": [],
+        "final": false,
+        "timers": [
+          {
+            "event": "TRIAL_OVER",
+            "after": 1209600000
+          }
+        ]
+      },
+      {
+        "kind": "active",
+        "data": [
+          "periodStart",
+          "periodEnd"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "past_due",
+        "data": [
+          "invoiceId",
+          "failedAt",
+          "retries",
+          "nextRetryAt"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "RETRY_DUE",
+            "at": "nextRetryAt"
+          }
+        ]
+      },
+      {
+        "kind": "charging",
+        "data": [
+          "invoiceId",
+          "failedAt",
+          "retries"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "grace",
+        "data": [
+          "invoiceId",
+          "endsAt"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "GRACE_OVER",
+            "at": "endsAt"
+          }
+        ]
+      },
+      {
+        "kind": "paused",
+        "data": [
+          "resumeAt"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "RESUME_DUE",
+            "at": "resumeAt"
+          }
+        ]
+      },
+      {
+        "kind": "canceled",
+        "data": [
+          "canceledAt",
+          "reason"
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "SUBSCRIBE",
+        "from": "customer",
+        "fields": []
+      },
+      {
+        "type": "CHANGE_PLAN",
+        "from": "customer",
+        "fields": [
+          "plan"
+        ]
+      },
+      {
+        "type": "PAUSE",
+        "from": "customer",
+        "fields": [
+          "resumeAt"
+        ]
+      },
+      {
+        "type": "RESUME",
+        "from": "customer",
+        "fields": []
+      },
+      {
+        "type": "CANCEL",
+        "from": "customer",
+        "fields": []
+      },
+      {
+        "type": "RENEWED",
+        "from": "server",
+        "fields": [
+          "occurredAt",
+          "periodStart",
+          "periodEnd"
+        ]
+      },
+      {
+        "type": "PAYMENT_FAILED",
+        "from": "server",
+        "fields": [
+          "occurredAt",
+          "invoiceId"
+        ]
+      }
+    ],
+    "callers": {
+      "customer": "Only the subscribed account can do that."
+    },
+    "guards": {
+      "newer": "The provider sent a newer event, already applied, so this older one is ignored.",
+      "retriesLeft": "That was the last retry.",
+      "futureDate": "Pick a date to resume in the future.",
+      "otherPlan": "It's on that plan already."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "SUBSCRIBE",
+        "to": "trialing",
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "trialing",
+        "event": "TRIAL_OVER",
+        "to": "active",
+        "guards": [],
+        "effect": "startPeriod",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "trialing",
+        "event": "CHANGE_PLAN",
+        "to": null,
+        "guards": [
+          "otherPlan"
+        ],
+        "effect": "switchPlan",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "trialing",
+        "event": "CANCEL",
+        "to": "canceled",
+        "guards": [],
+        "effect": "cancelRequested",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "active",
+        "event": "RENEWED",
+        "to": null,
+        "guards": [
+          "newer"
+        ],
+        "effect": "renew",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "active",
+        "event": "PAYMENT_FAILED",
+        "to": "past_due",
+        "guards": [
+          "newer"
+        ],
+        "effect": "startDunning",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "active",
+        "event": "CHANGE_PLAN",
+        "to": null,
+        "guards": [
+          "otherPlan"
+        ],
+        "effect": "prorate",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "active",
+        "event": "PAUSE",
+        "to": "paused",
+        "guards": [
+          "futureDate"
+        ],
+        "effect": "pause",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "active",
+        "event": "CANCEL",
+        "to": "canceled",
+        "guards": [],
+        "effect": "cancelRequested",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "past_due",
+        "event": "RETRY_DUE",
+        "to": "charging",
+        "guards": [],
+        "effect": "retryCharge",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "past_due",
+        "event": "RENEWED",
+        "to": "active",
+        "guards": [
+          "newer"
+        ],
+        "effect": "renew",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "past_due",
+        "event": "CANCEL",
+        "to": "canceled",
+        "guards": [],
+        "effect": "cancelRequested",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "charging",
+        "event": "PAYMENT_FAILED",
+        "to": "past_due",
+        "guards": [
+          "newer",
+          "retriesLeft"
+        ],
+        "effect": "nextRetry",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 1,
+          "of": 2
+        }
+      },
+      {
+        "from": "charging",
+        "event": "PAYMENT_FAILED",
+        "to": "grace",
+        "guards": [
+          "newer"
+        ],
+        "effect": "startGrace",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 2,
+          "of": 2
+        }
+      },
+      {
+        "from": "charging",
+        "event": "RENEWED",
+        "to": "active",
+        "guards": [
+          "newer"
+        ],
+        "effect": "renew",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "charging",
+        "event": "CANCEL",
+        "to": "canceled",
+        "guards": [],
+        "effect": "cancelRequested",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "grace",
+        "event": "GRACE_OVER",
+        "to": "canceled",
+        "guards": [],
+        "effect": "cancelUnpaid",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "grace",
+        "event": "RENEWED",
+        "to": "active",
+        "guards": [
+          "newer"
+        ],
+        "effect": "renew",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "grace",
+        "event": "CANCEL",
+        "to": "canceled",
+        "guards": [],
+        "effect": "cancelRequested",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "paused",
+        "event": "RESUME_DUE",
+        "to": "active",
+        "guards": [],
+        "effect": "resume",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "paused",
+        "event": "RESUME",
+        "to": "active",
+        "guards": [],
+        "effect": "resume",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "paused",
+        "event": "CANCEL",
+        "to": "canceled",
+        "guards": [],
+        "effect": "cancelRequested",
+        "sends": [],
+        "creates": []
+      }
+    ]
+  },
+  {
+    "name": "review",
+    "table": "documents",
+    "field": "state",
+    "history": true,
+    "states": [
+      {
+        "kind": "draft",
+        "data": [],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "in_review",
+        "data": [
+          "round",
+          "submittedAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "approved",
+        "data": [
+          "round",
+          "approvedAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "rejected",
+        "data": [
+          "round",
+          "rejectedBy",
+          "reason",
+          "rejectedAt"
+        ],
+        "final": false,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "CREATE",
+        "from": "owner",
+        "fields": []
+      },
+      {
+        "type": "SUBMIT",
+        "from": "owner",
+        "fields": [
+          "approvers"
+        ]
+      },
+      {
+        "type": "APPROVED",
+        "from": "approval",
+        "fields": []
+      },
+      {
+        "type": "REJECTED",
+        "from": "approval",
+        "fields": []
+      }
+    ],
+    "callers": {
+      "owner": "Only the document's owner can do that."
+    },
+    "guards": {
+      "hasApprovers": "Name between 1 and 20 approvers, each once.",
+      "allApproved": "Other approvers still have to decide."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "CREATE",
+        "to": "draft",
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "draft",
+        "event": "SUBMIT",
+        "to": "in_review",
+        "guards": [
+          "hasApprovers"
+        ],
+        "effect": "submit",
+        "sends": [],
+        "creates": [
+          {
+            "machine": "approval",
+            "event": "REQUEST"
+          }
+        ]
+      },
+      {
+        "from": "in_review",
+        "event": "APPROVED",
+        "to": "approved",
+        "guards": [
+          "allApproved"
+        ],
+        "effect": "approve",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 1,
+          "of": 2
+        }
+      },
+      {
+        "from": "in_review",
+        "event": "APPROVED",
+        "to": null,
+        "guards": [],
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 2,
+          "of": 2
+        }
+      },
+      {
+        "from": "in_review",
+        "event": "REJECTED",
+        "to": "rejected",
+        "guards": [],
+        "effect": "reject",
+        "sends": [
+          {
+            "machine": "approval",
+            "event": "ROUND_CLOSED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "rejected",
+        "event": "SUBMIT",
+        "to": "in_review",
+        "guards": [
+          "hasApprovers"
+        ],
+        "effect": "submit",
+        "sends": [],
+        "creates": [
+          {
+            "machine": "approval",
+            "event": "REQUEST"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "approval",
+    "table": "approvals",
+    "field": "state",
+    "history": true,
+    "states": [
+      {
+        "kind": "pending",
+        "data": [
+          "overdueAt"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "OVERDUE",
+            "at": "overdueAt"
+          }
+        ]
+      },
+      {
+        "kind": "escalated",
+        "data": [
+          "escalatedAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "approved",
+        "data": [
+          "decidedAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "rejected",
+        "data": [
+          "reason",
+          "decidedAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "cancelled",
+        "data": [
+          "cancelledAt"
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "APPROVE",
+        "from": "approver",
+        "fields": []
+      },
+      {
+        "type": "REJECT",
+        "from": "approver",
+        "fields": [
+          "reason"
+        ]
+      },
+      {
+        "type": "REASSIGN",
+        "from": "manager",
+        "fields": [
+          "approverId"
+        ]
+      },
+      {
+        "type": "REQUEST",
+        "from": "review",
+        "fields": []
+      },
+      {
+        "type": "ROUND_CLOSED",
+        "from": "review",
+        "fields": []
+      }
+    ],
+    "callers": {
+      "approver": "Only the assigned approver can decide.",
+      "manager": "Only the document's owner or an admin can reassign an approval."
+    },
+    "guards": {
+      "notOnRound": "They're already an approver in this round."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "REQUEST",
+        "to": "pending",
+        "guards": [],
+        "effect": "request",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "pending",
+        "event": "APPROVE",
+        "to": "approved",
+        "guards": [],
+        "effect": "approve",
+        "sends": [
+          {
+            "machine": "review",
+            "event": "APPROVED",
+            "onRefused": "rollback"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "pending",
+        "event": "REJECT",
+        "to": "rejected",
+        "guards": [],
+        "effect": "reject",
+        "sends": [
+          {
+            "machine": "review",
+            "event": "REJECTED",
+            "onRefused": "rollback"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "pending",
+        "event": "REASSIGN",
+        "to": null,
+        "guards": [
+          "notOnRound"
+        ],
+        "effect": "reassign",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "pending",
+        "event": "ROUND_CLOSED",
+        "to": "cancelled",
+        "guards": [],
+        "effect": "close",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "pending",
+        "event": "OVERDUE",
+        "to": "escalated",
+        "guards": [],
+        "effect": "escalate",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "escalated",
+        "event": "APPROVE",
+        "to": "approved",
+        "guards": [],
+        "effect": "approve",
+        "sends": [
+          {
+            "machine": "review",
+            "event": "APPROVED",
+            "onRefused": "rollback"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "escalated",
+        "event": "REJECT",
+        "to": "rejected",
+        "guards": [],
+        "effect": "reject",
+        "sends": [
+          {
+            "machine": "review",
+            "event": "REJECTED",
+            "onRefused": "rollback"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "escalated",
+        "event": "REASSIGN",
+        "to": "pending",
+        "guards": [
+          "notOnRound"
+        ],
+        "effect": "reassign",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "escalated",
+        "event": "ROUND_CLOSED",
+        "to": "cancelled",
+        "guards": [],
+        "effect": "close",
+        "sends": [],
+        "creates": []
+      }
+    ]
+  },
+  {
+    "name": "lifecycle",
+    "table": "tickets",
+    "field": "lifecycleState",
+    "history": true,
+    "states": [
+      {
+        "kind": "open",
+        "data": [],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "pending_customer",
+        "data": [
+          "askedAt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "on_hold",
+        "data": [
+          "reason"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "solved",
+        "data": [
+          "solvedAt"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "AUTO_CLOSE",
+            "after": 604800000
+          }
+        ]
+      },
+      {
+        "kind": "closed",
+        "data": [
+          "closedAt"
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "OPEN",
+        "from": "customer",
+        "fields": []
+      },
+      {
+        "type": "CUSTOMER_REPLY",
+        "from": "customer",
+        "fields": []
+      },
+      {
+        "type": "AGENT_REPLY",
+        "from": "agent",
+        "fields": []
+      },
+      {
+        "type": "ASK_CUSTOMER",
+        "from": "agent",
+        "fields": []
+      },
+      {
+        "type": "HOLD",
+        "from": "agent",
+        "fields": [
+          "reason"
+        ]
+      },
+      {
+        "type": "RELEASE",
+        "from": "agent",
+        "fields": []
+      },
+      {
+        "type": "SOLVE",
+        "from": "agent",
+        "fields": []
+      }
+    ],
+    "callers": {
+      "customer": "Only the ticket's customer can do that.",
+      "agent": "Only support agents can do that."
+    },
+    "guards": {},
+    "transitions": [
+      {
+        "from": "start",
+        "event": "OPEN",
+        "to": "open",
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "open",
+        "event": "AGENT_REPLY",
+        "to": null,
+        "guards": [],
+        "sends": [
+          {
+            "machine": "firstResponse",
+            "event": "RESPONDED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "open",
+        "event": "ASK_CUSTOMER",
+        "to": "pending_customer",
+        "guards": [],
+        "effect": "ask",
+        "sends": [
+          {
+            "machine": "firstResponse",
+            "event": "RESPONDED",
+            "onRefused": "ignore"
+          },
+          {
+            "machine": "resolution",
+            "event": "PAUSE",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "open",
+        "event": "HOLD",
+        "to": "on_hold",
+        "guards": [],
+        "effect": "hold",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "open",
+        "event": "SOLVE",
+        "to": "solved",
+        "guards": [],
+        "effect": "solve",
+        "sends": [
+          {
+            "machine": "firstResponse",
+            "event": "RESPONDED",
+            "onRefused": "ignore"
+          },
+          {
+            "machine": "resolution",
+            "event": "SOLVED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "open",
+        "event": "CUSTOMER_REPLY",
+        "to": null,
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "pending_customer",
+        "event": "CUSTOMER_REPLY",
+        "to": "open",
+        "guards": [],
+        "sends": [
+          {
+            "machine": "resolution",
+            "event": "RESUME",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "pending_customer",
+        "event": "SOLVE",
+        "to": "solved",
+        "guards": [],
+        "effect": "solve",
+        "sends": [
+          {
+            "machine": "firstResponse",
+            "event": "RESPONDED",
+            "onRefused": "ignore"
+          },
+          {
+            "machine": "resolution",
+            "event": "SOLVED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "on_hold",
+        "event": "RELEASE",
+        "to": "open",
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "on_hold",
+        "event": "SOLVE",
+        "to": "solved",
+        "guards": [],
+        "effect": "solve",
+        "sends": [
+          {
+            "machine": "firstResponse",
+            "event": "RESPONDED",
+            "onRefused": "ignore"
+          },
+          {
+            "machine": "resolution",
+            "event": "SOLVED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      },
+      {
+        "from": "on_hold",
+        "event": "CUSTOMER_REPLY",
+        "to": null,
+        "guards": [],
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "solved",
+        "event": "AUTO_CLOSE",
+        "to": "closed",
+        "guards": [],
+        "effect": "close",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "solved",
+        "event": "CUSTOMER_REPLY",
+        "to": "open",
+        "guards": [],
+        "sends": [
+          {
+            "machine": "resolution",
+            "event": "REOPENED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": []
+      }
+    ]
+  },
+  {
+    "name": "firstResponse",
+    "table": "tickets",
+    "field": "firstResponseState",
+    "history": true,
+    "states": [
+      {
+        "kind": "due",
+        "data": [
+          "dueAt"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "MISSED",
+            "at": "dueAt"
+          }
+        ]
+      },
+      {
+        "kind": "met",
+        "data": [
+          "respondedAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "breached",
+        "data": [
+          "breachedAt"
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "OPEN",
+        "from": "customer",
+        "fields": []
+      },
+      {
+        "type": "RESPONDED",
+        "from": "lifecycle",
+        "fields": []
+      }
+    ],
+    "callers": {
+      "customer": "Only the ticket's customer can do that."
+    },
+    "guards": {},
+    "transitions": [
+      {
+        "from": "start",
+        "event": "OPEN",
+        "to": "due",
+        "guards": [],
+        "effect": "startClock",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "due",
+        "event": "RESPONDED",
+        "to": "met",
+        "guards": [],
+        "effect": "meet",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "due",
+        "event": "MISSED",
+        "to": "breached",
+        "guards": [],
+        "effect": "breach",
+        "sends": [],
+        "creates": []
+      }
+    ]
+  },
+  {
+    "name": "resolution",
+    "table": "tickets",
+    "field": "resolutionState",
+    "history": true,
+    "states": [
+      {
+        "kind": "running",
+        "data": [
+          "dueAt"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "MISSED",
+            "at": "dueAt"
+          }
+        ]
+      },
+      {
+        "kind": "paused",
+        "data": [
+          "remainingMs"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "breached",
+        "data": [
+          "breachedAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "met",
+        "data": [
+          "remainingMs"
+        ],
+        "final": false,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "OPEN",
+        "from": "customer",
+        "fields": []
+      },
+      {
+        "type": "PAUSE",
+        "from": "lifecycle",
+        "fields": []
+      },
+      {
+        "type": "RESUME",
+        "from": "lifecycle",
+        "fields": []
+      },
+      {
+        "type": "SOLVED",
+        "from": "lifecycle",
+        "fields": []
+      },
+      {
+        "type": "REOPENED",
+        "from": "lifecycle",
+        "fields": []
+      }
+    ],
+    "callers": {
+      "customer": "Only the ticket's customer can do that."
+    },
+    "guards": {},
+    "transitions": [
+      {
+        "from": "start",
+        "event": "OPEN",
+        "to": "running",
+        "guards": [],
+        "effect": "startClock",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "running",
+        "event": "PAUSE",
+        "to": "paused",
+        "guards": [],
+        "effect": "pause",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "running",
+        "event": "SOLVED",
+        "to": "met",
+        "guards": [],
+        "effect": "meet",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "running",
+        "event": "MISSED",
+        "to": "breached",
+        "guards": [],
+        "effect": "breach",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "paused",
+        "event": "RESUME",
+        "to": "running",
+        "guards": [],
+        "effect": "resume",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "paused",
+        "event": "SOLVED",
+        "to": "met",
+        "guards": [],
+        "effect": "meet",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "met",
+        "event": "REOPENED",
+        "to": "running",
+        "guards": [],
+        "effect": "resume",
+        "sends": [],
+        "creates": []
+      }
+    ]
+  },
+  {
+    "name": "job",
+    "table": "jobs",
+    "field": "state",
+    "history": false,
+    "states": [
+      {
+        "kind": "queued",
+        "data": [
+          "attempt"
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "running",
+        "data": [
+          "attempt",
+          "workerId",
+          "startedAt",
+          "deadline"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "STALLED",
+            "at": "deadline"
+          }
+        ]
+      },
+      {
+        "kind": "retrying",
+        "data": [
+          "attempt",
+          "lastError",
+          "retryAt"
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "RETRY_DUE",
+            "at": "retryAt"
+          }
+        ]
+      },
+      {
+        "kind": "succeeded",
+        "data": [
+          "attempt",
+          "output",
+          "finishedAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "failed",
+        "data": [
+          "attempts",
+          "error",
+          "failedAt"
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "cancelled",
+        "data": [
+          "cancelledAt"
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "ENQUEUE",
+        "from": "owner",
+        "fields": []
+      },
+      {
+        "type": "CANCEL",
+        "from": "owner",
+        "fields": []
+      },
+      {
+        "type": "START",
+        "from": "server",
+        "fields": [
+          "workerId"
+        ]
+      },
+      {
+        "type": "HEARTBEAT",
+        "from": "server",
+        "fields": [
+          "attempt"
+        ]
+      },
+      {
+        "type": "SUCCEEDED",
+        "from": "server",
+        "fields": [
+          "attempt",
+          "output"
+        ]
+      },
+      {
+        "type": "FAILED",
+        "from": "server",
+        "fields": [
+          "attempt",
+          "error"
+        ]
+      }
+    ],
+    "callers": {
+      "owner": "Only the job's owner can do that."
+    },
+    "guards": {
+      "underLimit": "3 of this user's jobs are already running.",
+      "currentRun": "That report is from an earlier run of this job.",
+      "retriesLeft": "No retries left."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "ENQUEUE",
+        "to": "queued",
+        "guards": [],
+        "effect": "enqueue",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "queued",
+        "event": "START",
+        "to": "running",
+        "guards": [
+          "underLimit"
+        ],
+        "effect": "claim",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "queued",
+        "event": "CANCEL",
+        "to": "cancelled",
+        "guards": [],
+        "effect": "cancel",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "running",
+        "event": "HEARTBEAT",
+        "to": null,
+        "guards": [
+          "currentRun"
+        ],
+        "effect": "beat",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "running",
+        "event": "SUCCEEDED",
+        "to": "succeeded",
+        "guards": [
+          "currentRun"
+        ],
+        "effect": "succeed",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "running",
+        "event": "FAILED",
+        "to": "retrying",
+        "guards": [
+          "currentRun",
+          "retriesLeft"
+        ],
+        "effect": "backOff",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 1,
+          "of": 2
+        }
+      },
+      {
+        "from": "running",
+        "event": "FAILED",
+        "to": "failed",
+        "guards": [
+          "currentRun"
+        ],
+        "effect": "giveUp",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 2,
+          "of": 2
+        }
+      },
+      {
+        "from": "running",
+        "event": "STALLED",
+        "to": "retrying",
+        "guards": [
+          "retriesLeft"
+        ],
+        "effect": "backOff",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 1,
+          "of": 2
+        }
+      },
+      {
+        "from": "running",
+        "event": "STALLED",
+        "to": "failed",
+        "guards": [],
+        "effect": "giveUp",
+        "sends": [],
+        "creates": [],
+        "order": {
+          "index": 2,
+          "of": 2
+        }
+      },
+      {
+        "from": "running",
+        "event": "CANCEL",
+        "to": "cancelled",
+        "guards": [],
+        "effect": "cancel",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "retrying",
+        "event": "RETRY_DUE",
+        "to": "queued",
+        "guards": [],
+        "effect": "requeue",
+        "sends": [],
+        "creates": []
+      },
+      {
+        "from": "retrying",
+        "event": "CANCEL",
+        "to": "cancelled",
+        "guards": [],
+        "effect": "cancel",
+        "sends": [],
+        "creates": []
+      }
+    ]
+  }
+]
