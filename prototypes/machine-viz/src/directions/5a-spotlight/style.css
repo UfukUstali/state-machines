@@ -1,0 +1,102 @@
+.spx { --ink: #26231f; --text: #36322e; --muted: #8b857d; --faint: #b3aea7; --line: #e8e5e0; --paper: #f6f5f2; --ok: #2f8a62; --no: #c4472f; --time: #6b5bd6;
+  display: flex; flex-direction: column; height: 100%; background: var(--paper); color: var(--text); font-size: 13px; }
+.spx button { font: inherit; color: inherit; }
+.spx-top { display: flex; align-items: center; gap: 8px; padding: 10px 16px 10px 20px; border-bottom: 1px solid var(--line); background: #fbfaf8; }
+.spx-tabs { display: flex; gap: 2px; padding: 3px; background: #efede9; border-radius: 9px; }
+.spx-tabs button { border: 0; background: none; padding: 5px 12px; border-radius: 7px; cursor: pointer; color: #6d675f; }
+.spx-tabs button.on { background: #fff; color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.spx-spacer { flex: 1; }
+.spx-icon { width: 30px; height: 30px; border: 1px solid transparent; background: none; border-radius: 8px; display: grid; place-items: center; cursor: pointer; color: #57524b; }
+.spx-icon:hover:not(:disabled) { background: #efede9; }
+.spx-icon:disabled { opacity: .3; cursor: default; }
+
+.spx-body { flex: 1; min-height: 0; display: flex; }
+.spx-canvas { flex: 1; min-width: 0; position: relative; overflow: hidden; }
+.spx-canvas svg { display: block; position: relative; } /* the Dragology canvas sits over the static drawing */
+.spx-side { width: 300px; flex-shrink: 0; border-left: 1px solid var(--line); background: #fbfaf8; display: flex; flex-direction: column; min-height: 0; }
+
+.spx-info { position: relative; display: inline-flex; }
+.spx-info > button { width: 17px; height: 17px; border-radius: 50%; border: 1px solid #d6d2cc; background: #fff; color: var(--muted); font-size: 10.5px; font-style: italic; font-family: Georgia, serif; line-height: 1; cursor: pointer; padding: 0; display: grid; place-items: center; }
+.spx-info > button.on, .spx-info > button:hover { border-color: var(--muted); color: var(--ink); }
+.spx-pop { position: absolute; top: 24px; left: -8px; z-index: 20; width: 270px; padding: 10px 12px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(30,25,20,.12); font-size: 12.5px; line-height: 1.45; font-weight: 400; color: var(--text); text-transform: none; letter-spacing: 0; }
+.spx-pop.right { left: auto; right: -8px; }
+.spx-pop p { margin: 0 0 6px; } .spx-pop p:last-child { margin: 0; }
+.spx-pop code { font-size: 11.5px; }
+.spx-plus { display: inline-block; border: 1px dashed var(--faint); border-radius: 8px; padding: 0 5px; line-height: 14px; color: var(--muted); }
+.spx-refusal { color: var(--no); }
+
+.spx-card { padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
+.spx-card-head { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; }
+.spx-card-name { font-weight: 650; font-size: 14px; color: var(--ink); }
+.spx-code { margin: 0; font: 11px/1.55 ui-monospace, "SF Mono", Menlo, monospace; color: #6d675f; white-space: pre-wrap; word-break: break-word; }
+.spx-code .k { color: var(--muted); }
+.spx-code b { color: var(--ink); font-weight: 600; }
+
+.spx-sec { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.spx-sec h3 { margin: 0 0 8px; font-size: 13px; font-weight: 650; color: var(--ink); display: flex; align-items: center; gap: 6px; }
+.spx-empty { color: var(--faint); margin: 0; }
+.spx-guard-group + .spx-guard-group { margin-top: 6px; }
+.spx-machine { font: 10.5px ui-monospace, "SF Mono", Menlo, monospace; color: var(--faint); margin: 2px 0 2px; }
+.spx-guard { display: flex; align-items: center; gap: 9px; padding: 3px 6px; margin: 0 -6px; border-radius: 7px; transition: background .15s; }
+.spx-guard.aim { background: #fcf1ee; }
+.spx-gname { font: 12px ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.spx-gname.off { color: var(--no); }
+.spx-switch { width: 26px; height: 15px; border-radius: 8px; border: 0; padding: 0; background: #b9c9bf; position: relative; cursor: pointer; flex-shrink: 0; transition: background .15s; background: var(--ok); }
+.spx-switch span { position: absolute; top: 2px; left: 13px; width: 11px; height: 11px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 1px rgba(0,0,0,.15); }
+.spx-switch.off { background: #d9d5cf; }
+.spx-switch.off span { left: 2px; }
+
+.spx-tape-sec { flex: 1; min-height: 0; display: flex; flex-direction: column; border-bottom: 0; padding-bottom: 0; }
+.spx-tape { flex: 1; overflow-y: auto; margin: 0 -16px; padding: 0 8px 16px; }
+.spx-entry { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 5px 8px 5px 10px; border-radius: 7px; cursor: pointer; border-left: 2px solid transparent; }
+.spx-entry:hover { background: #f1efeb; }
+.spx-entry.head { border-left-color: var(--ink); background: #f1efeb; }
+.spx-entry.future { opacity: .38; }
+.spx-line { display: flex; align-items: baseline; gap: 6px; line-height: 1.5; min-width: 0; }
+.spx-line.linked { padding-left: 2px; color: var(--muted); }
+.spx-via { color: var(--faint); }
+.spx-who { font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 90px; }
+.spx-line.linked .spx-who { font-weight: 500; color: var(--text); }
+.spx-ev { font: 11.5px ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); }
+.spx-to { color: var(--muted); white-space: nowrap; }
+.spx-by { margin-left: auto; color: var(--faint); font-size: 11.5px; }
+.spx-line.time .spx-ev { color: var(--time); }
+.spx-line.refused .spx-ev { text-decoration: line-through; text-decoration-color: rgba(196,71,47,.5); }
+.spx-no { color: var(--no); }
+.spx-reason { font-size: 11.5px; color: var(--no); line-height: 1.35; padding: 1px 0 2px; }
+.spx-reason.sender { color: var(--muted); }
+.spx-reason.timer { color: var(--time); }
+.spx-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); align-self: center; }
+.spx-dot.off { background: var(--no); }
+
+/* ---------- spotlight ---------- */
+.spx-dia .f { transition: opacity .45s ease; }
+.spx-dia .s { transition: stroke .3s ease, fill .3s ease, stroke-width .2s ease; }
+.spx-dia .nm { transition: transform .3s cubic-bezier(.2,.7,.3,1), opacity .4s ease; }
+.spx-canvas.hovering { cursor: pointer; }
+.spx-icon.on { background: #ebe8e3; color: var(--ink); }
+
+.spx-hc { position: absolute; z-index: 15; pointer-events: none; max-width: 300px; padding: 8px 11px 9px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 22px rgba(30,25,20,.11); font-size: 12px; line-height: 1.4; color: var(--text); transform: translate(-50%, -100%); animation: spx-in .16s ease-out; }
+.spx-hc.below { transform: translate(-50%, 0); }
+@keyframes spx-in { from { opacity: 0; } to { opacity: 1; } }
+.spx-hc + .spx-hc { margin-top: 4px; }
+.spx-tr + .spx-tr { margin-top: 7px; padding-top: 7px; border-top: 1px solid #f0eeea; }
+.spx-tr-head { display: flex; align-items: baseline; gap: 7px; }
+.spx-tr-ev { font: 600 11.5px ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); }
+.spx-tr-by { margin-left: auto; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.spx-tr-by.timer { color: var(--time); }
+.spx-tr-row { display: flex; align-items: baseline; gap: 7px; margin-top: 3px; font-size: 11.5px; color: #6d675f; }
+.spx-tr-row code { font: 11px ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); }
+.spx-tr-ic { width: 12px; flex-shrink: 0; text-align: center; color: var(--faint); font-size: 11px; }
+.spx-tr-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); display: inline-block; margin: 0 3px; align-self: center; flex-shrink: 0; }
+.spx-tr-dot.off { background: var(--no); }
+.spx-tr-msg { color: var(--muted); }
+.spx-tr-msg.off { color: var(--no); }
+.spx-hc-why { display: flex; gap: 6px; align-items: baseline; font-size: 12px; }
+.spx-hc-why.guard, .spx-hc-why.order { color: var(--no); }
+.spx-hc-why.timer { color: var(--time); }
+.spx-hc-why.sender { color: var(--muted); }
+.spx-sep { width: 1px; height: 18px; background: var(--line); margin: 0 4px; }
+.spx-pop kbd { font: 11px ui-monospace, "SF Mono", Menlo, monospace; border: 1px solid #dcd8d2; border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: #faf9f7; }
+.spx-hc.side-r { transform: translate(0, -50%); }
+.spx-hc.side-l { transform: translate(-100%, -50%); }
