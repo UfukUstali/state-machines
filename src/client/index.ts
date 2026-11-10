@@ -2,3 +2,5 @@
 // steps in your mutations, and draw them from the same rules they run.
 export * from "./machine.js";
 export { duration, linkedDiagram, stateDiagram } from "./mermaid.js";
+export { viewerArgs } from "./viewer.js";
+export type { ViewerChecks, ViewerCounts, ViewerField, ViewerOverview, ViewerRow, ViewerRows, ViewerRowSummary, ViewerTable } from "./viewer.js";

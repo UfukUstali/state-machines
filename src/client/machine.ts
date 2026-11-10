@@ -12,6 +12,7 @@
 //   create(ctx, fields, event)   a row is born by an event: a start transition picks its first state
 //   send(ctx, id, event)         an event, after its role's check. `server` events need the internal ctx
 //   inspect(ctx, id)             what this caller may do now, and why not, without writing
+//   survey(ctx, id)              internal code: every event its state takes, whoever sends it, decided the same way
 //   purge(ctx, id)               internal code: delete a row in a final state, and its timers
 //   armTimers(ctx, id)           internal code: arm a row's timers for its state, as a migration needs
 //
@@ -28,6 +29,7 @@ import { customMutation, customQuery } from "convex-helpers/server/customFunctio
 import { validate, ValidationError } from "convex-helpers/validators";
 import type { ComponentApi } from "../component/_generated/component.js";
 import { entry } from "../component/schema.js";
+import { makeViewer, type ViewerChecks } from "./viewer.js";
 
 // ------------------------------------------------------------- The timers
 
@@ -364,6 +366,28 @@ export type CreateResult<K extends string = string, Id = string> = { status: "do
 type NextStep<E extends string = string, K extends string = string> = { event: E; to: K | null; allowed: boolean | "needs_input"; code?: Rejected["code"]; reasons: string[] };
 /** The events this caller's roles may send, and the pending timers. */
 export type Inspection<E extends string = string, K extends string = string> = { kind: K; events: NextStep<E, K>[]; timers: { event: string; dueAt: number }[] };
+/**
+ * One event the rules have from a row's state, as `survey` decides it. `from`
+ * is who sends it: a role, "server", "timer", or a machine's name. "needs_sender":
+ * a link's event with a guard, which depends on the row that sends it, and
+ * none was given to try. `guards`: the ones it ran, in order, up to the first
+ * that failed in each transition tried. `via`: the sender row it was decided for.
+ */
+export type SurveyedEvent<K extends string = string> = {
+  event: string;
+  from: string;
+  to: K | null;
+  allowed: boolean | "needs_input" | "needs_sender";
+  code?: Rejected["code"];
+  reasons: string[];
+  guards: { guard: string; passed: boolean }[];
+  fields: string[];
+  via?: string;
+};
+/** Every event the row's state takes, whoever sends it, with the state itself and its pending timers. */
+export type Survey<K extends string = string> = { kind: K; state: { kind: K } & Record<string, unknown>; events: SurveyedEvent<K>[]; timers: { event: string; dueAt: number }[] };
+/** Events to try with their payloads, and rows that might send its links' events (`{ machine, id }`). */
+export type SurveyOptions = { events?: ({ type: string } & Record<string, unknown>)[]; senders?: { machine: string; id: string }[] };
 
 export type Machine<DM extends DM0, C> = {
   readonly name: NameOf<C>;
@@ -395,6 +419,13 @@ export type Machine<DM extends DM0, C> = {
   send<X extends StepCtx<DM>>(ctx: X, id: GenericId<TableOf<C>>, event: ForRow<CallerEvent<C, X>, C>): Promise<SendResult<KindOf<DM, C>, Created<DM>>>;
   /** What this caller's events would do now, and why not. Null if the row is gone, or none of the caller's roles pass. Pass events to try ones with a payload. */
   inspect(ctx: ReadCtx<DM>, id: GenericId<TableOf<C>>, events?: ForRow<RoleEvent<C>, C>[]): Promise<Inspection<TypeOf<ForRow<RoleEvent<C>, C>>, KindOf<DM, C>> | null>;
+  /**
+   * Internal code only, a query's too: an operator's inspect. Every event the
+   * rules have from the row's state (a role's, the server's, a timer's,
+   * another machine's), each decided by the code `send` runs, past the
+   * caller's role check. Null if the row is gone. It doesn't write.
+   */
+  survey(ctx: ReadCtx<DM> & InternalCtx, id: GenericId<TableOf<C>>, options?: SurveyOptions): Promise<Survey<KindOf<DM, C>> | null>;
   /** Internal code only: deletes a row whose machines are all in final states (or any, with `force`), cancels its timers, and records it. */
   purge(ctx: StepCtx<DM> & InternalCtx, id: GenericId<TableOf<C>>, options?: { force?: boolean }): Promise<void>;
   /**
@@ -583,8 +614,9 @@ type Delivered = { status: "done" | "rejected" | "skipped"; reasons: string[]; b
 type DeliveryRef = FunctionReference<"mutation", "internal", DeliveryArgs, Delivered>;
 
 // Who sent an event: for the role check, history and `from`.
-type By = { kind: "role"; role: string } | { kind: "server" } | { kind: "timer" } | { kind: "link"; machine: string; id: string };
-const byText = (by: By) => (by.kind === "role" ? by.role : by.kind === "link" ? `${by.machine}:${by.id}` : by.kind);
+// An operator's send (the viewer's, when the app turns it on) goes past the role's check, and history says so: "operator as owner".
+type By = { kind: "role"; role: string } | { kind: "server" } | { kind: "timer" } | { kind: "link"; machine: string; id: string } | { kind: "operator"; as: string };
+const byText = (by: By) => (by.kind === "role" ? by.role : by.kind === "link" ? `${by.machine}:${by.id}` : by.kind === "operator" ? `operator as ${by.as}` : by.kind);
 type Fact = { subject: string; kind: HistoryEntry["kind"]; event: string; from: string; to: string; by: By; reasons: string[] };
 type Fn<R> = (...args: never[]) => R;
 type LooseCode = {
@@ -611,6 +643,8 @@ type Runtime = {
   begin(ctx: AnyCtx, fields: Loose, event: Event, by: By, transition: Item0): Promise<State>;
   born(ctx: AnyCtx, id: string, state: State, event: Event, by: By): Promise<void>;
   record(ctx: AnyCtx, fact: Fact): Promise<void>;
+  survey(ctx: AnyCtx, id: string, options?: SurveyOptions): Promise<Survey | null>;
+  operator(event: Event): By;
 };
 const runtimes = new WeakMap<object, Runtime>();
 function runtimeOf(machine: unknown): Runtime {
@@ -736,17 +770,20 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
     return rejected("NOT_ALLOWED", [rules.callers![by.role]]);
   }
   /** No writes. Guards run in order and stop at the first that fails, so the reads are only what the path needed. */
-  async function decide(ctx: AnyCtx, kind: string, args: Loose & { event: Event }): Promise<Item0 | Rejected> {
+  async function decide(ctx: AnyCtx, kind: string, args: Loose & { event: Event }, trace?: { guard: string; passed: boolean }[]): Promise<Item0 | Rejected> {
     const options = candidates(kind, args.event.type);
     if (!options.length) return rejected("NOT_ACCEPTED", [notAccepted(kind, args.event.type)]);
     const reasons = new Set<string>();
     for (const transition of options) {
       let blocked: string | undefined;
-      for (const guard of transition.guards)
-        if (!(await code.guards![guard](...([guardCtx(ctx), args] as never[])))) {
+      for (const guard of transition.guards) {
+        const passed = !!(await code.guards![guard](...([guardCtx(ctx), args] as never[])));
+        trace?.push({ guard, passed });
+        if (!passed) {
           blocked = guard;
           break;
         }
+      }
       if (blocked === undefined) return transition;
       reasons.add(rules.guards![blocked]);
     }
@@ -901,6 +938,53 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
     return caller ? { kind: state.kind, events, timers: timersOf(runtime, row).map(({ event, dueAt }) => ({ event, dueAt })) } : null;
   }
 
+  // The operator's inspect: every event the state takes, whoever sends it,
+  // through `decide`, as `send` would once past the caller's role check. A
+  // link's event with a guard is decided for each row that might send it
+  // (`senders`), as its guard reads `from`. No writes.
+  async function survey(ctx: AnyCtx, id: string, { events: given = [], senders = [] }: SurveyOptions = {}): Promise<Survey | null> {
+    catalogOf(runtime);
+    const db = raw(ctx);
+    for (const event of given) validEvent(event, operator(event), db);
+    const row = await loadRow(db, id);
+    if (!row) return null;
+    const state = row[field] as State;
+    const timed = new Set(manifest.states.find((item) => item.kind === state.kind)!.timers.map((timer) => timer.event));
+    const events: SurveyedEvent[] = [];
+    for (const type of new Set(manifest.transitions.filter((item) => item.from === state.kind).map((item) => item.event))) {
+      const from = timed.has(type) ? "timer" : groupOf.get(type)!;
+      const fields = manifest.events.find((event) => event.type === type)?.fields ?? [];
+      const link = from !== "timer" && from !== "server" && !roles.includes(from);
+      const tried = given.find((item) => item.type === type);
+      const answer = (allowed: SurveyedEvent["allowed"], guards: SurveyedEvent["guards"] = [], rest: Partial<SurveyedEvent> = {}) =>
+        events.push({ event: type, from, to: null, allowed, reasons: [], guards, fields, ...rest });
+      const tryIt = async (sender?: { machine: string; id: string }) => {
+        const trace: SurveyedEvent["guards"] = [];
+        const decision = await decide(ctx, state.kind, { id, row, state, event: snapshot(tried ?? { type }), from: sender }, trace);
+        const via = sender ? { via: sender.id } : {};
+        return "status" in decision ? { ok: false, trace, rest: { code: decision.code, reasons: decision.reasons, ...via } } : { ok: true, trace, rest: { to: decision.to, ...via } };
+      };
+      // A payload with required fields can't be guessed, as in inspect.
+      if (!tried && fields.some((name) => !name.endsWith("?"))) answer("needs_input");
+      else if (link && candidates(state.kind, type).some((item) => item.guards.length)) {
+        let last: Awaited<ReturnType<typeof tryIt>> | undefined;
+        for (const sender of senders.filter((item) => item.machine === from)) if ((last = await tryIt(sender)).ok) break;
+        if (last) answer(last.ok, last.trace, last.rest);
+        else answer("needs_sender");
+      } else {
+        const decided = await tryIt();
+        answer(decided.ok, decided.trace, decided.rest);
+      }
+    }
+    return { kind: state.kind, state, events, timers: timersOf(runtime, row).map(({ event, dueAt }) => ({ event, dueAt })) };
+  }
+  // Who an operator's send is recorded as: the role or the server the event belongs to. A machine's or a timer's event isn't an operator's to send.
+  function operator(event: Event): By {
+    const group = groupOf.get(event.type);
+    if (group === undefined || (group !== "server" && !roles.includes(group))) fail("INVALID_EVENT", `${name} has no event ${event.type} that a caller or the server sends.`);
+    return { kind: "operator", as: group };
+  }
+
   // Each group's validator for the events a row takes, or for its start events. A group with none has no key.
   const groups = [...roles, ...(rules.events.server ? ["server"] : [])];
   const startEvents = new Set(manifest.transitions.filter((item) => item.from === "start").map((item) => item.event));
@@ -934,7 +1018,7 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
   };
 
   const runtime: Runtime = {
-    ...{ name, table, field, timers, rules, manifest, record },
+    ...{ name, table, field, timers, rules, manifest, record, survey, operator },
 
     async apply(ctx: AnyCtx, id: string, event: Event, by: By, step: Step): Promise<SendResult> {
       const db = raw(ctx);
@@ -999,6 +1083,10 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
       return await exclusive(ctx, (shared) => runtime.apply(ctx, id, event, sender(event, ctx), { id, depth: 0, run: shared }));
     },
     inspect,
+    async survey(ctx: AnyCtx, id: string, options?: SurveyOptions) {
+      internalOnly(ctx, `${name}.survey`);
+      return await survey(ctx, id, options);
+    },
     async purge(ctx: AnyCtx, id: string, options: { force?: boolean } = {}) {
       catalogOf(runtime);
       internalOnly(ctx, `${name}.purge`);
@@ -1219,6 +1307,37 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
         if (pending?.timer.job === job._id) failed.push({ machine: run.name, id: args.id, event: args.event, dueAt: args.dueAt });
       }
       return failed;
+    },
+    /**
+     * For a page that draws the machines (viewer/): its reads, and an
+     * operator's send, as handlers the app wraps in functions of its own
+     * (their args are `viewerArgs`). A page calls public functions, so these
+     * don't take the internal brand: each runs the app's `read` check first,
+     * and answers null when it says no. `send` and `create` go past the
+     * roles' checks, so they also need the app's `send` check, and with none
+     * passed they always refuse. See ./viewer.ts.
+     */
+    viewer(checks: ViewerChecks<DM>) {
+      const history = async (run: Runtime, ctx: HistoryCtx, id: string, numItems: number) =>
+        run.manifest.history && catalog.component
+          ? await ctx.runQuery(catalog.component.lib.list, { machine: run.name, subject: id, order: "desc", paginationOpts: { numItems, cursor: null } })
+          : { page: [], isDone: true, continueCursor: "" };
+      return makeViewer<DM>(
+        {
+          tables: Object.fromEntries(Object.entries(tablesOf(schema)).map(([table, definition]) => [table, { validator: definition.validator, indexes: (definition as unknown as { " indexes"(): { indexDescriptor: string; fields: string[] }[] })[" indexes"]() }])),
+          owned,
+          raw,
+          runs: runs.map((run) => ({
+            ...{ name: run.name, table: run.table, field: run.field, timers: run.timers, manifest: run.manifest, events: run.rules.events as never },
+            survey: (ctx, id, options) => run.survey(ctx as unknown as AnyCtx, id, options),
+            history: (ctx, id, numItems) => history(run, ctx, id, numItems),
+            // Past the role's check, and recorded as the operator's. Everything else is `send`'s and `create`'s.
+            send: (ctx, id, event) => exclusive(ctx, (shared) => run.apply(ctx as unknown as AnyCtx, id, event, run.operator(event), { id, depth: 0, run: shared })),
+            create: (ctx, fields, event) => exclusive(ctx, (shared) => birth(ctx as unknown as AnyCtx, run, fields, event, run.operator(event), shared)),
+          })),
+        },
+        checks,
+      );
     },
     /** For an operator or a cron: deletes up to 500 history rows written before `before` (ms), oldest first. Run it until `more` is false. */
     async pruneHistory(ctx: StepCtx<DM> & InternalCtx, { before }: { before: number }) {

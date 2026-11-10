@@ -55,7 +55,8 @@ export default defineSchema({
   lamps: defineTable({ name: v.string(), powerState, colorState }),
   jobs: defineTable({ owner: v.string(), state: jobState, stateTimers: machineTimers }),
   rooms: defineTable({ name: v.string(), state: roomState }),
-  guests: defineTable({ roomId: v.id("rooms"), name: v.string(), state: guestState }).index("by_room", ["roomId"]),
+  // by_state begins with `state.kind`: the viewer counts and lists guests by state through it, and scans the other tables.
+  guests: defineTable({ roomId: v.id("rooms"), name: v.string(), state: guestState }).index("by_room", ["roomId"]).index("by_state", ["state.kind"]),
   pings: defineTable({ state: pingState }),
   polls: defineTable({ state: pollState, stateTimers: machineTimers }),
   kits: defineTable({ name: v.string(), state: kitState, stateTimers: machineTimers }),

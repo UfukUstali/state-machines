@@ -874,6 +874,156 @@ describe("purge and the operator's functions", () => {
   });
 });
 
+describe("an operator's survey, and the viewer's functions", () => {
+  test("survey decides every event the state takes, whoever sends it, as send would past the role's check, and writes nothing", async () => {
+    const t = initFixtureTest();
+    const id = await startJob(t);
+    const before = await t.run((ctx) => ctx.db.get("jobs", id));
+    // No identity, so no role: inspect has nothing to say, and survey lists the server's and the timers' events too.
+    expect(await t.run((ctx) => job.inspect(ctx, id))).toBeNull();
+    const survey = await t.run(async (ctx) => job.survey(await internal(ctx), id));
+    expect(survey).toEqual({
+      kind: "running",
+      state: { kind: "running", attempt: 1, deadline: Date.now() + HEARTBEAT_MS, note: "" },
+      events: [
+        { event: "HEARTBEAT", from: "server", to: null, allowed: "needs_input", reasons: [], guards: [], fields: ["note"] },
+        { event: "FINISH", from: "server", to: "done", allowed: true, reasons: [], guards: [], fields: [] },
+        { event: "STALLED", from: "timer", to: "waiting", allowed: true, reasons: [], guards: [{ guard: "retriesLeft", passed: true }], fields: [] },
+        { event: "TOO_LONG", from: "timer", to: "failed", allowed: true, reasons: [], guards: [], fields: [] },
+      ],
+      timers: expect.arrayContaining([
+        { event: "STALLED", dueAt: Date.now() + HEARTBEAT_MS },
+        { event: "TOO_LONG", dueAt: Date.now() + MAX_RUN_MS },
+      ]),
+    });
+    // With a payload to try, HEARTBEAT is decided: it stays put. A malformed one is refused as send refuses it.
+    const tried = await t.run(async (ctx) => job.survey(await internal(ctx), id, { events: [{ type: "HEARTBEAT", note: "hi" }] }));
+    expect(tried!.events[0]).toEqual({ event: "HEARTBEAT", from: "server", to: null, allowed: true, reasons: [], guards: [], fields: ["note"] });
+    expect(await codeOf(t.run(async (ctx) => job.survey(await internal(ctx), id, { events: [{ type: "HEARTBEAT" }] })))).toBe("INVALID_EVENT");
+    // A role's event, with no one holding the role: what `send` would decide once past its check.
+    const queued = await created(t.withIdentity(MIA).run((ctx) => job.create(ctx, { owner: "mia" }, { type: "SUBMIT" })));
+    expect((await t.run(async (ctx) => job.survey(await internal(ctx), queued)))!.events).toEqual([
+      { event: "START", from: "server", to: "running", allowed: true, reasons: [], guards: [], fields: [] },
+      { event: "CANCEL", from: "owner", to: "failed", allowed: true, reasons: [], guards: [], fields: [] },
+    ]);
+    // It's an operator's read: the internal ctx only (a query's too), and null for a row that's gone.
+    expect(await codeOf(t.run((ctx) => job.survey(ctx as never, id)))).toBe("INTERNAL_ONLY");
+    expect(await t.query(makeFunctionReference<"query", { id: string }>("fixtures/machines.fixture:surveyJob"), { id })).toMatchObject({ kind: "running", events: [{ event: "HEARTBEAT" }, { event: "FINISH" }, { event: "STALLED" }, { event: "TOO_LONG" }] });
+    await t.run(async (ctx) => job.purge(await internal(ctx), queued, { force: true }));
+    expect(await t.run(async (ctx) => job.survey(await internal(ctx), queued))).toBeNull();
+    // Nothing was written: the row, and its history, are as they were.
+    expect(await t.run((ctx) => ctx.db.get("jobs", id))).toEqual(before);
+    expect(await history(t, "job", id)).toHaveLength(2);
+  });
+
+  test("survey says which guard refused and why, a final state has no events, and a machine's event with no guard needs no sender", async () => {
+    const t = initFixtureTest();
+    const pollId = await created(t.run((ctx) => poll.create(ctx, {}, { type: "WATCH", stopAt: 0 })));
+    expect((await t.run(async (ctx) => poll.survey(await internal(ctx), pollId)))!.events).toEqual([
+      { event: "TICK", from: "timer", to: null, allowed: false, code: "GUARD_BLOCKED", reasons: ["It has ticked enough."], guards: [{ guard: "more", passed: false }], fields: [] },
+      { event: "STOP", from: "anyone", to: "stopped", allowed: true, reasons: [], guards: [], fields: [] },
+    ]);
+    await t.run((ctx) => poll.send(ctx, pollId, { type: "STOP" }));
+    expect(await t.run(async (ctx) => poll.survey(await internal(ctx), pollId))).toEqual({ kind: "stopped", state: { kind: "stopped" }, events: [], timers: [] });
+    const roomId = await created(t.run((ctx) => room.create(ctx, { name: "Lobby" }, { type: "OPEN", inside: 1 })));
+    expect((await t.run(async (ctx) => room.survey(await internal(ctx), roomId)))!.events).toEqual([
+      { event: "CLOSE", from: "anyone", to: "closed", allowed: true, reasons: [], guards: [], fields: [] },
+      { event: "GUEST_LEFT", from: "guest", to: null, allowed: true, reasons: [], guards: [], fields: [] },
+    ]);
+  });
+
+  test("the viewer's functions answer null until the app's read check passes, and its send refuses unless a send check passes too", async () => {
+    const t = initFixtureTest();
+    const id = await startJob(t);
+    let [read, send] = [false, true];
+    const viewer = machines.viewer({ read: () => read, send: () => send });
+    const answers = (ctx: Ctx) => Promise.all([viewer.overview(ctx), viewer.counts(ctx, { machine: "job" }), viewer.rows(ctx, { table: "jobs" }), viewer.row(ctx, { table: "jobs", id })]);
+    expect(await t.run(answers)).toEqual([null, null, null, null]);
+    // Reading is off, so sending is too, whatever its own check says.
+    expect(await codeOf(t.run((ctx) => viewer.send(ctx, { machine: "job", id, event: { type: "FINISH" } })))).toBe("VIEWER_SEND_OFF");
+    [read, send] = [true, false];
+    expect((await t.run(answers)).every((answer) => answer !== null)).toBe(true);
+    expect((await t.run((ctx) => viewer.overview(ctx)))!.send).toBe(false);
+    expect(await codeOf(t.run((ctx) => viewer.send(ctx, { machine: "job", id, event: { type: "FINISH" } })))).toBe("VIEWER_SEND_OFF");
+    expect(await codeOf(t.run((ctx) => viewer.create(ctx, { machine: "job", fields: { owner: "mia" }, event: { type: "SUBMIT" } })))).toBe("VIEWER_SEND_OFF");
+    // With no send check at all, nobody can.
+    const readOnly = machines.viewer({ read: () => true });
+    expect((await t.run((ctx) => readOnly.overview(ctx)))!.send).toBe(false);
+    expect(await codeOf(t.run((ctx) => readOnly.send(ctx, { machine: "job", id, event: { type: "FINISH" } })))).toBe("VIEWER_SEND_OFF");
+    expect((await jobState(t, id)).kind).toBe("running");
+  });
+
+  test("the viewer's send goes past the role's check, runs the step as ever, and history says an operator did it", async () => {
+    const t = initFixtureTest();
+    const viewer = machines.viewer({ read: () => true, send: () => true });
+    expect((await t.run((ctx) => viewer.overview(ctx)))!.send).toBe(true);
+    // Nobody is signed in, so `create` and `send` refuse the owner's events. The operator's go through, as the owner's would.
+    expect(await t.run((ctx) => job.create(ctx, { owner: "mia" }, { type: "SUBMIT" }))).toMatchObject({ status: "rejected", code: "NOT_ALLOWED" });
+    const made = t.run((ctx) => viewer.create(ctx, { machine: "job", fields: { owner: "mia" }, event: { type: "SUBMIT" } }));
+    expect(await made).toMatchObject({ status: "done", from: "start", to: "queued" });
+    const id = (await created(made)) as GenericId<"jobs">;
+    // A server event, without the internal ctx: timers are armed as ever.
+    expect(await t.run((ctx) => viewer.send(ctx, { machine: "job", id, event: { type: "START" } }))).toEqual({ status: "done", from: "queued", to: "running", created: {} });
+    expect(await timers(t, "job", id)).toHaveLength(2);
+    // What the state refuses, it refuses an operator too, and a payload is checked.
+    expect(await t.run((ctx) => viewer.send(ctx, { machine: "job", id, event: { type: "CANCEL" } }))).toMatchObject({ status: "rejected", code: "NOT_ACCEPTED" });
+    expect(await codeOf(t.run((ctx) => viewer.send(ctx, { machine: "job", id, event: { type: "HEARTBEAT" } })))).toBe("INVALID_EVENT");
+    // A timer's event and another machine's aren't an operator's to send: the clock and the link send those.
+    expect(await codeOf(t.run((ctx) => viewer.send(ctx, { machine: "job", id, event: { type: "TOO_LONG" } })))).toBe("INVALID_EVENT");
+    const roomId = await created(t.run((ctx) => room.create(ctx, { name: "Lobby" }, { type: "OPEN", inside: 1 })));
+    expect(await codeOf(t.run((ctx) => viewer.send(ctx, { machine: "room", id: roomId, event: { type: "GUEST_LEFT" } })))).toBe("INVALID_EVENT");
+    expect((await history(t, "job", id)).map(({ kind, event, from, to, by }) => [kind, event, from, to, by])).toEqual([
+      ["step", "SUBMIT", "start", "queued", "operator as owner"],
+      ["step", "START", "queued", "running", "operator as server"],
+    ]);
+  });
+
+  test("the overview relates the tables, counts and rows go by state, and a row comes with its survey, history, parent and children", async () => {
+    const t = initFixtureTest();
+    const viewer = machines.viewer({ read: () => true });
+    const roomId = await created(t.run((ctx) => room.create(ctx, { name: "Lobby" }, { type: "OPEN", inside: 3 })));
+    const guests: GenericId<"guests">[] = [];
+    for (const name of ["Mia", "Sam", "Ali"]) guests.push(await created(t.run((ctx) => guest.create(ctx, { roomId, name }, { type: "ARRIVE" }))));
+    await t.run((ctx) => guest.send(ctx, guests[0], { type: "LEAVE" }));
+    const overview = (await t.run((ctx) => viewer.overview(ctx)))!;
+    expect(overview.machines).toEqual(machines.manifests);
+    const table = (name: string) => overview.tables.find((item) => item.table === name)!;
+    // A guest's roomId names the rooms table; a kit creates its parts, and their kitId says which.
+    expect(table("guests")).toEqual({ table: "guests", machines: ["guest"], parent: { table: "rooms", field: "roomId" }, fields: [{ name: "roomId", type: "id", optional: false, table: "rooms" }, { name: "name", type: "string", optional: false }] }); // prettier-ignore
+    expect(table("parts").parent).toEqual({ table: "kits", field: "kitId" });
+    expect(table("rooms").parent).toBeNull();
+    expect(table("lamps").machines).toEqual(["power", "color"]);
+    expect(overview.details.guest.indexed).toBe(true);
+    expect(overview.details.room).toEqual({ indexed: false, payloads: { OPEN: [{ name: "inside", type: "number", optional: false }], CLOSE: [], GUEST_LEFT: [] }, ids: { open: {}, closed: {} } });
+    // Counted through the index on `state.kind`, each state up to the limit, and without one by a scan that says where it stopped.
+    expect(await t.run((ctx) => viewer.counts(ctx, { machine: "guest" }))).toEqual({ counts: { inside: 2, left: 1, sentHome: 0 }, capped: false, limit: 500, indexed: true });
+    expect(await t.run((ctx) => viewer.counts(ctx, { machine: "guest", limit: 1 }))).toEqual({ counts: { inside: 1, left: 1, sentHome: 0 }, capped: true, limit: 1, indexed: true });
+    await startJob(t);
+    await startJob(t);
+    expect(await t.run((ctx) => viewer.counts(ctx, { machine: "job" }))).toMatchObject({ counts: { queued: 0, running: 2 }, capped: false, indexed: false });
+    expect(await t.run((ctx) => viewer.counts(ctx, { machine: "job", limit: 1 }))).toMatchObject({ counts: { running: 1 }, capped: true, limit: 1 });
+    // A state's rows, newest first: the row's own fields, its state, and when it entered it.
+    const inside = (await t.run((ctx) => viewer.rows(ctx, { table: "guests", machine: "guest", kind: "inside" })))!;
+    expect(inside).toMatchObject({ more: false, capped: false, rows: [{ id: guests[2], fields: { name: "Ali" }, states: { guest: { kind: "inside", timers: [], since: expect.any(Number) } } }, { id: guests[1] }] });
+    expect(await t.run((ctx) => viewer.rows(ctx, { table: "guests", machine: "guest", kind: "inside", limit: 1 }))).toMatchObject({ more: true, rows: [{ id: guests[2] }] });
+    const running = (await t.run((ctx) => viewer.rows(ctx, { table: "jobs", machine: "job", kind: "running" })))!;
+    expect(running.rows.map((row) => [row.fields, row.states.job.kind, row.states.job.timers.map((timer) => timer.event).sort()])).toEqual(Array(2).fill([{ owner: "mia" }, "running", ["STALLED", "TOO_LONG"]]));
+    expect(await codeOf(t.run((ctx) => viewer.rows(ctx, { table: "ledger" })))).toBe("NOT_FOUND");
+    // One row: the doc, its survey (the guests are its senders), its history newest first, and its children through their index.
+    const row = (await t.run((ctx) => viewer.row(ctx, { table: "rooms", id: roomId })))!;
+    expect(row.doc).toMatchObject({ _id: roomId, name: "Lobby", state: { kind: "open", inside: 2, lastLeft: guests[0] } });
+    expect(row.machines).toMatchObject([{ machine: "room", survey: { kind: "open", events: [{ event: "CLOSE" }, { event: "GUEST_LEFT", allowed: true }] }, historyMore: false }]);
+    expect(row.machines[0].history.map(({ event, by }) => [event, by])).toEqual([["GUEST_LEFT", `guest:${guests[0]}`], ["OPEN", "anyone"]]); // prettier-ignore
+    expect(row.parent).toBeNull();
+    expect(row.children).toMatchObject([{ table: "guests", field: "roomId", more: false, capped: false }]);
+    expect(row.children[0].rows.map((child) => [child.fields.name, child.states.guest.kind])).toEqual([["Ali", "inside"], ["Sam", "inside"], ["Mia", "left"]]); // prettier-ignore
+    // As a page asks: a public query, which only reads.
+    const child = (await t.query(makeFunctionReference<"query", { table: string; id: string }, typeof row | null>("fixtures/machines.fixture:viewerRow"), { table: "guests", id: guests[1] }))!;
+    expect(child.parent).toMatchObject({ table: "rooms", id: roomId, fields: { name: "Lobby" }, states: { room: { kind: "open" } } });
+    expect(await t.run((ctx) => viewer.row(ctx, { table: "guests", id: roomId }))).toBeNull();
+  });
+});
+
 describe("the checks at definition and in the catalog", () => {
   const rest = [color, job, poll, room, guest, ping, kit, part, tester];
 

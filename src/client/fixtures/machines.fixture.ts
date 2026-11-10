@@ -1,8 +1,9 @@
-import { internalMutationGeneric, internalQueryGeneric, makeFunctionReference, mutationGeneric, type FunctionReference } from "convex/server";
+import { internalMutationGeneric, internalQueryGeneric, makeFunctionReference, mutationGeneric, queryGeneric, type FunctionReference } from "convex/server";
 import { v, type GenericId, type ObjectType } from "convex/values";
 import { componentsGeneric } from "convex/server";
 import type { ComponentApi } from "../../component/_generated/component.js";
 import { defineMachine, defineMachines, deliveryArgs } from "../machine.js";
+import { viewerArgs } from "../viewer.js";
 import schema from "./schema.fixture.js";
 
 // The app's components, as an app's generated api would have them.
@@ -421,6 +422,10 @@ export const buildKit = machines.mutation({
 
 // The operator's view of failed timers, live: a page watches this query.
 export const failedTimersLive = machines.internalQuery({ args: { limit: v.optional(v.number()) }, handler: machines.failedTimers });
+
+// An operator's survey of a job, from the app's internalQuery. And the viewer's row as a page asks for it: a public query, behind the app's check.
+export const surveyJob = machines.internalQuery({ args: { id: v.id("jobs") }, handler: (ctx, { id }) => job.survey(ctx, id) });
+export const viewerRow = queryGeneric({ args: viewerArgs.row, handler: machines.viewer({ read: () => true }).row });
 
 // Some other scheduled function that fails: a cron or a job of the app's own, nothing to do with a timer.
 export const crashes = machines.internalMutation({
