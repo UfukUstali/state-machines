@@ -1,0 +1,259 @@
+/* The viewer's look. Calm: one neutral ink, and three colours that each mean
+   one thing. Amber is where a row has been. Blue is an arrow into the hovered
+   state. Red is a refusal. Everything is a variable, light and dark. */
+.mv {
+  --bg: #f5f4f1;
+  --panel: #fbfaf8;
+  --raised: #ffffff;
+  --line: #e7e3dd;
+  --line2: #d2cdc5;
+  --ink: #23201c;
+  --text: #45403a;
+  --muted: #8a847b;
+  --faint: #b5afa6;
+  --trail: #cf8a1f;
+  --in: #2f6fc0;
+  --no: #c2452d;
+  --shadow: 0 8px 28px rgba(40, 30, 20, 0.12), 0 1px 3px rgba(40, 30, 20, 0.08);
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.45 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+@media (prefers-color-scheme: dark) {
+  .mv {
+    --bg: #111110;
+    --panel: #181716;
+    --raised: #201f1d;
+    --line: #292725;
+    --line2: #3b3835;
+    --ink: #f1ede6;
+    --text: #cdc8c0;
+    --muted: #8e887f;
+    --faint: #5f5a54;
+    --trail: #dea23a;
+    --in: #74aef0;
+    --no: #e0745c;
+    --shadow: 0 10px 32px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  }
+}
+.mv *, .mv *::before, .mv *::after { box-sizing: border-box; }
+.mv a { color: inherit; text-decoration: none; }
+.mv button { font: inherit; color: inherit; }
+.mv h2, .mv h3, .mv p, .mv ul, .mv ol, .mv dl, .mv dd { margin: 0; padding: 0; }
+.mv ul, .mv ol { list-style: none; }
+.mv code { font: 11.5px var(--mono); color: var(--ink); }
+.mv-icon { flex: none; display: inline-block; vertical-align: -2px; overflow: visible; }
+
+/* ---------- the bar ---------- */
+.mv-bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 22px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+.mv-bar-space { flex: 1; }
+.mv-crumb { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.mv-crumb .mv-icon { color: var(--faint); }
+.mv-crumb a:hover { color: var(--ink); }
+.mv-crumb b { color: var(--ink); font-weight: 600; }
+.mv-iconbtn { display: inline-grid; place-items: center; width: 30px; height: 30px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+.mv-iconbtn:hover:not(:disabled), .mv-iconbtn.on { background: var(--raised); border-color: var(--line); color: var(--ink); }
+.mv-iconbtn:disabled { cursor: default; opacity: 0.5; }
+.mv-iconbtn.wide { width: 100%; margin-top: 6px; }
+.mv-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border: 1px solid var(--line2); border-radius: 999px; font-size: 11.5px; color: var(--ink); white-space: nowrap; }
+.mv-chip.go { color: var(--muted); margin-right: 4px; }
+.mv-chip.go:hover { color: var(--ink); border-color: var(--muted); }
+
+/* ---------- pages ---------- */
+.mv-page { display: grid; gap: 18px; padding: 22px 24px 48px; }
+.mv-page.split { grid-template-columns: minmax(0, 1fr) 288px; align-items: start; }
+.mv-main { display: grid; gap: 20px; min-width: 0; }
+.mv-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px 16px; min-width: 0; }
+.mv-panel-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.mv-panel-head h2 { flex: 1; font-size: 14px; font-weight: 600; color: var(--ink); }
+.mv-children .mv-panel-head h2 { flex: none; }
+.mv-total { color: var(--muted); font-variant-numeric: tabular-nums; }
+.mv-empty { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 60vh; color: var(--muted); }
+.mv-empty .mv-info-pop code { display: block; margin-top: 8px; }
+.mv-none { color: var(--faint); padding: 6px 8px; }
+.mv-note { display: flex; align-items: center; gap: 4px; margin-top: 8px; color: var(--muted); font-size: 12px; }
+.mv-problem { display: flex; gap: 8px; align-items: center; color: var(--no); padding: 12px 0; }
+.mv-spin { animation: mv-turn 0.8s linear infinite; }
+@keyframes mv-turn { to { transform: rotate(360deg); } }
+
+/* ---------- home ---------- */
+.mv-page.home { max-width: 980px; margin: 0 auto; padding-top: 40px; }
+.mv-types { display: grid; gap: 18px; }
+.mv-type.mv-panel { padding: 22px 28px 24px; }
+/* A type is a row: its name on the left, its machines on the right. The types that belong to it follow, set in a step. */
+.mv-type { display: grid; grid-template-columns: 200px minmax(0, 1fr); align-items: start; column-gap: 12px; }
+.mv-type > .mv-type-head { grid-column: 1; margin-top: 16px; justify-self: start; }
+.mv-type > .mv-thumb { grid-column: 2; overflow-x: auto; }
+.mv-type > .mv-type.nested { grid-column: 1 / -1; }
+.mv-type.nested > .mv-type-head { margin-left: 18px; }
+.mv-types.system { padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.mv-type.nested { margin-top: 16px; padding-top: 18px; border-top: 1px solid var(--line); }
+.mv-type-head { display: inline-flex; align-items: baseline; gap: 8px; }
+.mv-type-head h2 { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
+.mv-type.nested > .mv-type-head h2 { font-size: 15px; }
+.mv-type-go { color: var(--faint); align-self: center; transition: transform 0.15s; }
+.mv-type-head:hover .mv-type-go { color: var(--ink); transform: translateX(2px); }
+.mv-thumb h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 6px 0 0; }
+
+/* ---------- thumbnails ---------- */
+.mv-mini { display: block; overflow: visible; }
+.mv-mini-spine { fill: none; stroke: var(--line2); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.mv-mini-stem { fill: none; stroke: var(--line); stroke-width: 1.2; }
+.mv-mini-dot { fill: var(--panel); stroke: var(--faint); stroke-width: 1.3; }
+.mv-mini-ring { fill: var(--panel); stroke: var(--line2); stroke-width: 1; }
+.mv-mini-state.on .mv-mini-dot { fill: var(--text); stroke: var(--text); }
+.mv-mini-state.token .mv-mini-dot { fill: var(--ink); stroke: var(--ink); }
+.mv-mini-count { font: 600 14px var(--sans); fill: var(--ink); text-anchor: middle; font-variant-numeric: tabular-nums; }
+.mv-mini-name { font: 11.5px var(--sans); fill: var(--faint); text-anchor: middle; }
+.mv-mini-state.on .mv-mini-name { fill: var(--text); }
+.mv-mini-hit { fill: transparent; }
+.mv-mini a:hover .mv-mini-hit { fill: var(--raised); }
+.mv-mini a:hover .mv-mini-name { fill: var(--ink); }
+
+/* ---------- the drawing ---------- */
+.mv-diagram { position: relative; min-width: 0; }
+.mv-map { display: block; overflow: visible; user-select: none; }
+.mv-start { fill: var(--faint); }
+
+.mv-state-box { fill: var(--panel); stroke: var(--line); stroke-width: 1; transition: stroke 0.25s, fill 0.25s; }
+.mv-state-inner { fill: none; stroke: var(--line); stroke-width: 1; transition: stroke 0.25s; pointer-events: none; }
+.mv-state-name { font: 500 calc(13px * var(--k, 1)) var(--sans); fill: var(--faint); text-anchor: middle; transition: fill 0.25s; pointer-events: none; }
+.mv-state.near .mv-state-name { fill: var(--muted); }
+.mv-state.near .mv-state-box, .mv-state.near .mv-state-inner { stroke: var(--line2); }
+.mv-state.lit .mv-state-box, .mv-state.lit .mv-state-inner { stroke: var(--muted); }
+.mv-state.lit .mv-state-name { fill: var(--ink); }
+.mv-state.token .mv-state-box { fill: var(--raised); stroke: var(--ink); stroke-width: 1.4; }
+.mv-state.token .mv-state-inner { stroke: var(--muted); }
+.mv-state.token .mv-state-name { font-weight: 600; }
+.mv-state.picked .mv-state-box { stroke: var(--ink); stroke-width: 1.4; fill: var(--raised); }
+.mv-state.can { cursor: pointer; }
+/* In the rules and type views there's no token, so every state reads at full strength. */
+.mv-map:not(:has(.mv-token)) .mv-state-name { fill: var(--text); }
+.mv-map:not(:has(.mv-token)) .mv-state-box, .mv-map:not(:has(.mv-token)) .mv-state-inner { stroke: var(--line2); }
+.mv-map:not(:has(.mv-token)) .mv-state.lit .mv-state-box { stroke: var(--muted); }
+.mv-map:not(:has(.mv-token)) .mv-state.picked .mv-state-box { stroke: var(--ink); }
+.mv-data-key { font: calc(11px * var(--k, 1)) var(--sans); fill: var(--muted); pointer-events: none; }
+.mv-data-value { font: 500 calc(11px * var(--k, 1)) var(--sans); fill: var(--ink); text-anchor: end; }
+.mv-data-value.ref { text-decoration: underline dotted; text-underline-offset: 2.5px; cursor: pointer; }
+.mv-count rect { fill: var(--raised); stroke: var(--line2); }
+.mv-count text { font: 600 11.5px var(--sans); fill: var(--ink); text-anchor: middle; font-variant-numeric: tabular-nums; }
+
+.mv-token { fill: var(--ink); transition: transform 0.75s cubic-bezier(0.3, 0.75, 0.25, 1); pointer-events: none; }
+
+.mv-edge-line, .mv-edge-head { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; animation: mv-fade 0.2s both; }
+.mv-edge-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
+.mv-edge.spine .mv-edge-line, .mv-edge.spine .mv-edge-head { stroke: var(--line2); }
+.mv-edge.door .mv-edge-line, .mv-edge.door .mv-edge-head { stroke: var(--muted); }
+.mv-edge.shut .mv-edge-line { stroke: var(--no); stroke-opacity: 0.55; stroke-dasharray: 3 4; }
+.mv-edge.shut .mv-edge-head { stroke: var(--no); stroke-opacity: 0.55; }
+.mv-edge.in .mv-edge-line, .mv-edge.in .mv-edge-head { stroke: var(--in); stroke-width: 1.5; }
+.mv-edge.out .mv-edge-line, .mv-edge.out .mv-edge-head { stroke: var(--ink); stroke-width: 1.5; }
+.mv-edge.route .mv-edge-line { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 0.5 5; }
+.mv-edge.route .mv-edge-head { stroke: var(--ink); stroke-width: 1.6; }
+.mv-edge.lit .mv-edge-line, .mv-edge.lit .mv-edge-head { stroke: var(--ink); stroke-width: 1.7; stroke-dasharray: none; stroke-opacity: 1; }
+.mv-label { font: 500 calc(11.5px * var(--k, 1)) var(--sans); text-anchor: middle; fill: var(--ink); paint-order: stroke; stroke: var(--panel); stroke-width: 6px; stroke-linejoin: round; pointer-events: none; animation: mv-fade 0.2s both; }
+.mv-label.in { fill: var(--in); }
+@keyframes mv-fade { from { opacity: 0; } }
+
+/* History: the arrows the row took, drawn in as they happen. */
+.mv-trail { fill: none; stroke: var(--trail); stroke-width: 3; stroke-opacity: 0.42; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1 1; stroke-dashoffset: 1; animation: mv-draw 0.55s ease-out forwards; pointer-events: none; }
+.mv-trail.last { stroke-opacity: 0.95; }
+@keyframes mv-draw { to { stroke-dashoffset: 0; } }
+
+/* ---------- doors ---------- */
+.mv-doors { transition: opacity 0.2s; }
+.mv-doors.back .mv-door:not(.hover) { opacity: 0.4; }
+.mv-door { animation: mv-fade 0.35s 0.25s both; transition: opacity 0.2s; color: var(--muted); }
+.mv-door-bg { fill: var(--raised); stroke: var(--line2); stroke-width: 1; transition: stroke 0.15s, fill 0.15s; }
+.mv-door-name { font: 500 calc(12px * var(--k, 1)) var(--sans); fill: var(--ink); }
+.mv-door-more { fill: var(--muted); }
+.mv-door-left { font: 500 calc(11px * var(--k, 1)) var(--sans); fill: var(--muted); text-anchor: end; font-variant-numeric: tabular-nums; }
+.mv-door.hover .mv-door-bg { stroke: var(--muted); }
+.mv-door.can, .mv-door.goes { cursor: pointer; }
+.mv-door.can.hover .mv-door-bg { stroke: var(--ink); }
+.mv-door.timer { color: var(--ink); }
+.mv-door.shut .mv-door-bg { fill: var(--panel); stroke: var(--no); stroke-opacity: 0.6; stroke-dasharray: 3 3; }
+.mv-door.shut .mv-door-name { fill: var(--muted); }
+.mv-door-lock { color: var(--no); }
+.mv-door.busy { color: var(--ink); cursor: progress; }
+.mv-door.wait { opacity: 0.4; pointer-events: none; }
+.mv-door-spin { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.mv-ring-track { fill: none; stroke: var(--line2); stroke-width: 1.7; }
+.mv-ring-left { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; transition: stroke-dasharray 0.25s linear; }
+
+/* ---------- what floats over the drawing ---------- */
+.mv-float { position: absolute; z-index: 5; pointer-events: none; animation: mv-fade 0.15s both; }
+.mv-float.below { transform: translateX(-50%); }
+.mv-float.start { transform: none; }
+.mv-float.above { transform: translate(-50%, -100%); }
+.mv-float.solid { pointer-events: auto; z-index: 8; }
+.mv-card { min-width: 190px; max-width: 320px; padding: 10px 12px; background: var(--raised); border: 1px solid var(--line2); border-radius: 11px; box-shadow: var(--shadow); font-size: 12px; color: var(--text); }
+.mv-card section + section { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.mv-card header { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; margin-bottom: 6px; }
+.mv-card header code { font-weight: 600; }
+.mv-card-who { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); white-space: nowrap; }
+.mv-card em { font-style: normal; color: var(--muted); }
+.mv-card-who em::before { content: "· "; }
+.mv-card-to { display: flex; align-items: center; gap: 7px; color: var(--ink); font-weight: 500; margin: 3px 0; }
+.mv-card-to .mv-icon, .mv-card-line .mv-icon { color: var(--muted); margin-top: 1.5px; }
+.mv-card-order { display: inline-grid; place-items: center; min-width: 15px; height: 15px; border-radius: 8px; background: var(--line); font-size: 10px; color: var(--text); }
+.mv-card-way + .mv-card-way { margin-top: 6px; padding-top: 5px; border-top: 1px dashed var(--line); }
+.mv-card-line { display: flex; align-items: flex-start; gap: 7px; margin: 3px 0; white-space: nowrap; }
+.mv-card-line small { display: block; margin-top: 1px; font-size: 11.5px; color: var(--muted); white-space: normal; max-width: 250px; }
+.mv-card-line.failed, .mv-card-line.failed small, .mv-card-line.failed .mv-icon { color: var(--no); }
+.mv-card-line.failed { white-space: normal; }
+.mv-card.state { min-width: 0; }
+.mv-route { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 0; margin-bottom: 2px; }
+.mv-route-step { display: inline-flex; align-items: center; }
+.mv-route-then { color: var(--faint); margin: 0 3px; }
+.mv-route + .mv-card-line { margin-top: 8px; }
+.mv-refusal { display: flex; align-items: flex-start; gap: 7px; max-width: 280px; padding: 8px 11px; text-align: left; font-size: 12px; line-height: 1.4; color: var(--ink); background: color-mix(in srgb, var(--no) 13%, var(--raised)); border: 1px solid color-mix(in srgb, var(--no) 50%, var(--line2)); border-radius: 10px; box-shadow: var(--shadow); cursor: pointer; }
+.mv-refusal .mv-icon { color: var(--no); margin-top: 2px; }
+
+/* ---------- popovers and forms ---------- */
+.mv-info { position: relative; display: inline-flex; }
+.mv-pop { background: var(--raised); border: 1px solid var(--line2); border-radius: 11px; box-shadow: var(--shadow); padding: 12px 14px; }
+.mv-info-pop { position: absolute; top: 36px; right: 0; z-index: 30; width: 300px; font-size: 12.5px; color: var(--text); }
+.mv-info-pop.right { right: auto; left: 0; }
+.mv-legend li + li { margin-top: 7px; }
+.mv-legend .mv-icon { color: var(--ink); }
+.mv-form form { display: grid; gap: 9px; min-width: 210px; }
+.mv-field { display: grid; gap: 3px; }
+.mv-field > span { font-size: 11.5px; color: var(--muted); }
+.mv-field input[type="text"], .mv-field input[type="number"], .mv-field select { width: 100%; padding: 6px 8px; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line2); border-radius: 7px; outline: none; }
+.mv-field input:focus, .mv-field select:focus { border-color: var(--muted); }
+.mv-form .go { justify-self: end; border-color: var(--line2); color: var(--ink); }
+.mv-form-problem { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; color: var(--no); max-width: 230px; }
+.mv-newrow { position: absolute; top: 36px; right: 0; z-index: 30; }
+
+/* ---------- the side: rows, fields, history ---------- */
+.mv-side { position: sticky; top: 72px; max-height: calc(100vh - 96px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 12px; }
+.mv-side-head { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 8px; margin-bottom: 4px; }
+.mv-side-head h2 { font-size: 14px; font-weight: 600; color: var(--ink); }
+.mv-side-wait { display: grid; place-items: center; padding: 28px; color: var(--muted); }
+.mv-rows a, .mv-lanes a { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; }
+.mv-rows a:hover, .mv-lanes a:hover { background: var(--raised); }
+.mv-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 500; }
+.mv-row-state { color: var(--muted); white-space: nowrap; }
+.mv-since { color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 26px; text-align: right; }
+.mv-countdown { display: inline-flex; align-items: center; gap: 4px; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mv-lanes .mv-row-name { flex: none; width: 56px; }
+.mv-lanes a { padding: 5px 8px; }
+.mv-lane { flex: 1; display: inline-flex; align-items: center; gap: 12px; }
+.mv-fields { display: grid; gap: 5px; padding: 2px 8px 12px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
+.mv-fields > div { display: flex; justify-content: space-between; gap: 14px; }
+.mv-fields dt { color: var(--muted); white-space: nowrap; }
+.mv-fields dd { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-fields dd a { text-decoration: underline dotted; text-underline-offset: 2.5px; }
+.mv-history h3 { font-size: 12px; font-weight: 500; color: var(--muted); padding: 4px 8px; }
+.mv-history li { display: flex; align-items: center; gap: 9px; padding: 5px 8px; color: var(--text); }
+.mv-history li .mv-icon { color: var(--muted); }
+.mv-history li.newest { color: var(--ink); }
+.mv-history li.quiet { color: var(--muted); }
+.mv-fact { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; }
+.mv-fact em { font-style: normal; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.mv-fact em::before { content: "→ "; color: var(--faint); }

@@ -1,0 +1,36 @@
+// The dev entry: the viewer pointed at the Let's Build It example's local
+// backend (examples/lets-build-it, `npm run dev`, port 3300) and its
+// `viewer:*` functions. Nothing here is the example's UI: an app of your own
+// changes the URL and, if its functions live elsewhere, the references.
+//
+//   http://localhost:5191/            the example, live
+//   http://localhost:5191/#/static/kyc   rules only, no backend: a big machine from the coordination example
+import { ConvexReactClient } from "convex/react";
+import { anyApi } from "convex/server";
+import { StrictMode, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import coordination from "../../prototypes/machine-viz/data/coordination.manifests.json";
+import { MachineRules, MachinesViewer } from "./viewer";
+import type { Manifest } from "./viewer/types";
+
+const client = new ConvexReactClient((import.meta.env.VITE_CONVEX_URL as string | undefined) ?? "http://127.0.0.1:3300");
+const { overview, counts, rows, row, send, create } = anyApi.viewer;
+
+function App() {
+  const [hash, setHash] = useState(window.location.hash);
+  useEffect(() => {
+    const changed = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
+  }, []);
+  // #/static shows every machine in the saved manifests, #/static/<name> one of them.
+  const fixed = hash.match(/^#\/static(?:\/(\w+))?/);
+  if (fixed) return <MachineRules manifests={(coordination as unknown as Manifest[]).filter((manifest) => !fixed[1] || manifest.name === fixed[1])} />;
+  return <MachinesViewer client={client} functions={{ overview, counts, rows, row, send, create }} />;
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);
