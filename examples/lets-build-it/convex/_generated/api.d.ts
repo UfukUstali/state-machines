@@ -17,6 +17,7 @@ import type * as projects from "../projects.js";
 import type * as seed from "../seed.js";
 import type * as states from "../states.js";
 import type * as version from "../version.js";
+import type * as viewer from "../viewer.js";
 
 import type {
   ApiFromModules,
@@ -34,6 +35,7 @@ declare const fullApi: ApiFromModules<{
   seed: typeof seed;
   states: typeof states;
   version: typeof version;
+  viewer: typeof viewer;
 }>;
 
 /**
