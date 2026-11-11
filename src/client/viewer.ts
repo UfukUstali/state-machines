@@ -150,8 +150,6 @@ export function makeViewer<DM extends GenericDataModel>({ tables, owned, runs, r
     return { table, machines: runsOn(table).map((run) => run.name), parent, fields: own.map(([field, validator]) => describe(field, validator)) };
   });
   const infoOf = (table: string) => infos.find((info) => info.table === table) ?? refuse("NOT_FOUND", `No machine is on "${table}".`);
-  // The tables a page may list: the machines', and the ones their ID fields name (a new row's form picks from them).
-  const listable = new Set([...machineTables, ...infos.flatMap((info) => info.fields.flatMap((field) => (field.type === "id" && field.table ? [field.table] : [])))]);
   const details = Object.fromEntries(
     runs.map((run) => {
       const members = tables[run.table].validator.fields![run.field].members ?? [];
@@ -163,6 +161,13 @@ export function makeViewer<DM extends GenericDataModel>({ tables, owned, runs, r
       return [run.name, { indexed: !!indexOn(run.table, `${run.field}.kind`), payloads: Object.fromEntries(payloads), ids: Object.fromEntries(ids) }];
     }),
   ) as ViewerOverview["details"];
+  // The tables a page may list: the machines', and the ones their ID fields name, on the row (a new row's
+  // form picks from them) or in a state's data (a decision's "decided by", shown by name).
+  const listable = new Set([
+    ...machineTables,
+    ...infos.flatMap((info) => info.fields.flatMap((field) => (field.type === "id" && field.table ? [field.table] : []))),
+    ...Object.values(details).flatMap((detail) => Object.values(detail.ids).flatMap((fields) => Object.values(fields).filter((table) => !table.startsWith("_")))),
+  ]);
 
   const guardCtx = (ctx: { db: object; auth: Auth }) => ({ db: raw(ctx) as unknown as GenericDatabaseReader<DM>, auth: ctx.auth });
   const reads = async (ctx: ReadCtx) => !!(await checks.read(guardCtx(ctx)));

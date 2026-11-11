@@ -3,20 +3,24 @@
 // every name, relation, count, row and next move on the page comes from
 // those functions, so it shows what the backend runs.
 //
-//   <MachinesViewer client={client} functions={{ overview, counts, rows, row, send, create }} />
+//   <MachinesViewer client={client} functions={{ overview, counts, rows, row, send, create }} config={config} />
+//
+// `config` is optional (see ViewerConfig in types.ts): what a table is called, how a row is named,
+// which tables are system ones, and a machine's happy path when the guess from its state names is
+// wrong, as `config.machines[name].path = ["noApp", "building", "ready"]`.
 //
 // Three pages, by the URL's hash, so each can be linked to:
 //   #/                      the entity types, each with its machines and a count on every state
 //   #/t/<table>?s=<m>.<k>   one type: its machines large, and the rows in a state
 //   #/r/<table>/<id>        one row: its token, its doors, its history, its parent and children
-import { ConvexProvider, useMutation, useQuery } from "convex/react";
+import { ConvexProvider, useMutation, useQueries, useQuery } from "convex/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Countdown, Info, Spinner, useNow } from "./bits";
 import { Diagram, FieldInput, Legend, PayloadForm, type RowOnDiagram } from "./Diagram";
 import { Icon } from "./icons";
 import { Mini } from "./Mini";
 import type { Counts, CreateResult, Field, HistoryEntry, Manifest, Overview, RowSummary, RowView, Rows, SendResult, TableInfo, ViewerConfig, ViewerFunctions, ViewerProps } from "./types";
-import { ago, byOf, fullTime, human, labelOf, shortId, typeName } from "./words";
+import { ago, brief, byOf, fullTime, human, isTime, labelOf, nameIn, num, shortId, span, typeName } from "./words";
 import "./style.css";
 
 export type { ViewerConfig, ViewerFunctions, ViewerProps } from "./types";
@@ -82,8 +86,71 @@ function Pages({ functions, config }: Omit<ViewerProps, "client">) {
   return <Home ctx={ctx} />;
 }
 
+const pathOf = (config: ViewerConfig | undefined, machine: string) => config?.machines?.[machine]?.path;
+
+type Ref = { table: string; id: string };
+const infoOf = (ctx: Ctx, table: string) => ctx.overview.tables.find((item) => item.table === table);
+/** Tables the viewer may list: the machines', and the ones their ID fields name, on a row or in a state's data. */
+const listable = (ctx: Ctx, table: string) =>
+  !table.startsWith("_") &&
+  (!!infoOf(ctx, table) ||
+  ctx.overview.tables.some((item) => item.fields.some((field) => field.type === "id" && field.table === table)) ||
+  Object.values(ctx.overview.details).some((detail) => Object.values(detail.ids).some((fields) => Object.values(fields).includes(table))));
+
+/**
+ * The rows that other rows name by ID, so they can be shown by name: each table's newest rows in one
+ * query. `deep` (one row's page): any still missing from a machine's table are then read one by one.
+ */
+function useRows(ctx: Ctx, refs: Ref[], deep = false) {
+  const tables = [...new Set(refs.map((ref) => ref.table))].filter((table) => listable(ctx, table)).sort();
+  // useQueries wants the same object while the queries are the same, or it subscribes again every render.
+  const listKey = tables.join("|");
+  const lists = useQueries(useMemo(() => Object.fromEntries(tables.map((table) => [table, { query: ctx.functions.rows, args: { table, limit: 200 } }])), [listKey, ctx.functions.rows])); // eslint-disable-line react-hooks/exhaustive-deps
+  const found = new Map<string, RowSummary>();
+  for (const table of tables) {
+    const list = lists[table] as Rows | null | undefined | Error;
+    if (list && !(list instanceof Error)) for (const each of list.rows) found.set(each.id, each);
+  }
+  const missing = deep ? [...new Map(refs.filter((ref) => !found.has(ref.id) && infoOf(ctx, ref.table) && lists[ref.table] !== undefined).map((ref) => [ref.id, ref])).values()].slice(0, 20) : [];
+  const oneKey = missing.map((ref) => `${ref.table}:${ref.id}`).join("|");
+  const ones = useQueries(useMemo(() => Object.fromEntries(missing.map((ref) => [ref.id, { query: ctx.functions.row, args: ref }])), [oneKey, ctx.functions.row])); // eslint-disable-line react-hooks/exhaustive-deps
+  for (const ref of missing) {
+    const one = ones[ref.id] as RowView | null | undefined | Error;
+    if (one && !(one instanceof Error)) found.set(ref.id, one.summary);
+  }
+  return found;
+}
+
+/** The rows a row with no name of its own may borrow one from: the rows its ID fields name, but not its parent (its siblings share that). */
+function borrowsFrom(ctx: Ctx, row: RowSummary): Ref[] {
+  if (ctx.config?.tables?.[row.table]?.label || nameIn(row.fields)) return [];
+  const info = infoOf(ctx, row.table);
+  return (info?.fields ?? []).flatMap((field) => {
+    const id = row.fields[field.name];
+    return field.type === "id" && field.table && field.name !== info?.parent?.field && typeof id === "string" ? [{ table: field.table, id }] : [];
+  });
+}
+
+/**
+ * Names rows as generically as it can: a name-like field of its own; else one in its state's data (a page
+ * that has it passes it); else the name of a row it names by ID (an approval's member); its ID last.
+ */
+function namer(ctx: Ctx, found: Map<string, RowSummary>) {
+  return (row: RowSummary, state?: Record<string, unknown>) =>
+    labelOf(row, ctx.config, () => {
+      const own = state && nameIn(Object.fromEntries(Object.entries(state).filter(([field]) => field !== "kind")));
+      if (own) return own;
+      for (const ref of borrowsFrom(ctx, row)) {
+        const hit = found.get(ref.id);
+        const name = hit && labelOf(hit, ctx.config);
+        if (name && name !== shortId(hit.id)) return name;
+      }
+      return undefined;
+    });
+}
+
 /** A machine's rules alone, with no backend: for a catalog's manifests saved as JSON, or a quick look. */
-export function MachineRules({ manifests }: { manifests: Manifest[] }) {
+export function MachineRules({ manifests, config }: { manifests: Manifest[]; config?: ViewerConfig }) {
   return (
     <div className="mv">
       <div className="mv-page">
@@ -93,7 +160,7 @@ export function MachineRules({ manifests }: { manifests: Manifest[] }) {
               <h2>{human(manifest.name)}</h2>
               <Legend />
             </header>
-            <Diagram manifest={manifest} all={manifests} />
+            <Diagram manifest={manifest} all={manifests} path={pathOf(config, manifest.name)} />
           </section>
         ))}
       </div>
@@ -193,7 +260,7 @@ function Thumb({ ctx, table, machine }: { ctx: Ctx; table: TableInfo; machine: s
   return (
     <div className="mv-thumb">
       {table.machines.length > 1 && <h3>{human(machine)}</h3>}
-      <Mini manifest={manifest} counts={counts} names hrefOf={(kind) => link.type(table.table, { machine, kind })} />
+      <Mini manifest={manifest} path={pathOf(ctx.config, machine)} counts={counts} names hrefOf={(kind) => link.type(table.table, { machine, kind })} />
     </div>
   );
 }
@@ -249,6 +316,7 @@ function TypeMachine({ ctx, table, machine, picked }: { ctx: Ctx; table: TableIn
         manifest={manifest}
         all={ctx.overview.machines}
         details={ctx.overview.details[machine]}
+        path={pathOf(ctx.config, machine)}
         counts={counts}
         selected={picked}
         // Picking the picked state again lets it go.
@@ -272,6 +340,7 @@ function RowList({ ctx, table, picked }: { ctx: Ctx; table: TableInfo; picked?: 
   const rows = found ?? (last?.key === key ? last.rows : undefined);
   const machine = picked?.machine ?? table.machines[0];
   const manifest = ctx.overview.machines.find((item) => item.name === machine);
+  const name = namer(ctx, useRows(ctx, (rows?.rows ?? []).flatMap((row) => borrowsFrom(ctx, row))));
   return (
     <aside className="mv-side">
       <header className="mv-side-head">
@@ -293,12 +362,12 @@ function RowList({ ctx, table, picked }: { ctx: Ctx; table: TableInfo; picked?: 
             return (
               <li key={row.id}>
                 <a href={link.row(row.table, row.id)}>
-                  <span className="mv-row-name">{labelOf(row, ctx.config)}</span>
+                  <span className="mv-row-name">{name(row)}</span>
                   {!picked && state && <span className="mv-row-state">{human(state.kind)}</span>}
                   {state?.timers.map((timer) => (
                     <Countdown key={timer.event} timer={timer} total={manifest?.states.find((item) => item.kind === state.kind)?.timers.find((item) => item.event === timer.event)?.after} since={state.since} />
                   ))}
-                  <Since at={state?.since ?? row.createdAt} />
+                  <InState at={state?.since} />
                 </a>
               </li>
             );
@@ -325,11 +394,23 @@ function RowList({ ctx, table, picked }: { ctx: Ctx; table: TableInfo; picked?: 
   );
 }
 
-const Since = ({ at }: { at: number }) => (
-  <time className="mv-since" title={fullTime(at)}>
+const Since = ({ at, title }: { at: number; title?: string }) => (
+  <time className="mv-since" title={title ?? fullTime(at)}>
     {ago(at, useNow())}
   </time>
 );
+/**
+ * How long a row has been in its state: one meaning everywhere a list gives a time. With no move in its
+ * recent history (it was in this state before history was kept, or moved long ago), a quiet dash.
+ */
+const InState = ({ at }: { at?: number }) =>
+  at === undefined ? (
+    <span className="mv-since" title="In this state since before its recent history">
+      –
+    </span>
+  ) : (
+    <Since at={at} title={`In this state since ${fullTime(at)}`} />
+  );
 
 /** "Try it" only: a new row, born by one of its start events that a person or the server sends. */
 function NewRow({ ctx, table }: { ctx: Ctx; table: TableInfo }) {
@@ -411,6 +492,10 @@ function RowPage({ ctx, table, id }: { ctx: Ctx; table: string; id: string }) {
   // A hook can't be skipped, so with no `send` this holds a reference it never calls: `canSend` is false.
   const send = useMutation((ctx.functions.send ?? ctx.functions.overview) as NonNullable<ViewerFunctions["send"]>);
   const info = ctx.overview.tables.find((item) => item.table === table)!;
+  const tableOf = (machine: string) => ctx.overview.machines.find((item) => item.name === machine)?.table;
+  // Every row this page names by ID: in its fields, in its states' data, as a sender in its history, and the
+  // rows it and its parent may borrow a name from. Looked up once, so each shows by name.
+  const named = useRows(ctx, row ? refsOn(ctx, info, row, tableOf) : [], true);
   const crumbs = crumbsTo(ctx, table);
   if (row === undefined) return (<><Bar crumbs={crumbs} /><Waiting /></>); // prettier-ignore
   if (row === null)
@@ -422,19 +507,20 @@ function RowPage({ ctx, table, id }: { ctx: Ctx; table: string; id: string }) {
         </div>
       </>
     );
-  // The rows this page knows by name: itself, its parent and its children.
-  const known = new Map<string, RowSummary>([[row.summary.id, row.summary], ...(row.parent ? [[row.parent.id, row.parent] as const] : []), ...row.children.flatMap((child) => child.rows.map((each) => [each.id, each] as const))]);
+  // The rows this page knows by name: itself, its parent and its children, and the ones it looked up.
+  const known = new Map<string, RowSummary>([...named, [row.summary.id, row.summary], ...(row.parent ? [[row.parent.id, row.parent] as const] : []), ...row.children.flatMap((child) => child.rows.map((each) => [each.id, each] as const))]);
+  const name = namer(ctx, known);
   const ref: RowOnDiagram["ref"] = (refTable, refId) => {
     const hit = known.get(refId);
     const at = hit?.table ?? refTable;
-    return { label: hit ? labelOf(hit, ctx.config) : shortId(refId), href: at && ctx.overview.tables.some((item) => item.table === at) ? link.row(at, refId) : undefined };
+    return { label: hit ? name(hit) : shortId(refId), href: at && ctx.overview.tables.some((item) => item.table === at) ? link.row(at, refId) : undefined };
   };
-  const tableOf = (machine: string) => ctx.overview.machines.find((item) => item.name === machine)?.table;
-  if (row.parent) crumbs.splice(crumbs.length - 1, 0, { label: labelOf(row.parent, ctx.config), href: link.row(row.parent.table, row.parent.id) });
-  const own = Object.entries(row.summary.fields);
+  if (row.parent) crumbs.splice(crumbs.length - 1, 0, { label: name(row.parent), href: link.row(row.parent.table, row.parent.id) });
+  // Its own fields (not the machines'), whole: the page has the document, so nothing is cut or left out.
+  const own = (info.fields.length ? info.fields.map((field) => field.name) : Object.keys(row.summary.fields)).filter((field) => row.doc[field] !== undefined).map((field) => [field, row.doc[field]] as const);
   return (
     <>
-      <Bar crumbs={[...crumbs, { label: labelOf(row.summary, ctx.config) }]}>
+      <Bar crumbs={[...crumbs, { label: name(row.summary, row.machines[0]?.survey?.state) }]}>
         <Legend row send={ctx.canSend} />
       </Bar>
       <div className="mv-page split">
@@ -453,6 +539,7 @@ function RowPage({ ctx, table, id }: { ctx: Ctx; table: string; id: string }) {
                     manifest={manifest}
                     all={ctx.overview.machines}
                     details={ctx.overview.details[each.machine]}
+                    path={pathOf(ctx.config, each.machine)}
                     row={{
                       survey: each.survey,
                       history: each.history,
@@ -472,89 +559,237 @@ function RowPage({ ctx, table, id }: { ctx: Ctx; table: string; id: string }) {
             );
           })}
           {row.children.map((child) => (
-            <section className="mv-panel mv-children" key={child.table}>
-              <header className="mv-panel-head">
-                <h2>{typeName(child.table, ctx.config)}</h2>
-                <span className="mv-total">{`${child.rows.length}${child.more ? "+" : ""}`}</span>
-              </header>
-              <ul className="mv-lanes">
-                {child.rows.map((each) => (
-                  <ChildLane key={each.id} ctx={ctx} row={each} />
-                ))}
-                {child.rows.length === 0 && <li className="mv-none">None</li>}
-              </ul>
+            <Children key={child.table} ctx={ctx} child={child} name={name} />
+          ))}
+        </div>
+        <div className="mv-sides">
+          {own.length > 0 && (
+            <section className="mv-side-part">
+              <dl className="mv-fields">
+                {own.map(([field, value]) => {
+                  const target = info.fields.find((item) => item.name === field);
+                  const to = target?.type === "id" && typeof value === "string" && target.table ? ref(target.table, value) : undefined;
+                  return (
+                    <div key={field}>
+                      {/* "Account id" is just "Account": the value is the account, by name. */}
+                      <dt>{to ? human(field.replace(/_?[iI]d$/, "")) : human(field)}</dt>
+                      <dd>{to ? to.href ? <a href={to.href}>{to.label}</a> : to.label : <FieldValue value={value} />}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            </section>
+          )}
+          {row.machines.map((each) => (
+            <section className="mv-side-part" key={each.machine}>
+              <History name={row.machines.length > 1 ? human(each.machine) : "History"} facts={each.history} more={each.historyMore} refOf={(machine, refId) => ref(tableOf(machine), refId)} />
             </section>
           ))}
         </div>
-        <aside className="mv-side">
-          {own.length > 0 && (
-            <dl className="mv-fields">
-              {own.map(([field, value]) => {
-                const target = info.fields.find((item) => item.name === field);
-                const named = target?.type === "id" && typeof value === "string" ? ref(target.table, value) : undefined;
-                return (
-                  <div key={field}>
-                    <dt>{human(field)}</dt>
-                    <dd title={typeof value === "string" ? value : undefined}>{named ? named.href ? <a href={named.href}>{named.label}</a> : named.label : String(value)}</dd>
-                  </div>
-                );
-              })}
-            </dl>
-          )}
-          {row.machines.map((each) => (
-            <History key={each.machine} name={row.machines.length > 1 ? human(each.machine) : undefined} facts={each.history} more={each.historyMore} refOf={(machine, refId) => ref(tableOf(machine), refId)} />
-          ))}
-        </aside>
       </div>
     </>
   );
 }
 
-// A child row as a lane: its name, each of its machines small with its token, and the state it's in.
-function ChildLane({ ctx, row }: { ctx: Ctx; row: RowSummary }) {
+/** The rows a row's page names by ID. */
+function refsOn(ctx: Ctx, info: TableInfo, row: RowView, tableOf: (machine: string) => string | undefined): Ref[] {
+  const refs: Ref[] = [...borrowsFrom(ctx, row.summary), ...(row.parent ? borrowsFrom(ctx, row.parent) : [])];
+  for (const field of info.fields) if (field.type === "id" && field.table && typeof row.doc[field.name] === "string") refs.push({ table: field.table, id: row.doc[field.name] as string });
+  for (const each of row.machines) {
+    const ids = each.survey ? ctx.overview.details[each.machine]?.ids[each.survey.kind] : undefined;
+    for (const [field, table] of Object.entries(ids ?? {})) if (typeof each.survey!.state[field] === "string") refs.push({ table, id: each.survey!.state[field] as string });
+    for (const fact of each.history) {
+      const by = byOf(fact.by);
+      const table = by.sender === "link" && by.id ? tableOf(by.name) : undefined;
+      if (table && by.id) refs.push({ table, id: by.id });
+    }
+  }
+  return refs.filter((ref) => ref.id !== row.summary.id);
+}
+
+/**
+ * A field's value, whole: text wraps (a long one shows a few lines, and the rest on a click), a number is
+ * rounded, a time says how long ago, and an object or a list is one short line that opens into its fields.
+ */
+function FieldValue({ value, depth = 0 }: { value: unknown; depth?: number }) {
+  const [open, setOpen] = useState(false);
+  const now = useNow();
+  if (value === null || value === undefined || (typeof value === "string" && !value)) return <span className="mv-value none">none</span>;
+  if (isTime(value)) return <span title={fullTime(value)}>{value > now ? `in ${span(value - now)}` : `${ago(value, now)} ago`}</span>;
+  if (typeof value === "number") return <span title={String(value)}>{num(value)}</span>;
+  if (typeof value === "boolean") return <>{value ? "yes" : "no"}</>;
+  if (typeof value === "string") return <Clamp text={value} />;
+  const entries = Array.isArray(value) ? value.map((item, index) => [String(index + 1), item] as const) : Object.entries(value as Record<string, unknown>).filter(([field]) => !field.startsWith("_"));
+  if (!entries.length) return <span className="mv-value none">none</span>;
+  return (
+    <span className="mv-value object">
+      <button className={`mv-disclose ${open ? "open" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open}>
+        <Icon name="chevron" size={10} />
+        <span>{open ? (Array.isArray(value) ? `${entries.length} items` : `${entries.length} fields`) : brief(value)}</span>
+      </button>
+      {open && (
+        <dl className="mv-fields nested">
+          {entries.slice(0, 50).map(([field, item]) => (
+            <div key={field}>
+              <dt>{Array.isArray(value) ? field : human(field)}</dt>
+              <dd>{depth < 3 ? <FieldValue value={item} depth={depth + 1} /> : brief(item)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </span>
+  );
+}
+
+/** Text that wraps, and past a few lines is cut until it's clicked. */
+function Clamp({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 160 || text.split("\n").length > 4;
+  if (!long) return <span className="mv-value text">{text}</span>;
+  return (
+    <button className={`mv-value text clamp ${open ? "open" : ""}`} onClick={() => setOpen(!open)} title={open ? undefined : "Show all"}>
+      {text}
+    </button>
+  );
+}
+
+const SHOWN_CHILDREN = 10;
+/** A row's children (a project's versions), newest first: each a line with its state and any timer, the first ten and then "n more". */
+function Children({ ctx, child, name }: { ctx: Ctx; child: RowView["children"][number]; name: (row: RowSummary) => string }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? child.rows : child.rows.slice(0, SHOWN_CHILDREN);
+  const hidden = child.rows.length - shown.length;
+  return (
+    <section className="mv-panel mv-children">
+      <header className="mv-panel-head">
+        <a className="mv-type-head" href={link.type(child.table)}>
+          <h2>{typeName(child.table, ctx.config)}</h2>
+          <span className="mv-total">{`${child.rows.length}${child.more ? "+" : ""}`}</span>
+          <Icon name="chevron" size={12} className="mv-type-go" />
+        </a>
+      </header>
+      <ul className="mv-kids">
+        {shown.map((each) => (
+          <ChildRow key={each.id} ctx={ctx} row={each} name={name(each)} />
+        ))}
+        {hidden > 0 && (
+          <li>
+            <button className="mv-more" onClick={() => setAll(true)}>
+              {hidden} more
+            </button>
+          </li>
+        )}
+      </ul>
+    </section>
+  );
+}
+
+// A child row: its name, the state each of its machines is in (quiet once it's final), a ring for a running timer, and when it last moved.
+function ChildRow({ ctx, row, name }: { ctx: Ctx; row: RowSummary; name: string }) {
+  const states = Object.entries(row.states);
   return (
     <li>
       <a href={link.row(row.table, row.id)}>
-        <span className="mv-row-name">{labelOf(row, ctx.config)}</span>
-        {Object.entries(row.states).map(([machine, state]) => {
+        <span className="mv-kid-name">{name}</span>
+        {states.map(([machine, state]) => {
           const manifest = ctx.overview.machines.find((item) => item.name === machine);
+          const info = manifest?.states.find((item) => item.kind === state.kind);
           return (
-            <span className="mv-lane" key={machine}>
-              {manifest && <Mini manifest={manifest} token={state.kind} />}
-              <span className="mv-row-state">{human(state.kind)}</span>
+            <span className="mv-kid-state" key={machine}>
+              <span className={`mv-chip ${info?.final ? "done" : ""}`}>{human(state.kind)}</span>
               {state.timers.map((timer) => (
-                <Countdown key={timer.event} timer={timer} total={manifest?.states.find((item) => item.kind === state.kind)?.timers.find((item) => item.event === timer.event)?.after} since={state.since} />
+                <Countdown key={timer.event} timer={timer} total={info?.timers.find((item) => item.event === timer.event)?.after} since={state.since} />
               ))}
             </span>
           );
         })}
-        <Since at={Object.values(row.states)[0]?.since ?? row.createdAt} />
+        <InState at={states[0]?.[1].since} />
       </a>
     </li>
   );
 }
 
-/** The row's history, newest first: who, what, where it went, when. */
-function History({ name, facts, more, refOf }: { name?: string; facts: HistoryEntry[]; more: boolean; refOf: (machine: string, id: string) => { label: string; href?: string } }) {
+/**
+ * The row's history, newest first: who sent it, the event, where it went. A refused or ignored event is
+ * quiet, with its lock. The same thing sent again and again in a row (two dozen Edits) is one line, "×24",
+ * that opens. Steps made in one go (one mutation) share a time, so it's said once beside them, and the
+ * exact time is on hover.
+ */
+function History({ name, facts, more, refOf }: { name: string; facts: HistoryEntry[]; more: boolean; refOf: (machine: string, id: string) => { label: string; href?: string } }) {
+  const [opened, setOpened] = useState<Set<number>>(new Set());
+  // Runs of the same fact: same kind, event, sender, from and to.
+  const runs: HistoryEntry[][] = [];
+  for (const fact of facts) {
+    const last = runs[runs.length - 1]?.[0];
+    if (last && last.kind === fact.kind && last.event === fact.event && last.by === fact.by && last.from === fact.from && last.to === fact.to) runs[runs.length - 1].push(fact);
+    else runs.push([fact]);
+  }
+  // Then runs within a second of each other: one mutation's steps, which a clock can't tell apart.
+  const groups: { run: HistoryEntry[]; index: number }[][] = [];
+  runs.forEach((run, index) => {
+    const last = groups[groups.length - 1];
+    const prev = last?.[last.length - 1].run;
+    if (prev && prev.length === 1 && run.length === 1 && Math.abs(prev[0].at - run[0].at) < 1000) last.push({ run, index });
+    else groups.push([{ run, index }]);
+  });
+  const toggle = (index: number) => setOpened((now) => new Set(now.has(index) ? [...now].filter((each) => each !== index) : [...now, index]));
+  const line = (fact: HistoryEntry, times?: number, index?: number) => {
+    const by = byOf(fact.by);
+    const from = by.sender === "link" && by.id ? refOf(by.name, by.id) : undefined;
+    const who = by.sender === "link" ? `${human(by.name)} ${from?.label ?? ""}` : by.sender === "operator" ? `Operator, as ${by.name}` : human(by.name);
+    // Where it went, unless it stayed, or the event's name already says it ("Dropped" to Dropped).
+    const went = fact.kind === "step" && fact.from !== fact.to && human(fact.to) !== human(fact.event);
+    return (
+      <>
+        <Icon name={by.sender} size={13} title={who} />
+        <span className="mv-fact">
+          {fact.kind === "purged" ? "Purged" : human(fact.event)}
+          {times && times > 1 && <span className="mv-times">×{times}</span>}
+          {went && <em>{human(fact.to)}</em>}
+          {fact.kind === "refused" && <Icon name="lock" size={12} className="mv-fact-no" title={`Refused${fact.reasons.length ? `: ${fact.reasons.join(" ")}` : ""}`} />}
+          {fact.kind === "ignored" && <Icon name="link" size={12} className="mv-fact-no" title={`It moved, but a machine it told refused${fact.reasons.length ? `: ${fact.reasons.join(" ")}` : ""}`} />}
+        </span>
+        {index !== undefined && <Icon name="chevron" size={10} className={`mv-run-go ${opened.has(index) ? "open" : ""}`} />}
+      </>
+    );
+  };
   return (
     <section className="mv-history">
-      {name && <h3>{name}</h3>}
+      <h3>{name}</h3>
       <ol>
-        {facts.map((fact, index) => {
-          const by = byOf(fact.by);
-          const from = by.sender === "link" && by.id ? refOf(by.name, by.id) : undefined;
-          const who = by.sender === "link" ? `${human(by.name)} ${from?.label ?? ""}` : by.sender === "operator" ? `Operator, as ${by.name}` : human(by.name);
-          const quiet = fact.kind !== "step";
+        {groups.map((group, at) => {
+          const first = group[0].run;
+          const single = group.length === 1 && first.length > 1;
+          const open = single && opened.has(group[0].index);
+          const range = single ? `${fullTime(first[first.length - 1].at)} to ${fullTime(first[0].at)}` : undefined;
           return (
-            <li key={`${fact.at}:${index}`} className={`${quiet ? "quiet" : ""} ${index === 0 ? "newest" : ""}`} title={fact.reasons.join(" ") || undefined}>
-              <Icon name={by.sender} size={13} title={who} />
-              <span className="mv-fact">
-                {fact.kind === "purged" ? "Purged" : human(fact.event)}
-                {fact.kind === "step" && fact.from !== fact.to && <em>{human(fact.to)}</em>}
-                {fact.kind === "refused" && <Icon name="lock" size={12} title="Its state refused it" />}
-                {fact.kind === "ignored" && <Icon name="link" size={12} title="A machine it told refused" />}
-              </span>
-              <Since at={fact.at} />
+            <li key={`${first[0].at}:${at}`} className={`mv-when ${group.length > 1 ? "many" : ""}`}>
+              <ol>
+                {group.map(({ run, index }) =>
+                  run.length > 1 ? (
+                    <li key={index} className={`${run[0].kind} run ${at === 0 ? "newest" : ""}`}>
+                      <button className="mv-run" onClick={() => toggle(index)} aria-expanded={opened.has(index)}>
+                        {line(run[0], run.length, index)}
+                      </button>
+                      {opened.has(index) && (
+                        <ol className="mv-run-all">
+                          {run.map((fact, each) => (
+                            <li key={each} className={fact.kind} title={fullTime(fact.at)}>
+                              {line(fact)}
+                              <Since at={fact.at} />
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+                    </li>
+                  ) : (
+                    <li key={index} className={`${run[0].kind} ${at === 0 && index === 0 ? "newest" : ""}`} title={run[0].reasons.join(" ") || undefined}>
+                      {line(run[0])}
+                    </li>
+                  ),
+                )}
+              </ol>
+              {!open && <Since at={first[0].at} title={range} />}
             </li>
           );
         })}
@@ -564,4 +799,3 @@ function History({ name, facts, more, refOf }: { name?: string; facts: HistoryEn
     </section>
   );
 }
-
