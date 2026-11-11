@@ -85,6 +85,13 @@ export type ViewerFunctions = {
  */
 export type ViewerConfig = {
   /**
+   * The settings' defaults, before the person picks their own (which are kept in localStorage and win).
+   * `detail`: "quiet" shows only what's needed, "detailed" every arrow, guard, timer and state's data.
+   * `direction`: the happy path runs "horizontal" (left to right) or "vertical" (top to bottom).
+   * `theme`: "system", "dark" or "light". `side`: the side panel's width in px.
+   */
+  settings?: Partial<ViewerSettings>;
+  /**
    * By machine name. `path`: the happy path, as state kinds in order, drawn left to right along the
    * middle. Without it the layout guesses: the longest run from the first state through states whose
    * names don't read as going wrong ("failed", "cancelled", "suspended"...). Kinds it doesn't know are skipped.
@@ -104,4 +111,5 @@ export type ViewerConfig = {
     }
   >;
 };
+export type ViewerSettings = { detail: "quiet" | "detailed"; direction: "horizontal" | "vertical"; theme: "system" | "dark" | "light"; side: number };
 export type ViewerProps = { client: ConvexReactClient; functions: ViewerFunctions; config?: ViewerConfig };

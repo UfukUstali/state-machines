@@ -7,12 +7,18 @@
 // the token's state or the state under the pointer. An event's name appears
 // once: on its door, or on its arrow when another state is hovered. Raw
 // identifiers only appear in cards.
+//
+// That's Quiet, the default. Detailed (the settings) says more at rest: every
+// arrow faintly with its event (and a shield with each guard's name), each
+// state's timer and the names of its data, and every count, zeros too. Names
+// that can't find a clear spot are left off, the longest arrows' first.
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Info, Ring, Spinner, timerLeft, useDismiss, useNow, useWidth } from "./bits";
 import { Icon } from "./icons";
-import { DOOR_H, H, along, layout, placeDoors, type Box, type Edge, type Pt } from "./layout";
+import { DOOR_H, H, along, layout, placeDoors, widthOf, type Box, type Edge, type Extra, type Pt, type Side } from "./layout";
+import { useSettings } from "./settings";
 import type { Counts, Details, Field, HistoryEntry, Manifest, SendResult, Survey, SurveyedEvent, Timer, Transition } from "./types";
-import { ago, brief, duration, fullTime, human, isTime, span } from "./words";
+import { ago, brief, duration, fullTime, human, isTime, lower, span } from "./words";
 
 export type Sender = "role" | "server" | "timer" | "link";
 /** Who sends an event from a state: the state's own timer, the server, a role, or another machine. */
@@ -87,8 +93,43 @@ const DATA_LINE = 16;
 const MAX_DATA = 4;
 /** The widest a token's box grows to fit its data. Past it, a value is cut, and whole in its tooltip. */
 const MAX_BOX = 300;
+/** Detailed: a line under a label that's a guard's name starts with this, and is drawn with a shield. */
+const GUARD = "\u2060";
+const DETAIL_LINE = 14;
+const MAX_DETAIL = 2;
+/** The way out of a box on a side: what a loop on that side bulges toward. */
+const outward = (side: Side): [number, number] => (side === "top" ? [0, -1] : side === "bottom" ? [0, 1] : side === "left" ? [-1, 0] : [1, 0]);
+/** A label line's width: a guard's has its shield and is set a little smaller. */
+const lineWidth = (text: string, fs: number) => (text.startsWith(GUARD) ? 13 + textWidth(text.slice(1), fs * 0.9) : textWidth(text, fs));
+
+/** Detailed: what a state says under its name, besides the token's own data: its timers, then its data's names, wrapped. */
+function detailOf(state: Manifest["states"][number], kk: number, inner: number) {
+  const timer = state.timers.map((item) => (item.after !== undefined ? duration(item.after) : item.at ? human(item.at) : "")).filter(Boolean).join(" · ");
+  const fs = 10.5 * kk;
+  const fits = (words: string[]) => textWidth(words.join(" · "), fs, 400) <= inner;
+  // Packed into lines as wide as the box, then the first MAX_DETAIL kept: the last says how many more.
+  const packed: string[][] = [];
+  // An optional field ("requestedBy?") is named as any other: the "?" is the rules' shorthand, not a word.
+  for (const name of state.data.map((field) => lower(field.replace(/\?$/, "")))) {
+    const last = packed[packed.length - 1];
+    if (last && fits([...last, name])) last.push(name);
+    else packed.push([name]);
+  }
+  const kept = packed.slice(0, MAX_DETAIL);
+  if (packed.length > MAX_DETAIL) {
+    const last = kept[kept.length - 1];
+    const rest = () => state.data.length - kept.flat().length;
+    while (last.length > 1 && !fits([...last, `+${rest()}`])) last.pop();
+    last.push(`+${rest()}`);
+  }
+  const lines = kept.map((words) => words.join(" · "));
+  return { timer, lines, count: lines.length + (timer ? 1 : 0) };
+}
 
 export function Diagram({ manifest, all, details, path, counts, selected, onSelect, row }: DiagramProps) {
+  const { settings } = useSettings();
+  const detailed = settings.detail === "detailed";
+  const dir = settings.direction;
   const [frame, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<Hover>(null);
   const [pending, setPending] = useState<string | null>(null);
@@ -104,13 +145,18 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   // quarter. The token's box is as wide as its data needs at that size (key, then value), up to MAX_BOX, and
   // a wider box makes a wider drawing, so `k` is worked out twice: from the plain drawing, then from that.
   const texts = useMemo(() => (row && token ? shown.map(([field, value]) => dataText(value, details?.ids[token]?.[field], row.ref, Date.now()).text) : []), [row, token, shown, details]);
+  // Detailed: every other state's timer and data names, under its name. Its box grows to hold them.
+  const inner = widthOf(manifest) - 28;
+  const detailsAt = (kk: number) => Object.fromEntries(detailed ? manifest.states.filter((state) => state.kind !== token).map((state) => [state.kind, detailOf(state, kk, inner)]) : []);
+  const grown = (kk: number): Extra => Object.fromEntries(Object.entries(detailsAt(kk)).flatMap(([kind, said]) => (said.count ? [[kind, { h: Math.ceil(said.count * DETAIL_LINE * kk) + 6 }]] : [])));
   const sized = (kk: number) => {
     const dataW = shown.length ? Math.min(MAX_BOX, Math.max(...shown.map(([field], index) => textWidth(human(field), 11 * kk, 400) + 18 + textWidth(texts[index], 11 * kk))) * 1.04 + 28) : 0;
-    return layout(manifest, token && lines ? { [token]: { h: Math.ceil(lines * DATA_LINE * kk) + 6, w: Math.ceil(dataW / 8) * 8 } } : {}, path);
+    return layout(manifest, { ...grown(kk), ...(token && lines ? { [token]: { h: Math.ceil(lines * DATA_LINE * kk) + 6, w: Math.ceil(dataW / 8) * 8 } } : {}) }, path, dir);
   };
   const kOf = (drawing: { width: number }) => Math.round(Math.min(1.25, 1 / (width ? Math.min(1, width / drawing.width) : 1)) * 20) / 20;
-  const k = kOf(sized(kOf(layout(manifest, {}, path))));
+  const k = kOf(sized(kOf(layout(manifest, grown(1), path, dir))));
   const lay = sized(k);
+  const said = useMemo(() => detailsAt(k), [manifest, token, detailed, k]); // eslint-disable-line react-hooks/exhaustive-deps
   // The token's next moves, one door per event the survey lists, each on the arrow to where it leads (or would).
   const doors = useMemo<Door[]>(() => {
     if (!row || !token || !lay.boxes[token]) return [];
@@ -177,7 +223,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   const looks = lay.edges.flatMap((edge) => {
     let role: Role | undefined;
     // At rest every state is tied in: the happy path, and one faint arrow into each state off it.
-    if (edge.stem || (row && edge.spine)) role = "faint";
+    if (edge.stem || (row && edge.spine) || detailed) role = "faint";
     if (!row && edge.spine) role = "spine";
     const door = doors.filter((item) => item.edge === edge);
     if (door.length) role = door.every((item) => item.shut) ? "shut" : "door";
@@ -191,6 +237,13 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   // Suspend) is written once, where they meet: by the hovered state. A name of its own sits out at the
   // arrow's far end, and slides along its arrow until it's clear of every box, door and other name.
   // A hub (more than HUB names) whose names would collide has them stacked in a column beside it instead.
+  // An arrow's name: its events, one per line. Detailed, each followed by its guards' names, by a shield.
+  const linesOf = (edge: Edge) =>
+    edge.events.flatMap((event) => {
+      if (!detailed) return [human(event)];
+      const guards = [...new Set(manifest.transitions.filter((item) => item.from === edge.from && item.event === event && (edge.stay ? item.to === null || item.to === item.from : item.to === edge.to)).flatMap((item) => item.guards))];
+      return [human(event), ...guards.map((guard) => GUARD + human(guard))];
+    });
   const named = looks.filter(({ edge, role }) => (role === "in" || role === "out" || (role === "lit" && hover?.on === "edge")) && !(edge.from === token && doorEdges.has(edge.id)));
   const labels = useMemo(() => {
     const fs = 11.5 * k;
@@ -206,12 +259,12 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
     };
     const roleOf = (edge: Edge) => named.find((item) => item.edge === edge)?.role;
     for (const { edge, role } of named) {
-      const lines = edge.events.map(human);
+      const lines = linesOf(edge);
       const same = groups.find((group) => group.role === role && group.lines.join("\n") === lines.join("\n") && (role !== "out" || meet(group.edges[0]) === meet(edge)));
       if (same) same.edges.push(edge);
       else groups.push({ role, lines, edges: [edge] });
     }
-    const size = (lines: string[]) => ({ w: Math.max(...lines.map((text) => textWidth(text, fs))) + 10, h: lines.length * line + 4 });
+    const size = (lines: string[]) => ({ w: Math.max(...lines.map((text) => lineWidth(text, fs))) + 10, h: lines.length * line + 4 });
     const touches = (group: { edges: Edge[] }) => !!focus && group.edges.some((edge) => edge.from === focus || edge.to === focus);
     let placed: Rect[] = [];
     let out: { key: string; role: string; lines: string[]; at: Pt; anchor: "middle" | "start" | "end"; rect: Rect }[] = [];
@@ -229,8 +282,8 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
         let candidates: Pt[];
         if (edge.stay) {
           const apex = edge.poly[10];
-          const up = edge.side === "top" ? -1 : 1;
-          candidates = [0, 1, 2, 3, 4].map((step) => ({ x: apex.x + w / 2 - 8 + step * 18, y: apex.y + up * (h / 2 + 3) }));
+          const [ox, oy] = outward(edge.side);
+          candidates = [0, 1, 2, 3, 4].map((step) => (oy ? { x: apex.x + w / 2 - 8 + step * 18, y: apex.y + oy * (h / 2 + 3) } : { x: apex.x + ox * (w / 2 + 3), y: apex.y + h / 2 - 8 + step * 14 }));
         } else {
           // Where it would like to be: by the hovered state if shared, else out at the far end; on a short or lit arrow, the middle.
           const reach = Math.min(edge.len * 0.42, 70);
@@ -262,7 +315,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
         .filter((group, index, all) => all.findIndex((other) => other.role === group.role && other.lines.join("\n") === group.lines.join("\n")) === index)
         .sort((p, q) => order(p.role) - order(q.role) || Number(p.edges[0].stay) - Number(q.edges[0].stay));
       const rows = list.flatMap((group) => group.lines.map((text, index) => ({ group, text, first: index === 0 })));
-      const w = Math.max(...rows.map((row) => textWidth(row.text, fs))) + 10;
+      const w = Math.max(...rows.map((row) => lineWidth(row.text, fs))) + 10;
       const h = rows.length * line + (list.length - 1) * 5;
       const box = lay.boxes[focus];
       const bounds: Rect = { l: lay.x, t: lay.y, r: lay.x + lay.width, b: lay.y + lay.height };
@@ -286,7 +339,58 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
       onLines(touches);
     }
     return out;
-  }, [looks.map(({ edge, role }) => `${role}:${edge.id}`).join(","), lay, doors, k, focus]);
+  }, [looks.map(({ edge, role }) => `${role}:${edge.id}`).join(","), lay, doors, k, focus, detailed]);
+
+  // Detailed: a name on every other arrow, at rest. Worked out once, not on every hover, so they hold still:
+  // the shortest arrows' first, each on its own arrow where it covers no box, door or other name and crosses at
+  // most a line, and left off if there's no such spot. A name that a hover's names would cover steps aside.
+  const resting = useMemo(() => {
+    if (!detailed) return [];
+    const fs = 11.5 * k;
+    const line = LABEL_LINE * k;
+    const blocks: Rect[] = [...lay.kinds.map((kind) => boxRect(lay.boxes[kind], 3)), ...doors.map((door) => around(door.at, door.w + 4, DOOR_H + 4))];
+    const drawn = lay.edges.map((edge) => ({ edge, runs: runs(edge, 1) }));
+    const groups: { lines: string[]; edges: Edge[] }[] = [];
+    const end = (edge: Edge) => `${Math.round(edge.poly[edge.poly.length - 1].x)},${Math.round(edge.poly[edge.poly.length - 1].y)}`;
+    for (const edge of [...lay.edges].sort((p, q) => p.len - q.len)) {
+      if (edge.from === token && (doorEdges.has(edge.id) || edge.stay)) continue;
+      const lines = linesOf(edge);
+      // Arrows into one state by one bus, with the same events, share a name, by where they arrive.
+      const same = groups.find((group) => !edge.stay && !group.edges[0].stay && group.lines.join("\n") === lines.join("\n") && group.edges[0].to === edge.to && end(group.edges[0]) === end(edge));
+      if (same) same.edges.push(edge);
+      else groups.push({ lines, edges: [edge] });
+    }
+    const placed: Rect[] = [];
+    const out: { key: string; edges: Edge[]; lines: string[]; at: Pt; rect: Rect }[] = [];
+    for (const group of groups) {
+      const w = Math.max(...group.lines.map((text) => lineWidth(text, fs))) + 10;
+      const h = group.lines.length * line + 4;
+      const edge = group.edges[0];
+      let candidates: Pt[];
+      if (edge.stay) {
+        const apex = edge.poly[10];
+        const [ox, oy] = outward(edge.side);
+        candidates = [0, 1, 2, 3].map((step) => (oy ? { x: apex.x + w / 2 - 8 + step * 18, y: apex.y + oy * (h / 2 + 3) } : { x: apex.x + ox * (w / 2 + 3), y: apex.y + h / 2 - 8 + step * 14 }));
+      } else {
+        const want = group.edges.length > 1 ? edge.len - Math.min(edge.len * 0.42, 40) : edge.len / 2;
+        const ds = [want];
+        for (let step = 12; step < edge.len; step += 12) ds.push(want - step, want + step);
+        candidates = ds.filter((d) => d > 10 && d < edge.len - 10).map((d) => along(edge.poly, d));
+      }
+      const clear = candidates.find((at) => {
+        const rect = around(at, w, h);
+        if ([...blocks, ...placed].some((other) => overlap(rect, other) > 0)) return false;
+        return drawn.filter((each) => !group.edges.includes(each.edge)).reduce((sum, each) => sum + each.runs.reduce((part, run) => part + overlap(rect, run), 0), 0) <= 3 * h;
+      });
+      if (!clear) continue;
+      placed.push(around(clear, w, h));
+      out.push({ key: `rest:${edge.id}`, edges: group.edges, lines: group.lines, at: clear, rect: around(clear, w, h) });
+    }
+    return out;
+  }, [detailed, lay, doors, k, token]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hoverNamed = new Set(labels.flatMap((label) => (label.key.startsWith("hub:") ? [] : [label.key.slice(label.key.indexOf(":") + 1)])));
+  const restShown = resting.filter((label) => !label.edges.some((edge) => hoverNamed.has(edge.id) || named.some((item) => item.edge === edge)) && !labels.some((other) => overlap(label.rect, other.rect) > 0));
+  const allLabels = [...labels, ...restShown.map((label) => ({ ...label, role: "rest", anchor: "middle" as const }))];
 
   async function fire(event: string, payload: Record<string, unknown> = {}) {
     if (!row?.send || pending) return;
@@ -308,12 +412,15 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
     else void fire(door.key);
   };
 
-  // The drawing's bounds, grown to take in every door (four that keep it where it is, in a row over its box).
+  // The drawing's bounds, grown to take in every door (four that keep it where it is, in a row over its box),
+  // and Detailed, every name at rest (a loop's stack of events and guards). Not a hover's names: the drawing
+  // would jump.
   const view = useMemo(() => {
     let [l, t, r, b] = [lay.x, lay.y, lay.x + lay.width, lay.y + lay.height];
     for (const door of doors) [l, t, r, b] = [Math.min(l, door.at.x - door.w / 2 - 10), Math.min(t, door.at.y - DOOR_H / 2 - 10), Math.max(r, door.at.x + door.w / 2 + 10), Math.max(b, door.at.y + DOOR_H / 2 + 10)];
+    for (const { rect } of resting) [l, t, r, b] = [Math.min(l, rect.l - 6), Math.min(t, rect.t - 6), Math.max(r, rect.r + 6), Math.max(b, rect.b + 6)];
     return { x: l, y: t, width: r - l, height: b - t };
-  }, [lay, doors]);
+  }, [lay, doors, resting]);
   const scale = width ? Math.min(1, width / view.width) : 1;
 
   const neighbours = new Set(focus ? lay.edges.filter((edge) => edge.from === focus || edge.to === focus).flatMap((edge) => [edge.from, edge.to]) : []);
@@ -328,149 +435,168 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
     ...doors.map((door) => ({ rect: doorRect(door), weight: 8 })),
     ...(tokenBox ? [{ rect: toPx(boxRect(tokenBox)), weight: 8 }] : []),
     ...lay.kinds.map((kind) => ({ rect: toPx(boxRect(lay.boxes[kind])), weight: 1.5 })),
-    ...labels.map((label) => ({ rect: toPx(label.rect), weight: 14 })),
+    ...allLabels.map((label) => ({ rect: toPx(label.rect), weight: label.role === "rest" ? 2 : 14 })),
     ...looks.flatMap(({ edge }) => runs(edge).map((rect) => ({ rect: toPx(rect), weight: 3 }))),
   ];
   const bounds = { w: view.width * scale, h: view.height * scale };
 
   return (
     <div className="mv-diagram" ref={frame}>
-      <svg className="mv-map" width={view.width * scale} height={view.height * scale} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} style={{ "--k": k } as CSSProperties}>
-        {/* History under everything: the arrows this row took, warm. */}
-        <g className="mv-trails">
-          {before.map((edge) => (
-            <path key={`before:${edge.id}`} className="mv-trail before" d={edge.d}>
-              <title>Already in this state when its history begins</title>
-            </path>
-          ))}
-          {trail.map(({ edge, times, last }, index) => (
-            <path key={`${edge.id}:${times}`} className={`mv-trail ${last ? "last" : ""}`} d={edge.d} pathLength={1} style={{ animationDelay: `${Math.min(index * 90, 900)}ms` }} />
-          ))}
-        </g>
-        <circle className="mv-start" cx={lay.start.x} cy={lay.start.y} r={4} />
-        <g className="mv-edges">
-          {looks.map(({ edge, role }) => (
-            <g key={edge.id} className={`mv-edge ${role}`} onMouseEnter={() => setHover({ on: "edge", id: edge.id })} onMouseLeave={() => setHover(null)}>
-              <path className="mv-edge-hit" d={edge.d} />
-              <path className="mv-edge-line" d={edge.d} />
-              <path className="mv-edge-head" d={edge.head} />
-            </g>
-          ))}
-        </g>
-        {lay.kinds.map((kind) => {
-          const box = lay.boxes[kind];
-          const lit = kind === token || kind === focus || kind === selected || hoverDoor?.to === kind || neighbours.has(kind) || routeEdges.has(`${route.find((step) => step.to === kind)?.from}>${kind}`);
-          const near = !lit && leadsTo.has(kind);
-          const count = counts?.counts[kind];
-          return (
-            <g
-              key={kind}
-              className={`mv-state ${kind === token ? "token" : ""} ${lit ? "lit" : near ? "near" : ""} ${box.final ? "final" : ""} ${kind === selected ? "picked" : ""} ${onSelect ? "can" : ""}`}
-              onMouseEnter={() => setHover({ on: "state", kind })}
-              onMouseLeave={() => setHover(null)}
-              onClick={() => onSelect?.(kind)}
-            >
-              <rect className="mv-state-box" x={box.x} y={box.y} width={box.w} height={box.h} rx={10} />
-              {box.final && <rect className="mv-state-inner" x={box.x + 3} y={box.y + 3} width={box.w - 6} height={box.h - 6} rx={7.5} />}
-              <text className="mv-state-name" x={box.cx} y={box.cy + 4.5}>
-                {human(kind)}
-              </text>
-              {kind === token &&
-                shown.map(([field, value], index) => (
-                  <DataLine key={field} box={box} index={index} k={k} field={field} value={value} table={details?.ids[kind]?.[field]} refOf={row!.ref} />
-                ))}
-              {kind === token && data.length > shown.length && (
-                <text className="mv-data-key" x={box.x + 13} y={box.cy + H / 2 + 8 + shown.length * DATA_LINE * k}>
-                  +{data.length - shown.length}
-                </text>
-              )}
-              {!!count && <CountBadge box={box} text={countText(count, counts!)} />}
-            </g>
-          );
-        })}
-        <g className="mv-labels">
-          {/* A name of two lines or more sits on a card of the panel's colour, so no line runs between its lines. */}
-          {labels.map(({ key, lines, rect }) => lines.length > 1 && <rect key={`bg:${key}`} className="mv-label-bg" x={rect.l} y={rect.t} width={rect.r - rect.l} height={rect.b - rect.t} rx={4} />)}
-          {labels.map(({ key, role, at, lines, anchor }) => (
-            <text key={key} className={`mv-label ${role}`} x={at.x} y={at.y + 4 - ((lines.length - 1) * LABEL_LINE * k) / 2} style={{ textAnchor: anchor }}>
-              {lines.map((text, index) => (
-                <tspan key={index} x={at.x} dy={index ? LABEL_LINE * k : 0}>
-                  {text}
-                </tspan>
-              ))}
-            </text>
-          ))}
-        </g>
-        {/* The token: one mark, on the row's state. It moves when the row does. */}
-        {tokenBox && <circle className="mv-token" r={4.5} style={{ transform: `translate(${tokenBox.x + 14}px, ${tokenBox.cy}px)` }} />}
-        <g className={`mv-doors ${hover && hover.on !== "door" ? "back" : ""}`}>
-          {doors.map((door) => {
-            const busy = pending === door.key;
-            const Tag = door.href ? "a" : "g";
+      {/* What floats is placed in the drawing's own pixels, so it shares this box with the drawing. Vertical, the box is centred: a tall, narrow drawing. */}
+      <div className={`mv-drawing ${dir}`}>
+        <svg className="mv-map" width={view.width * scale} height={view.height * scale} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} style={{ "--k": k } as CSSProperties}>
+          {/* History under everything: the arrows this row took, warm. */}
+          <g className="mv-trails">
+            {before.map((edge) => (
+              <path key={`before:${edge.id}`} className="mv-trail before" d={edge.d}>
+                <title>Already in this state when its history begins</title>
+              </path>
+            ))}
+            {trail.map(({ edge, times, last }, index) => (
+              <path key={`${edge.id}:${times}`} className={`mv-trail ${last ? "last" : ""}`} d={edge.d} pathLength={1} style={{ animationDelay: `${Math.min(index * 90, 900)}ms` }} />
+            ))}
+          </g>
+          <circle className="mv-start" cx={lay.start.x} cy={lay.start.y} r={4} />
+          <g className="mv-edges">
+            {looks.map(({ edge, role }) => (
+              <g key={edge.id} className={`mv-edge ${role}`} onMouseEnter={() => setHover({ on: "edge", id: edge.id })} onMouseLeave={() => setHover(null)}>
+                <path className="mv-edge-hit" d={edge.d} />
+                <path className="mv-edge-line" d={edge.d} />
+                <path className="mv-edge-head" d={edge.head} />
+              </g>
+            ))}
+          </g>
+          {lay.kinds.map((kind) => {
+            const box = lay.boxes[kind];
+            const lit = kind === token || kind === focus || kind === selected || hoverDoor?.to === kind || neighbours.has(kind) || routeEdges.has(`${route.find((step) => step.to === kind)?.from}>${kind}`);
+            const near = !lit && leadsTo.has(kind);
+            const count = counts?.counts[kind];
             return (
-              <Tag
-                key={`${token}:${door.key}`}
-                href={door.href}
-                className={`mv-door ${door.sender} ${door.shut ? "shut" : ""} ${door.can ? "can" : ""} ${door.href ? "goes" : ""} ${busy ? "busy" : ""} ${pending && !busy ? "wait" : ""} ${hoverDoor === door || route[0]?.event === door.key ? "hover" : ""}`}
-                transform={`translate(${door.at.x - door.w / 2}, ${door.at.y - DOOR_H / 2})`}
-                onMouseEnter={() => setHover({ on: "door", event: door.key })}
+              <g
+                key={kind}
+                className={`mv-state ${kind === token ? "token" : ""} ${lit ? "lit" : near ? "near" : ""} ${box.final ? "final" : ""} ${kind === selected ? "picked" : ""} ${onSelect ? "can" : ""}`}
+                onMouseEnter={() => setHover({ on: "state", kind })}
                 onMouseLeave={() => setHover(null)}
-                onClick={() => press(door)}
-                role={door.can ? "button" : undefined}
-                aria-disabled={door.can && !!pending}
+                onClick={() => onSelect?.(kind)}
               >
-                <rect className="mv-door-bg" width={door.w} height={DOOR_H} rx={DOOR_H / 2} />
-                {busy ? <SvgSpinner cx={14} cy={12} /> : door.timer ? <DoorRing timer={door.timer} total={door.total} since={row?.since} /> : <Icon name={door.sender} x={7} y={5} size={14} />}
-                <text className="mv-door-name" x={25} y={16}>
-                  {door.label}
+                <rect className="mv-state-box" x={box.x} y={box.y} width={box.w} height={box.h} rx={10} />
+                {box.final && <rect className="mv-state-inner" x={box.x + 3} y={box.y + 3} width={box.w - 6} height={box.h - 6} rx={7.5} />}
+                <text className="mv-state-name" x={box.cx} y={box.cy + 4.5}>
+                  {human(kind)}
                 </text>
-                {door.asks && <Icon name="input" x={25 + textWidth(door.label, 12 * k) + 3} y={6} size={12} className="mv-door-asks" />}
-                {door.timer && <DoorLeft timer={door.timer} x={door.w - 10} />}
-                {door.shut && <Icon name="lock" x={door.w - 21} y={5.5} size={13} className="mv-door-lock" />}
-              </Tag>
+                {kind === token &&
+                  shown.map(([field, value], index) => (
+                    <DataLine key={field} box={box} index={index} k={k} field={field} value={value} table={details?.ids[kind]?.[field]} refOf={row!.ref} />
+                  ))}
+                {kind === token && data.length > shown.length && (
+                  <text className="mv-data-key" x={box.x + 13} y={box.cy + H / 2 + 8 + shown.length * DATA_LINE * k}>
+                    +{data.length - shown.length}
+                  </text>
+                )}
+                {kind !== token && said[kind]?.count > 0 && <StateDetail box={box} k={k} said={said[kind]} names={manifest.states.find((state) => state.kind === kind)?.data ?? []} />}
+                {counts && (!!count || detailed) && <CountBadge box={box} text={countText(count ?? 0, counts)} zero={!count} />}
+              </g>
             );
           })}
-        </g>
-      </svg>
+          <g className="mv-labels">
+            {/* A name of two lines or more sits on a card of the panel's colour, so no line runs between its lines. */}
+            {allLabels.map(({ key, lines, rect }) => lines.length > 1 && <rect key={`bg:${key}`} className="mv-label-bg" x={rect.l} y={rect.t} width={rect.r - rect.l} height={rect.b - rect.t} rx={4} />)}
+            {allLabels.map(({ key, role, at, lines, anchor }) => (
+              <g key={key} className={`mv-label-lines ${role}`}>
+                {lines.map((text, index) => {
+                  const y = at.y + 4 - ((lines.length - 1) * LABEL_LINE * k) / 2 + index * LABEL_LINE * k;
+                  if (!text.startsWith(GUARD))
+                    return (
+                      <text key={index} className={`mv-label ${role}`} x={at.x} y={y} style={{ textAnchor: anchor }}>
+                        {text}
+                      </text>
+                    );
+                  // A guard: its shield, then its name, set as one piece wherever the label is anchored.
+                  const w = lineWidth(text, 11.5 * k);
+                  const left = anchor === "middle" ? at.x - w / 2 : anchor === "start" ? at.x : at.x - w;
+                  return (
+                    <g key={index} className="mv-label-guard">
+                      <Icon name="guard" x={left} y={y - 9 * k} size={10.5 * k} />
+                      <text className={`mv-label guard ${role}`} x={left + 13} y={y} style={{ textAnchor: "start" }}>
+                        {text.slice(1)}
+                      </text>
+                    </g>
+                  );
+                })}
+              </g>
+            ))}
+          </g>
+          {/* The token: one mark, on the row's state. It moves when the row does. */}
+          {tokenBox && <circle className="mv-token" r={4.5} style={{ transform: `translate(${tokenBox.x + 14}px, ${tokenBox.cy}px)` }} />}
+          <g className={`mv-doors ${hover && hover.on !== "door" ? "back" : ""}`}>
+            {doors.map((door) => {
+              const busy = pending === door.key;
+              const Tag = door.href ? "a" : "g";
+              return (
+                <Tag
+                  key={`${token}:${door.key}`}
+                  href={door.href}
+                  className={`mv-door ${door.sender} ${door.shut ? "shut" : ""} ${door.can ? "can" : ""} ${door.href ? "goes" : ""} ${busy ? "busy" : ""} ${pending && !busy ? "wait" : ""} ${hoverDoor === door || route[0]?.event === door.key ? "hover" : ""}`}
+                  transform={`translate(${door.at.x - door.w / 2}, ${door.at.y - DOOR_H / 2})`}
+                  onMouseEnter={() => setHover({ on: "door", event: door.key })}
+                  onMouseLeave={() => setHover(null)}
+                  onClick={() => press(door)}
+                  role={door.can ? "button" : undefined}
+                  aria-disabled={door.can && !!pending}
+                >
+                  <rect className="mv-door-bg" width={door.w} height={DOOR_H} rx={DOOR_H / 2} />
+                  {busy ? <SvgSpinner cx={14} cy={12} /> : door.timer ? <DoorRing timer={door.timer} total={door.total} since={row?.since} /> : <Icon name={door.sender} x={7} y={5} size={14} />}
+                  <text className="mv-door-name" x={25} y={16}>
+                    {door.label}
+                  </text>
+                  {door.asks && <Icon name="input" x={25 + textWidth(door.label, 12 * k) + 3} y={6} size={12} className="mv-door-asks" />}
+                  {door.timer && <DoorLeft timer={door.timer} x={door.w - 10} />}
+                  {door.shut && <Icon name="lock" x={door.w - 21} y={5.5} size={13} className="mv-door-lock" />}
+                </Tag>
+              );
+            })}
+          </g>
+        </svg>
 
-      {/* A door's card waits while its refusal is up: the refusal says the same, and the two would stack. */}
-      {hover?.on === "door" && hoverDoor && !form && refusal?.event !== hoverDoor.key && (
-        <Floating key={`door:${hoverDoor.key}`} anchor={doorRect(hoverDoor)} avoid={avoid} bounds={bounds}>
-          <TransitionCard manifest={manifest} all={all} from={token!} events={[hoverDoor.key]} surveyed={hoverDoor.event} via={hoverDoor.event.via ? row!.ref(row!.tableOf(hoverDoor.event.from), hoverDoor.event.via).label : undefined} />
-        </Floating>
-      )}
-      {hover?.on === "edge" && lay.byId[hover.id] && lay.byId[hover.id].from !== "start" && !(lay.byId[hover.id].from === token && doorEdges.has(hover.id)) && (
-        <Floating key={`edge:${hover.id}`} anchor={toPx(around(along(lay.byId[hover.id].poly, lay.byId[hover.id].len / 2), 12, 12))} avoid={avoid} bounds={bounds}>
-          <TransitionCard manifest={manifest} all={all} from={lay.byId[hover.id].from} events={lay.byId[hover.id].events} to={lay.byId[hover.id].stay ? null : lay.byId[hover.id].to} />
-        </Floating>
-      )}
-      {hovered && hovered !== token && lay.boxes[hovered] && (
-        <Floating key={`state:${hovered}`} anchor={toPx(boxRect(lay.boxes[hovered]))} avoid={avoid} bounds={bounds}>
-          <StateCard manifest={manifest} all={all} kind={hovered} route={route} />
-        </Floating>
-      )}
-      {formDoor && (
-        <Floating key={`form:${formDoor.key}`} anchor={doorRect(formDoor)} avoid={avoid} bounds={bounds} solid>
-          <PayloadForm fields={details?.payloads[formDoor.key] ?? formDoor.event.fields.map((name) => ({ name: name.replace(/\?$/, ""), type: "string" as const, optional: name.endsWith("?") }))} busy={!!pending} onSend={(payload) => void fire(formDoor.key, payload)} onClose={() => setForm(null)} />
-        </Floating>
-      )}
-      {refusal && (
-        <Floating key="refusal" anchor={refusedDoor ? doorRect(refusedDoor) : tokenBox ? toPx(boxRect(tokenBox)) : { l: 0, t: 0, r: 0, b: 0 }} avoid={avoid} bounds={bounds} solid>
-          <button className="mv-refusal" onClick={() => setRefusal(null)}>
-            <Icon name="lock" size={13} />
-            <span>{refusal.reasons.join(" ") || "Refused."}</span>
-          </button>
-        </Floating>
-      )}
+        {/* A door's card waits while its refusal is up: the refusal says the same, and the two would stack. */}
+        {hover?.on === "door" && hoverDoor && !form && refusal?.event !== hoverDoor.key && (
+          <Floating key={`door:${hoverDoor.key}`} anchor={doorRect(hoverDoor)} avoid={avoid} bounds={bounds}>
+            <TransitionCard manifest={manifest} all={all} from={token!} events={[hoverDoor.key]} surveyed={hoverDoor.event} via={hoverDoor.event.via ? row!.ref(row!.tableOf(hoverDoor.event.from), hoverDoor.event.via).label : undefined} />
+          </Floating>
+        )}
+        {hover?.on === "edge" && lay.byId[hover.id] && lay.byId[hover.id].from !== "start" && !(lay.byId[hover.id].from === token && doorEdges.has(hover.id)) && (
+          <Floating key={`edge:${hover.id}`} anchor={toPx(around(along(lay.byId[hover.id].poly, lay.byId[hover.id].len / 2), 12, 12))} avoid={avoid} bounds={bounds}>
+            <TransitionCard manifest={manifest} all={all} from={lay.byId[hover.id].from} events={lay.byId[hover.id].events} to={lay.byId[hover.id].stay ? null : lay.byId[hover.id].to} />
+          </Floating>
+        )}
+        {hovered && hovered !== token && lay.boxes[hovered] && (
+          <Floating key={`state:${hovered}`} anchor={toPx(boxRect(lay.boxes[hovered]))} avoid={avoid} bounds={bounds}>
+            <StateCard manifest={manifest} all={all} kind={hovered} route={route} />
+          </Floating>
+        )}
+        {formDoor && (
+          <Floating key={`form:${formDoor.key}`} anchor={doorRect(formDoor)} avoid={avoid} bounds={bounds} solid>
+            <PayloadForm fields={details?.payloads[formDoor.key] ?? formDoor.event.fields.map((name) => ({ name: name.replace(/\?$/, ""), type: "string" as const, optional: name.endsWith("?") }))} busy={!!pending} onSend={(payload) => void fire(formDoor.key, payload)} onClose={() => setForm(null)} />
+          </Floating>
+        )}
+        {refusal && (
+          <Floating key="refusal" anchor={refusedDoor ? doorRect(refusedDoor) : tokenBox ? toPx(boxRect(tokenBox)) : { l: 0, t: 0, r: 0, b: 0 }} avoid={avoid} bounds={bounds} solid>
+            <button className="mv-refusal" onClick={() => setRefusal(null)}>
+              <Icon name="lock" size={13} />
+              <span>{refusal.reasons.join(" ") || "Refused."}</span>
+            </button>
+          </Floating>
+        )}
+      </div>
     </div>
   );
 }
 
 // How many rows are in a state, on its corner.
-function CountBadge({ box, text }: { box: Box; text: string }) {
+function CountBadge({ box, text, zero }: { box: Box; text: string; zero?: boolean }) {
   const w = Math.max(22, textWidth(text, 11.5) + 14);
   return (
-    <g className="mv-count" transform={`translate(${box.x + box.w - w + 8}, ${box.y - 11})`}>
+    <g className={`mv-count ${zero ? "zero" : ""}`} transform={`translate(${box.x + box.w - w + 8}, ${box.y - 11})`}>
       <rect width={w} height={20} rx={10} />
       <text x={w / 2} y={14}>
         {text}
@@ -533,6 +659,31 @@ function DataLine({ box, index, k, field, value, table, refOf }: { box: Box; ind
       </text>
       {href ? <a href={href}>{body}</a> : body}
     </>
+  );
+}
+
+// Detailed: under a state's name, its timer (a clock and how long) and the names of its data, centred.
+function StateDetail({ box, k, said, names }: { box: Box; k: number; said: ReturnType<typeof detailOf>; names: string[] }) {
+  const top = box.cy + H / 2 + 6;
+  const fs = 10.5 * k;
+  const timerW = said.timer ? 14 * k + textWidth(said.timer, fs, 500) : 0;
+  return (
+    <g className="mv-detail">
+      {said.timer && (
+        <g className="mv-detail-timer">
+          <Icon name="timer" x={box.cx - timerW / 2} y={top - 9.5 * k} size={11 * k} />
+          <text x={box.cx - timerW / 2 + 14 * k} y={top}>
+            {said.timer}
+          </text>
+        </g>
+      )}
+      {said.lines.map((text, index) => (
+        <text key={index} className="mv-detail-data" x={box.cx} y={top + (index + (said.timer ? 1 : 0)) * DETAIL_LINE * k}>
+          {index === 0 && <title>{names.join(", ")}</title>}
+          {text}
+        </text>
+      ))}
+    </g>
   );
 }
 
@@ -815,10 +966,16 @@ export function FieldInput({ field, value, focus, onChange, options }: { field: 
 
 /** What the drawing's marks mean, for the ⓘ beside it. */
 export function Legend({ row, send }: { row?: boolean; send?: boolean }) {
+  const { settings } = useSettings();
   return (
     <Info>
       <ul className="mv-legend">
-        <li>Drawn from the rules the code runs, laid out along the happy path, left to right. A double border is a final state.</li>
+        <li>Drawn from the rules the code runs, laid out along the happy path, {settings.direction === "vertical" ? "top to bottom" : "left to right"}. A double border is a final state.</li>
+        {settings.detail === "detailed" && (
+          <li>
+            <Icon name="guard" size={12} /> under an event is a guard it must pass. <Icon name="timer" size={12} /> on a state is its timer. The small words under a state's name are the data a row there holds.
+          </li>
+        )}
         {row ? (
           <>
             <li>The dot is this row. The amber line is where it has been.</li>

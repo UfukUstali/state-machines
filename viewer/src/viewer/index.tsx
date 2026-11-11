@@ -14,11 +14,12 @@
 //   #/t/<table>?s=<m>.<k>   one type: its machines large, and the rows in a state
 //   #/r/<table>/<id>        one row: its token, its doors, its history, its parent and children
 import { ConvexProvider, useMutation, useQueries, useQuery } from "convex/react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Countdown, Info, Spinner, useNow } from "./bits";
 import { Diagram, FieldInput, Legend, PayloadForm, type RowOnDiagram } from "./Diagram";
 import { Icon } from "./icons";
 import { Mini } from "./Mini";
+import { SIDE, SettingsMenu, WithSettings, useSettings } from "./settings";
 import type { Counts, CreateResult, Field, HistoryEntry, Manifest, Overview, RowSummary, RowView, Rows, SendResult, TableInfo, ViewerConfig, ViewerFunctions, ViewerProps } from "./types";
 import { ago, brief, byOf, fullTime, human, isTime, labelOf, nameIn, num, shortId, span, typeName } from "./words";
 import "./style.css";
@@ -57,9 +58,9 @@ type Ctx = { overview: Overview; functions: ViewerFunctions; config?: ViewerConf
 export function MachinesViewer({ client, functions, config }: ViewerProps) {
   return (
     <ConvexProvider client={client}>
-      <div className="mv">
+      <WithSettings defaults={config?.settings}>
         <Pages functions={functions} config={config} />
-      </div>
+      </WithSettings>
     </ConvexProvider>
   );
 }
@@ -152,19 +153,20 @@ function namer(ctx: Ctx, found: Map<string, RowSummary>) {
 /** A machine's rules alone, with no backend: for a catalog's manifests saved as JSON, or a quick look. */
 export function MachineRules({ manifests, config }: { manifests: Manifest[]; config?: ViewerConfig }) {
   return (
-    <div className="mv">
+    <WithSettings defaults={config?.settings}>
       <div className="mv-page">
         {manifests.map((manifest) => (
           <section className="mv-panel" key={manifest.name}>
             <header className="mv-panel-head">
               <h2>{human(manifest.name)}</h2>
               <Legend />
+              <SettingsMenu />
             </header>
             <Diagram manifest={manifest} all={manifests} path={pathOf(config, manifest.name)} />
           </section>
         ))}
       </div>
-    </div>
+    </WithSettings>
   );
 }
 
@@ -188,7 +190,67 @@ function Bar({ crumbs, children }: { crumbs: { label: string; href?: string }[];
       ))}
       <span className="mv-bar-space" />
       {children}
+      <SettingsMenu />
     </nav>
+  );
+}
+
+/**
+ * The page's two parts: the drawing, and the panel beside it (a type's rows, a row's fields and history).
+ * The divider between them drags, nudges with the arrow keys when focused, and goes back to the default
+ * width on a double-click. One width for both pages, kept with the settings; while dragging it's only
+ * this page's, and saved when the drag ends.
+ */
+function Split({ main, side }: { main: ReactNode; side: ReactNode }) {
+  const { settings, set } = useSettings();
+  const [live, setLive] = useState<number | null>(null);
+  const drag = useRef<{ x: number; width: number } | null>(null);
+  const width = live ?? settings.side;
+  // Never so wide the drawing gets less than half the page.
+  const clamp = (value: number) => Math.round(Math.max(SIDE.min, Math.min(SIDE.max, window.innerWidth * 0.5, value)));
+  return (
+    <div className="mv-page split" style={{ "--side": `${width}px` } as CSSProperties}>
+      <div className="mv-main">{main}</div>
+      <div
+        className={`mv-divider ${live !== null ? "on" : ""}`}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Side panel width"
+        aria-valuenow={width}
+        aria-valuemin={SIDE.min}
+        aria-valuemax={SIDE.max}
+        tabIndex={0}
+        title="Drag to resize. Double-click to reset."
+        onPointerDown={(event) => {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          drag.current = { x: event.clientX, width };
+          setLive(width);
+        }}
+        onPointerMove={(event) => drag.current && setLive(clamp(drag.current.width + drag.current.x - event.clientX))}
+        onPointerUp={() => {
+          if (drag.current && live !== null) set("side", live);
+          drag.current = null;
+          setLive(null);
+        }}
+        onPointerCancel={() => {
+          drag.current = null;
+          setLive(null);
+        }}
+        onDoubleClick={() => set("side", undefined)}
+        onKeyDown={(event) => {
+          const step = event.shiftKey ? SIDE.step * 4 : SIDE.step;
+          const by = event.key === "ArrowLeft" ? step : event.key === "ArrowRight" ? -step : 0;
+          if (by) {
+            event.preventDefault();
+            set("side", clamp(width + by));
+          } else if (event.key === "Home" || event.key === "End") {
+            event.preventDefault();
+            set("side", clamp(event.key === "Home" ? SIDE.max : SIDE.min));
+          }
+        }}
+      />
+      {side}
+    </div>
   );
 }
 
@@ -290,14 +352,12 @@ function TypePage({ ctx, table, picked }: { ctx: Ctx; table: string; picked?: { 
         {ctx.canSend && <NewRow ctx={ctx} table={info} />}
         <Legend />
       </Bar>
-      <div className="mv-page split">
-        <div className="mv-main">
-          {info.machines.map((name) => (
-            <TypeMachine key={name} ctx={ctx} table={info} machine={name} picked={picked?.machine === name ? picked.kind : null} />
-          ))}
-        </div>
-        <RowList ctx={ctx} table={info} picked={picked} />
-      </div>
+      <Split
+        main={info.machines.map((name) => (
+          <TypeMachine key={name} ctx={ctx} table={info} machine={name} picked={picked?.machine === name ? picked.kind : null} />
+        ))}
+        side={<RowList ctx={ctx} table={info} picked={picked} />}
+      />
     </>
   );
 }
@@ -341,12 +401,28 @@ function RowList({ ctx, table, picked }: { ctx: Ctx; table: TableInfo; picked?: 
   const machine = picked?.machine ?? table.machines[0];
   const manifest = ctx.overview.machines.find((item) => item.name === machine);
   const name = namer(ctx, useRows(ctx, (rows?.rows ?? []).flatMap((row) => borrowsFrom(ctx, row))));
+  // How many: in the picked state, or in all of them. The same numbers as on the drawing.
+  const counts = useQuery(ctx.functions.counts, { machine }) as Counts | null | undefined;
+  const count = counts ? (picked ? (counts.counts[picked.kind] ?? 0) : total(counts)) : undefined;
+  const capped = !!counts?.capped && (picked ? (count ?? 0) >= counts.limit : true);
+  const finalOf = (kind: string) => !!manifest?.states.find((item) => item.kind === kind)?.final;
+  // The rows behind the drawing: all of them, or with a state picked on it, the ones in it. The state is
+  // drawn as its box is (picked, as it is on the drawing), so the two read as one.
   return (
     <aside className="mv-side">
       <header className="mv-side-head">
-        <h2>{picked ? human(picked.kind) : typeName(table.table, ctx.config)}</h2>
+        <h2>
+          {typeName(table.table, ctx.config)}
+          {picked && (
+            <>
+              <span className="mv-side-in">in</span>
+              <StateMark kind={picked.kind} final={finalOf(picked.kind)} picked />
+            </>
+          )}
+          {count !== undefined && <span className="mv-total">{`${count}${capped && count > 0 ? "+" : ""}`}</span>}
+        </h2>
         {picked && (
-          <a className="mv-iconbtn" href={link.type(table.table)} aria-label="Show every state">
+          <a className="mv-iconbtn" href={link.type(table.table)} aria-label="Show every state" title="Show every state">
             <Icon name="cross" size={13} />
           </a>
         )}
@@ -363,11 +439,12 @@ function RowList({ ctx, table, picked }: { ctx: Ctx; table: TableInfo; picked?: 
               <li key={row.id}>
                 <a href={link.row(row.table, row.id)}>
                   <span className="mv-row-name">{name(row)}</span>
-                  {!picked && state && <span className="mv-row-state">{human(state.kind)}</span>}
+                  {!picked && state && <StateMark kind={state.kind} final={finalOf(state.kind)} />}
                   {state?.timers.map((timer) => (
                     <Countdown key={timer.event} timer={timer} total={manifest?.states.find((item) => item.kind === state.kind)?.timers.find((item) => item.event === timer.event)?.after} since={state.since} />
                   ))}
-                  <InState at={state?.since} />
+                  <InState at={state?.since} kind={state?.kind} />
+                  <Icon name="chevron" size={11} className="mv-row-go" />
                 </a>
               </li>
             );
@@ -394,6 +471,9 @@ function RowList({ ctx, table, picked }: { ctx: Ctx; table: TableInfo; picked?: 
   );
 }
 
+/** A state, drawn small the way its box is on the drawing: a rounded box, double-bordered if it's final. */
+const StateMark = ({ kind, final, picked }: { kind: string; final?: boolean; picked?: boolean }) => <span className={`mv-kind ${final ? "final" : ""} ${picked ? "picked" : ""}`}>{human(kind)}</span>;
+
 const Since = ({ at, title }: { at: number; title?: string }) => (
   <time className="mv-since" title={title ?? fullTime(at)}>
     {ago(at, useNow())}
@@ -403,14 +483,17 @@ const Since = ({ at, title }: { at: number; title?: string }) => (
  * How long a row has been in its state: one meaning everywhere a list gives a time. With no move in its
  * recent history (it was in this state before history was kept, or moved long ago), a quiet dash.
  */
-const InState = ({ at }: { at?: number }) =>
-  at === undefined ? (
-    <span className="mv-since" title="In this state since before its recent history">
+function InState({ at, kind }: { at?: number; kind?: string }) {
+  const now = useNow();
+  const where = kind ? `In ${human(kind)}` : "In this state";
+  return at === undefined ? (
+    <span className="mv-since" title={`${where} since before its recent history`}>
       –
     </span>
   ) : (
-    <Since at={at} title={`In this state since ${fullTime(at)}`} />
+    <Since at={at} title={now - at < 5_000 ? `${where} since just now` : `${where} for ${ago(at, now)}, since ${fullTime(at)}`} />
   );
+}
 
 /** "Try it" only: a new row, born by one of its start events that a person or the server sends. */
 function NewRow({ ctx, table }: { ctx: Ctx; table: TableInfo }) {
@@ -523,8 +606,9 @@ function RowPage({ ctx, table, id }: { ctx: Ctx; table: string; id: string }) {
       <Bar crumbs={[...crumbs, { label: name(row.summary, row.machines[0]?.survey?.state) }]}>
         <Legend row send={ctx.canSend} />
       </Bar>
-      <div className="mv-page split">
-        <div className="mv-main">
+      <Split
+        main={
+          <>
           {row.machines.map((each) => {
             const manifest = ctx.overview.machines.find((item) => item.name === each.machine)!;
             return (
@@ -561,7 +645,9 @@ function RowPage({ ctx, table, id }: { ctx: Ctx; table: string; id: string }) {
           {row.children.map((child) => (
             <Children key={child.table} ctx={ctx} child={child} name={name} />
           ))}
-        </div>
+          </>
+        }
+        side={
         <div className="mv-sides">
           {own.length > 0 && (
             <section className="mv-side-part">
@@ -586,7 +672,8 @@ function RowPage({ ctx, table, id }: { ctx: Ctx; table: string; id: string }) {
             </section>
           ))}
         </div>
-      </div>
+        }
+      />
     </>
   );
 }
@@ -696,14 +783,14 @@ function ChildRow({ ctx, row, name }: { ctx: Ctx; row: RowSummary; name: string 
           const info = manifest?.states.find((item) => item.kind === state.kind);
           return (
             <span className="mv-kid-state" key={machine}>
-              <span className={`mv-chip ${info?.final ? "done" : ""}`}>{human(state.kind)}</span>
+              <StateMark kind={state.kind} final={info?.final} />
               {state.timers.map((timer) => (
                 <Countdown key={timer.event} timer={timer} total={info?.timers.find((item) => item.event === timer.event)?.after} since={state.since} />
               ))}
             </span>
           );
         })}
-        <InState at={states[0]?.[1].since} />
+        <InState at={states[0]?.[1].since} kind={states[0]?.[1].kind} />
       </a>
     </li>
   );

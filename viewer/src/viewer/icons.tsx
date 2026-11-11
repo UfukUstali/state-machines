@@ -58,6 +58,13 @@ const paths: Record<string, ReactNode> = {
     </>
   ),
   rows: <path d="M2.8 4.2h10.4M2.8 8h10.4M2.8 11.8h10.4" />,
+  settings: (
+    <>
+      <path d="M2.6 4.8h6.2M11.8 4.8h1.6M2.6 11.2h1.6M7.2 11.2h6.2" />
+      <circle cx="10.3" cy="4.8" r="1.5" />
+      <circle cx="5.7" cy="11.2" r="1.5" />
+    </>
+  ),
 };
 export type IconName = keyof typeof paths;
 

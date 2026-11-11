@@ -3,6 +3,13 @@
 // end early drop below it, detours that come back sit above, and loops arc
 // back over the top. No layout engine: columns and lanes are worked out from
 // the rules, so two machines with the same shape draw the same.
+//
+// Vertical is the same plan turned: the happy path runs top to bottom, so time
+// flows down, and lanes sit beside it (going wrong to the right, detours to the
+// left). It's worked out in the same terms, along the path ("main") and across
+// it ("cross"), with boxes sized for a column of states, then the points are
+// swapped to x and y at the end. Text is drawn upright on the boxes, so nothing
+// is rotated.
 import type { Manifest } from "./types";
 import { human, unhappy } from "./words";
 
@@ -29,7 +36,9 @@ export type Edge = {
   len: number;
   head: string;
 };
+export type Direction = "horizontal" | "vertical";
 export type Layout = {
+  dir: Direction;
   boxes: Record<string, Box>;
   kinds: string[];
   edges: Edge[];
@@ -48,6 +57,10 @@ const GAP = 140; // between columns: a door sits in it
 const LANE = 118;
 const START = 50; // the start dot, left of the first state
 const CHANNEL = 22; // where arrows run between two lanes
+// Vertical: the gap between one rank and the next (a door and a name fit on the arrow in it), and between
+// two lanes side by side (room for the arrows that run down between them, and a door on one).
+const RANK_GAP_V = 92;
+const LANE_GAP_V = 104;
 
 const unique = <T>(items: T[]) => [...new Set(items)];
 
@@ -116,17 +129,17 @@ export function plan(m: Manifest, path?: string[]) {
   return { kinds, final, spine, col, lane, starts: starts.length ? starts : [first] };
 }
 
-const widthOf = (m: Manifest) => Math.min(190, Math.max(100, ...m.states.map((state) => human(state.kind).length * 7.4 + 42)));
+export const widthOf = (m: Manifest) => Math.min(190, Math.max(100, ...m.states.map((state) => human(state.kind).length * 7.4 + 42)));
 
 const cache = new WeakMap<Manifest, Map<string, Layout>>();
 /** More room for a state's box: the token's, which shows its data under its name. */
 export type Extra = Record<string, { h?: number; w?: number }>;
 /** The machine's drawing. `extra`: a bigger box for a state; a wider one widens its whole column. */
-export function layout(m: Manifest, extra: Extra = {}, path?: string[]): Layout {
-  const key = JSON.stringify([extra, path]);
+export function layout(m: Manifest, extra: Extra = {}, path?: string[], dir: Direction = "horizontal"): Layout {
+  const key = JSON.stringify([extra, path, dir]);
   const hit = cache.get(m)?.get(key);
   if (hit) return hit;
-  const made = compute(m, extra, path);
+  const made = compute(m, extra, path, dir);
   if (!cache.has(m)) cache.set(m, new Map());
   cache.get(m)!.set(key, made);
   return made;
@@ -134,13 +147,20 @@ export function layout(m: Manifest, extra: Extra = {}, path?: string[]): Layout 
 
 type Raw = { id: string; from: string; to: string; events: string[]; s: Side; t: Side; how: "straight" | "arc" | "elbow" | "channel"; back: boolean };
 
-function compute(m: Manifest, extra: Extra, path?: string[]): Layout {
+// From here on, in the main/cross terms above: `x` is along the path and `y` across it. Horizontal, those
+// are the page's x and y. Vertical, they're swapped at the end.
+function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Direction): Layout {
   const { kinds, final, spine, col, lane, starts } = plan(m, path);
+  const vertical = dir === "vertical";
   const w = widthOf(m);
-  // Every box in a column is as wide as the widest, and the columns after it move over to make room.
+  const gap = vertical ? RANK_GAP_V : GAP;
+  // Horizontal: every box in a column is as wide as the widest, and the columns after it move over to make
+  // room. Vertical: a rank is as tall as its tallest box (the token's, with its data), and the ranks under it move down.
   const cols = Math.max(0, ...kinds.map((kind) => col[kind])) + 1;
-  const colW = Array.from({ length: cols }, (_, c) => Math.max(w, ...kinds.filter((kind) => col[kind] === c).map((kind) => extra[kind]?.w ?? 0)));
-  const colX = colW.map((_, c) => colW.slice(0, c).reduce((sum, each) => sum + each + GAP, 0));
+  const colW = Array.from({ length: cols }, (_, c) =>
+    vertical ? Math.max(H, ...kinds.filter((kind) => col[kind] === c).map((kind) => H + (extra[kind]?.h ?? 0))) : Math.max(w, ...kinds.filter((kind) => col[kind] === c).map((kind) => extra[kind]?.w ?? 0)),
+  );
+  const colX = colW.map((_, c) => colW.slice(0, c).reduce((sum, each) => sum + each + gap, 0));
   // A box made taller (the token's, with its data) pushes the lanes under it down by as much, so it
   // never grows into the state below it, or the arrows that turn between them.
   const lanes = kinds.map((kind) => lane[kind]);
@@ -150,15 +170,26 @@ function compute(m: Manifest, extra: Extra, path?: string[]): Layout {
     for (let above = Math.min(0, ...lanes); above < l; above++) y += grow(above);
     return y;
   };
+  // Vertical: a lane is a column of boxes, all as wide as its widest, centred on the path's lane at 0.
+  const laneW = (l: number) => Math.max(w, ...kinds.filter((kind) => lane[kind] === l).map((kind) => extra[kind]?.w ?? 0));
+  const laneStart = (l: number): number => (l === 0 ? -laneW(0) / 2 : l > 0 ? laneStart(l - 1) + laneW(l - 1) + LANE_GAP_V : laneStart(l + 1) - LANE_GAP_V - laneW(l));
+  /** Where a lane's boxes begin, across the path: what an arrow running in the gap before it keeps clear of. */
+  const crossStart = (l: number) => (vertical ? laneStart(l) : laneY(l) - H / 2);
   const boxes: Record<string, Box> = {};
   for (const kind of kinds) {
-    const cy = laneY(lane[kind]);
     const x = colX[col[kind]];
+    if (vertical) {
+      // Its own height (only the token's grows), its name at the top of its rank, so names in a rank line up.
+      const [y, bh] = [laneStart(lane[kind]), laneW(lane[kind])];
+      boxes[kind] = { kind, col: col[kind], lane: lane[kind], x, y, w: H + (extra[kind]?.h ?? 0), h: bh, cx: x + H / 2, cy: y + bh / 2, final: final.has(kind), spine: spine.includes(kind) };
+      continue;
+    }
+    const cy = laneY(lane[kind]);
     const bw = colW[col[kind]];
     boxes[kind] = { kind, col: col[kind], lane: lane[kind], x, y: cy - H / 2, w: bw, h: H + (extra[kind]?.h ?? 0), cx: x + bw / 2, cy, final: final.has(kind), spine: spine.includes(kind) };
   }
   const at = (c: number, l: number) => kinds.some((kind) => col[kind] === c && lane[kind] === l);
-  const start: Pt = { x: -START, y: laneY(0) };
+  const start: Pt = { x: -START, y: vertical ? 0 : laneY(0) };
 
   // One arrow per pair of states, with every event that takes it.
   const pairs = new Map<string, Raw>();
@@ -223,7 +254,7 @@ function compute(m: Manifest, extra: Extra, path?: string[]): Layout {
     const wide = (key: string) => Math.max(...buses.get(key)!.xs) - Math.min(...buses.get(key)!.xs);
     keys.sort((p, q) => wide(p) - wide(q));
     const step = Math.min(7, 36 / Math.max(1, keys.length - 1));
-    keys.forEach((key, index) => trunk.set(key, laneY(lane) - H / 2 - CHANNEL - index * step));
+    keys.forEach((key, index) => trunk.set(key, crossStart(lane) - CHANNEL - index * step));
   }
 
   // Where each arrow meets a box: spread along the side, in the order of where they come from, so they don't cross.
@@ -304,7 +335,7 @@ function compute(m: Manifest, extra: Extra, path?: string[]): Layout {
         const toward = Math.sign(lower.col - upper.col) || 1;
         // An arrow back up runs a little inside one going down, so the two don't share a line.
         const inside = down ? 0 : 7;
-        const gx = (toward > 0 ? upper.x + upper.w + GAP / 2 : upper.x - GAP / 2) - toward * inside;
+        const gx = (toward > 0 ? colX[upper.col] + colW[upper.col] + gap / 2 : upper.x - gap / 2) - toward * inside;
         const below = Math.max(...Object.values(boxes).filter((box) => box.lane === upper.lane).map((box) => box.y + box.h)) + CHANNEL + inside;
         pts = [pu, { x: pu.x, y: below }, { x: gx, y: below }, { x: gx, y }, { x: pl.x, y }, pl];
       }
@@ -339,10 +370,29 @@ function compute(m: Manifest, extra: Extra, path?: string[]): Layout {
     if (stem) stem.stem = true;
   }
 
+  if (vertical) {
+    // Main and cross become y and x: each box, point and path is turned, and each side with it.
+    const turn = (p: Pt): Pt => ({ x: p.y, y: p.x });
+    const sides: Record<Side, Side> = { left: "top", right: "bottom", top: "left", bottom: "right" };
+    for (const kind of kinds) {
+      const b = boxes[kind];
+      boxes[kind] = { ...b, x: b.y, y: b.x, w: b.h, h: b.w, cx: b.cy, cy: b.cx };
+    }
+    for (const edge of edges) {
+      edge.poly = edge.poly.map(turn);
+      // A path is pairs of numbers, "x,y", after M, L, Q and C: swapping each pair turns it.
+      edge.d = edge.d.replace(/(-?\d*\.?\d+(?:e[-+]?\d+)?),(-?\d*\.?\d+(?:e[-+]?\d+)?)/g, "$2,$1");
+      edge.head = head(edge.poly);
+      edge.side = sides[edge.side];
+    }
+    Object.assign(start, turn(start));
+  }
+  // Room around it for doors and names: more across the path, where they sit beside the arrows.
+  const [padX, padY] = vertical ? [46, 30] : [20, 46];
   const xs = [start.x, ...Object.values(boxes).flatMap((box) => [box.x, box.x + box.w]), ...edges.flatMap((edge) => edge.poly.map((p) => p.x))];
-  const ys = [...Object.values(boxes).flatMap((box) => [box.y, box.y + box.h]), ...edges.flatMap((edge) => edge.poly.map((p) => p.y))];
-  const [x0, x1, y0, y1] = [Math.min(...xs) - 20, Math.max(...xs) + 20, Math.min(...ys) - 46, Math.max(...ys) + 46];
-  return { boxes, kinds, edges, byId: Object.fromEntries(edges.map((edge) => [edge.id, edge])), start, spine, x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  const ys = [start.y, ...Object.values(boxes).flatMap((box) => [box.y, box.y + box.h]), ...edges.flatMap((edge) => edge.poly.map((p) => p.y))];
+  const [x0, x1, y0, y1] = [Math.min(...xs) - padX, Math.max(...xs) + padX, Math.min(...ys) - padY, Math.max(...ys) + padY];
+  return { dir, boxes, kinds, edges, byId: Object.fromEntries(edges.map((edge) => [edge.id, edge])), start, spine, x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
 
 // ------------------------------------------------------------------ Paths
@@ -422,7 +472,14 @@ export function placeDoors(lay: Layout, kind: string, specs: DoorSpec[]): Record
     const nth = seen.get(edge) ?? 0;
     seen.set(edge, nth + 1);
     let at: Pt;
-    if (edge.stay) {
+    if (edge.stay && lay.dir === "vertical") {
+      // Vertical, its loop is on the box's side: the pills stack down beside it, their near ends in line.
+      const out = edge.side === "left" ? -1 : 1;
+      stayAt ??= { x: out < 0 ? box.x - 36 : box.x + box.w + 36, y: box.y + DOOR_H / 2 + 2 };
+      at = { x: stayAt.x + (out * w) / 2, y: stayAt.y };
+      for (let tries = 0; tries < 6 && hits(at, w); tries++) at = { x: at.x, y: at.y + DOOR_H + 6 };
+      stayAt = { x: stayAt.x, y: at.y + DOOR_H + 6 };
+    } else if (edge.stay) {
       // What keeps it where it is: a row of pills over (or under) its loop, left to right, wrapping when
       // the row gets long, so four of them don't climb a tower out of the drawing.
       const up = edge.side === "top" ? -1 : 1;
@@ -443,7 +500,10 @@ export function placeDoors(lay: Layout, kind: string, specs: DoorSpec[]): Record
       const beside = edge.how === "straight" || edge.how === "arc";
       for (let tries = 0; tries < 8 && hits(at, w); tries++) {
         // Under an arc's top, toward the lane it bridges. Beside a straight arrow, one above and one below in turn.
-        if (edge.how === "arc") at = { x: at.x, y: at.y + (edge.side === "top" ? 1 : -1) * (DOOR_H + 5) };
+        // Vertical, an arrow runs down: the next door sits below on an arc, and to either side of a straight one.
+        if (lay.dir === "vertical" && edge.how === "arc") at = { x: at.x, y: at.y + DOOR_H + 5 };
+        else if (lay.dir === "vertical" && beside) at = { x: at.x + (nth % 2 ? -1 : 1) * (w + 8) * Math.ceil((tries + 1) / 2), y: at.y };
+        else if (edge.how === "arc") at = { x: at.x, y: at.y + (edge.side === "top" ? 1 : -1) * (DOOR_H + 5) };
         else if (beside) at = { x: at.x, y: at.y + (nth % 2 ? -1 : 1) * (DOOR_H + 5) * Math.ceil((tries + 1) / 2) };
         else at = along(poly, (distance += w * 0.5 + 12));
       }
