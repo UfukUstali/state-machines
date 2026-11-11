@@ -253,20 +253,20 @@
  },
  "coordination/kyc": {
   "horizontal": {
-   "crossings": 23,
+   "crossings": 7,
    "throughBoxes": 0,
    "overlaps": 0,
    "tight": 0,
    "unnamed": 1,
-   "doorHits": 6
+   "doorHits": 3
   },
   "vertical": {
-   "crossings": 23,
+   "crossings": 7,
    "throughBoxes": 0,
    "overlaps": 0,
    "tight": 0,
    "unnamed": 0,
-   "doorHits": 3
+   "doorHits": 1
   }
  },
  "coordination/onboarding": {

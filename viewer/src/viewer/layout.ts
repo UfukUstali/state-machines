@@ -4,7 +4,9 @@
 // back over the top (or under, if that tangles much less). No layout engine:
 // columns and lanes are worked out from the rules, so two machines with the
 // same shape draw the same. Then it's made as untangled as it can be: states
-// on one side of a column take the lanes in whichever order crosses least,
+// on one side of a column take the lanes in whichever order crosses least, a
+// hub's arrows in or out (Suspend, Lift) go round the far side of the drawing
+// when that crosses less than both buses sharing one gap,
 // every arrow gets a track of its own (nudge), and doors sit where no other
 // arrow runs. tangles.ts counts what's left; layout.test.ts keeps it from
 // growing.
@@ -70,7 +72,12 @@ const LANE_GAP_V = 104;
 
 const unique = <T>(items: T[]) => [...new Set(items)];
 
-export type Plan = ReturnType<typeof firstPlan> & { over: "top" | "bottom" };
+/**
+ * `round`: a hub's arrows in (`kind|in`) or out (`kind|out`) that go round the far side of the drawing,
+ * past its right or left end, instead of through the gap beside the hub's lane. A hub's buses in and out
+ * both in that gap cross each other once for every state they share: on opposite sides, they don't.
+ */
+export type Plan = ReturnType<typeof firstPlan> & { over: "top" | "bottom"; round: Record<string, "right" | "left"> };
 const plans = new WeakMap<Manifest, Map<string, Plan>>();
 
 /**
@@ -93,12 +100,13 @@ export function plan(m: Manifest, path?: string[]): Plan {
 }
 
 function arrange(m: Manifest, path?: string[]): Plan {
-  const first = { ...firstPlan(m, path), over: "top" as const };
+  const first: Plan = { ...firstPlan(m, path), over: "top", round: {} };
   const score = (candidate: Plan) =>
     (["horizontal", "vertical"] as const).reduce((sum, dir) => {
       const knotted = tangles(compute(m, {}, path, dir, candidate, true));
       return sum + knotted.crossings * 10 + knotted.throughBoxes * 30 + knotted.overlaps * 6 + knotted.tight * 2;
-    }, 0);
+      // A bus round the far side is a longer way: it has to untangle something to be worth it.
+    }, Object.keys(candidate.round).length * 8);
   // The states that may trade lanes: off the path, in one column, on one side of it.
   const groups = new Map<string, string[]>();
   for (const kind of first.kinds) if (first.lane[kind] !== 0) groups.set(`${first.col[kind]}|${Math.sign(first.lane[kind])}`, [...(groups.get(`${first.col[kind]}|${Math.sign(first.lane[kind])}`) ?? []), kind]);
@@ -109,22 +117,43 @@ function arrange(m: Manifest, path?: string[]): Plan {
     // Under the path has to be clearly better: it's where things go wrong.
     let current: Plan = { ...best, over };
     let value = over === best.over ? low : score(current) + 15;
+    const sweepLanes = () => {
+      for (let sweep = 0; sweep < 2; sweep++) {
+        let changed = false;
+        for (const kinds of movable) {
+          const lanes = kinds.map((kind) => current.lane[kind]).sort((p, q) => Math.abs(p) - Math.abs(q));
+          const orders = kinds.length <= 4 ? permutations(kinds) : [kinds, ...kinds.slice(1).map((_, i) => kinds.map((kind, j) => kinds[j === i ? i + 1 : j === i + 1 ? i : j]))];
+          for (const order of orders) {
+            const lane = { ...current.lane };
+            order.forEach((kind, index) => (lane[kind] = lanes[index]));
+            if (order.every((kind) => lane[kind] === current.lane[kind])) continue;
+            const candidate = { ...current, lane };
+            const tried = score(candidate) + (over === "bottom" ? 15 : 0);
+            if (tried < value - 1e-9) [current, value, changed] = [candidate, tried, true];
+          }
+        }
+        if (!changed) break;
+      }
+    };
+    sweepLanes();
+    // Then each hub's arrows in, and its arrows out: through the gap by it, or round the far side past
+    // either end, whichever tangles least. If one moved, the lanes are weighed again around it.
+    let moved = false;
     for (let sweep = 0; sweep < 2; sweep++) {
       let changed = false;
-      for (const kinds of movable) {
-        const lanes = kinds.map((kind) => current.lane[kind]).sort((p, q) => Math.abs(p) - Math.abs(q));
-        const orders = kinds.length <= 4 ? permutations(kinds) : [kinds, ...kinds.slice(1).map((_, i) => kinds.map((kind, j) => kinds[j === i ? i + 1 : j === i + 1 ? i : j]))];
-        for (const order of orders) {
-          const lane = { ...current.lane };
-          order.forEach((kind, index) => (lane[kind] = lanes[index]));
-          if (order.every((kind) => lane[kind] === current.lane[kind])) continue;
-          const candidate = { ...current, lane };
+      for (const key of current.hubs.flatMap((hub) => [`${hub}|in`, `${hub}|out`]))
+        for (const end of [undefined, "right", "left"] as const) {
+          if (current.round[key] === end) continue;
+          const round = { ...current.round };
+          if (end) round[key] = end;
+          else delete round[key];
+          const candidate = { ...current, round };
           const tried = score(candidate) + (over === "bottom" ? 15 : 0);
-          if (tried < value - 1e-9) [current, value, changed] = [candidate, tried, true];
+          if (tried < value - 1e-9) [current, value, changed, moved] = [candidate, tried, true, true];
         }
-      }
       if (!changed) break;
     }
+    if (moved) sweepLanes();
     if (value < low - 1e-9) [best, low] = [current, value];
   }
   return best;
@@ -191,7 +220,10 @@ function firstPlan(m: Manifest, path?: string[]) {
     lane[kind] = at;
     taken.add(`${col[kind]}:${at}`);
   }
-  return { kinds, final, spine, col, lane, starts: starts.length ? starts : [first] };
+  // Hubs: a state off the path with arrows in from two states or more and out to two or more (Suspended:
+  // Suspend from five, Lift to six). Its arrows in and its arrows out may each go round the far side.
+  const hubs = kinds.filter((kind) => lane[kind] !== 0 && preds[kind].length >= 2 && succ[kind].length >= 2);
+  return { kinds, final, spine, col, lane, hubs, starts: starts.length ? starts : [first] };
 }
 
 export const widthOf = (m: Manifest) => Math.min(190, Math.max(100, ...m.states.map((state) => human(state.kind).length * 7.4 + 42)));
@@ -210,13 +242,13 @@ export function layout(m: Manifest, extra: Extra = {}, path?: string[], dir: Dir
   return made;
 }
 
-type Raw = { id: string; from: string; to: string; events: string[]; s: Side; t: Side; how: "straight" | "arc" | "elbow" | "channel"; back: boolean };
+type Raw = { id: string; from: string; to: string; events: string[]; s: Side; t: Side; how: "straight" | "arc" | "elbow" | "channel" | "round"; back: boolean };
 
 // From here on, in the main/cross terms above: `x` is along the path and `y` across it. Horizontal, those
 // are the page's x and y. Vertical, they're swapped at the end.
 /** `given`: a plan to try instead of the machine's own. `rough`: without tracks, to weigh plans quickly. */
 function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Direction, given?: Plan, rough = false): Layout {
-  const { kinds, final, spine, col, lane, starts, over } = given ?? plan(m, path);
+  const { kinds, final, spine, col, lane, starts, over, round } = given ?? plan(m, path);
   const vertical = dir === "vertical";
   const w = widthOf(m);
   const gap = vertical ? RANK_GAP_V : GAP;
@@ -257,6 +289,26 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
   const at = (c: number, l: number) => kinds.some((kind) => col[kind] === c && lane[kind] === l);
   const start: Pt = { x: -START, y: vertical ? 0 : laneY(0) };
 
+  // A hub's arrow that goes round the far side (plan.round): out of the hub by the side toward the end it
+  // goes past (or, with a state beyond it in its lane, by its outer side), along past that end, across
+  // the far side of the drawing, and into the other state's far side. Only for a state on the path or
+  // past it whose far side is open: nothing further out in its column.
+  type Round = { hub: Box; out: boolean; end: 1 | -1; exit: Side; far: Side };
+  const roundOf = (from: string, to: string): Round | undefined => {
+    for (const [kind, other, out] of [[to, from, false], [from, to, true]] as const) {
+      const end = round[`${kind}|${out ? "out" : "in"}`];
+      if (!end) continue;
+      const s = Math.sign(lane[kind]);
+      if (!s || lane[other] * s > 0 || kinds.some((each) => col[each] === col[other] && lane[each] * s < lane[other] * s)) continue;
+      const e = end === "right" ? 1 : -1;
+      const clear = !kinds.some((each) => lane[each] === lane[kind] && (col[each] - col[kind]) * e > 0);
+      const outer = !kinds.some((each) => col[each] === col[kind] && lane[each] * s > lane[kind] * s);
+      if (!clear && !outer) continue;
+      return { hub: boxes[kind], out, end: e, exit: clear ? (e > 0 ? "right" : "left") : s > 0 ? "bottom" : "top", far: s > 0 ? "top" : "bottom" };
+    }
+  };
+  const rounds = new Map<string, Round>();
+
   // One arrow per pair of states, with every event that takes it.
   const pairs = new Map<string, Raw>();
   const stays = new Map<string, string[]>();
@@ -268,7 +320,16 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
     }
     if (!boxes[item.to]) continue;
     const id = `${item.from}>${item.to}`;
-    const pair = pairs.get(id) ?? { id, from: item.from, to: item.to, events: [], ...route(boxes[item.from], boxes[item.to]) };
+    let pair = pairs.get(id);
+    if (!pair) {
+      pair = { id, from: item.from, to: item.to, events: [], ...route(boxes[item.from], boxes[item.to]) };
+      const r = roundOf(item.from, item.to);
+      if (r) {
+        rounds.set(id, r);
+        [pair.s, pair.t] = r.out ? [r.exit, r.far] : [r.far, r.exit];
+        pair.how = "round";
+      }
+    }
     if (!pair.events.includes(item.event)) pair.events.push(item.event);
     pairs.set(id, pair);
   }
@@ -327,9 +388,19 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
   }
 
   // Where each arrow meets a box: spread along the side, in the order of where they come from, so they don't cross.
-  type End = { raw: Raw; other: Box; end: "s" | "t"; bus?: string };
+  // A hub's arrows round the far side leave it by one port, as a bus; at the other end they turn toward the end they go past.
+  type End = { raw: Raw; other: Box; end: "s" | "t"; bus?: string; way?: number };
   const ends: Record<string, End[]> = {};
   for (const raw of pairs.values()) {
+    const r = rounds.get(raw.id);
+    if (r) {
+      const bus = `round|${r.hub.kind}|${r.out}`;
+      const [hubEnd, farEnd] = r.out ? (["s", "t"] as const) : (["t", "s"] as const);
+      const other = boxes[r.out ? raw.to : raw.from];
+      (ends[`${r.hub.kind}|${r.exit}`] ??= []).push({ raw, other, end: hubEnd, bus, way: r.end });
+      (ends[`${other.kind}|${r.far}`] ??= []).push({ raw, other: r.hub, end: farEnd, way: r.end });
+      continue;
+    }
     const bus = busOf.get(raw.id);
     const down = boxes[raw.to].lane > boxes[raw.from].lane;
     // Arrows that turn into the same side of a state from the same way (Suspend, from three states
@@ -361,8 +432,8 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
     // right. Of two that turn the same way, the one that turns nearer the box is nearer the way it turns,
     // so neither crosses the other: an arc nested over another has its ends outside the other's. A bus
     // takes one place, where its nearest member would. (The tracks pass may still reorder them.)
-    const way = (item: End) => Math.sign(item.other.cx - box.cx);
-    const reach = (item: End) => (item.raw.how === "arc" ? Math.min(78, 28 + 11 * Math.abs(item.other.col - box.col)) : item.raw.how === "straight" ? Infinity : Math.abs(item.other.cy - box.cy));
+    const way = (item: End) => item.way ?? Math.sign(item.other.cx - box.cx);
+    const reach = (item: End) => (item.raw.how === "round" ? 1e4 : item.raw.how === "arc" ?Math.min(78, 28 + 11 * Math.abs(item.other.col - box.col)) : item.raw.how === "straight" ? Infinity : Math.abs(item.other.cy - box.cy));
     const slots: End[][] = [];
     for (const item of list) {
       const slot = item.bus ? slots.find((other) => other[0].bus === item.bus) : undefined;
@@ -376,8 +447,20 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
       // Equal reach (two arcs between the same states): by name, mirrored at the other end, so they nest.
       return (way(a) || 1) * (reach(b) - reach(a)) || (a.raw.id < b.raw.id ? -1 : 1) * (way(a) < 0 ? -1 : 1);
     });
-    const step = Math.min(18, (box.w * 0.7) / slots.length);
-    slots.forEach((slot, index) => slot.forEach((item) => offset.set(`${item.raw.id}|${item.end}`, (index - (slots.length - 1) / 2) * step)));
+    let step = Math.min(18, (box.w * 0.7) / slots.length);
+    // A side with the state's loop on it (at its left corner, out to about 34px along) and an arrow round the far
+    // side coming in keeps its ports past the loop. (Elsewhere the tracks pass weighs it.)
+    let centre = 0;
+    if (stays.has(kind) && side === (box.lane > 0 ? "bottom" : "top") && list.some((item) => item.raw.how === "round")) {
+      const [lo, hi] = [box.x + 34 - box.cx, box.w / 2 - 5];
+      const half = (slots.length - 1) / 2;
+      if (hi >= lo) {
+        step = Math.min(step, slots.length > 1 ? (hi - lo) / (slots.length - 1) : step);
+        // A quarter along from the centre, where a wide box has room: the loop's name runs out to its right.
+        centre = Math.min(hi - half * step, Math.max(lo + half * step, box.w / 4));
+      }
+    }
+    slots.forEach((slot, index) => slot.forEach((item) => offset.set(`${item.raw.id}|${item.end}`, centre + (index - (slots.length - 1) / 2) * step)));
   }
   const port = (box: Box, side: Side, off: number): Pt =>
     side === "left" ? { x: box.x, y: box.cy + off } : side === "right" ? { x: box.x + box.w, y: box.cy + off } : side === "top" ? { x: box.cx + off, y: box.y } : { x: box.cx + off, y: box.y + box.h };
@@ -389,6 +472,7 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
     edges.push({ id, from, to, events, stay, spine: onSpine, stem: false, side, how, ...shape, len: length(shape.poly), head: head(shape.poly) });
   };
   for (const raw of pairs.values()) {
+    if (raw.how === "round") continue; // below, once the rest is drawn
     const [a, b] = [boxes[raw.from], boxes[raw.to]];
     const p0 = port(a, raw.s, offset.get(`${raw.id}|s`) ?? 0);
     const p1 = port(b, raw.t, offset.get(`${raw.id}|t`) ?? 0);
@@ -440,6 +524,27 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
     const to = { x: box.x, y: box.cy };
     add(`start>${kind}`, "start", kind, events, "right", box.lane === 0 && box.col === 0 ? lines([{ x: start.x + 5, y: start.y }, to]) : lines([{ x: start.x, y: start.y + 5 * Math.sign(box.cy - start.y) }, { x: start.x, y: box.cy }, to]));
   }
+  // The arrows round the far side, outside everything else: past the end, then along the far side with
+  // room for a door or a name on the short run into each state (a name is wide, vertical).
+  if (rounds.size) {
+    const xs = [start.x, ...kinds.flatMap((kind) => [boxes[kind].x, boxes[kind].x + boxes[kind].w]), ...edges.flatMap((edge) => edge.poly.map((p) => p.x))];
+    const ys = [start.y, ...kinds.flatMap((kind) => [boxes[kind].y, boxes[kind].y + boxes[kind].h]), ...edges.flatMap((edge) => edge.poly.map((p) => p.y))];
+    const [past, far] = vertical ? [36, LANE_GAP_V] : [36, 48];
+    for (const raw of pairs.values()) {
+      const r = rounds.get(raw.id);
+      if (!r) continue;
+      const s = Math.sign(r.hub.lane);
+      const other = boxes[r.out ? raw.to : raw.from];
+      const ph = port(r.hub, r.exit, offset.get(`${raw.id}|${r.out ? "s" : "t"}`) ?? 0);
+      const px = port(other, r.far, offset.get(`${raw.id}|${r.out ? "t" : "s"}`) ?? 0);
+      const xEnd = r.end > 0 ? Math.max(...xs) + past : Math.min(...xs) - past;
+      const yFar = s > 0 ? Math.min(...ys) - far : Math.max(...ys) + far;
+      const yNear = s > 0 ? Math.max(...ys) + past : Math.min(...ys) - past;
+      const around = r.exit === "top" || r.exit === "bottom" ? [ph, { x: ph.x, y: yNear }, { x: xEnd, y: yNear }] : [ph, { x: xEnd, y: ph.y }];
+      const pts = [...around, { x: xEnd, y: yFar }, { x: px.x, y: yFar }, px];
+      add(raw.id, raw.from, raw.to, raw.events, raw.s, lines(r.out ? pts : pts.reverse()), "round");
+    }
+  }
 
   // Arrows that would run along one line, or too close beside each other, get a track each, in the
   // order that crosses least; arrows leaving one side of a box are ordered the same way, so the port
@@ -457,12 +562,19 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
 
   // Each state off the happy path keeps one arrow in, drawn faintly when nothing else is, so no state floats
   // loose: from the last state on the path that leads to it (the shortest), else from the nearest state, else its birth.
-  for (const kind of kinds) {
+  // A state whose arrows from the path all go round the far side (Suspended) is tied by a short one instead,
+  // from a state that's tied itself, so it doesn't hang off a loop round the whole drawing, or float.
+  const tied = new Set(spine);
+  for (const kind of [...kinds].sort((p, q) => col[p] - col[q] || Math.abs(lane[p]) - Math.abs(lane[q]))) {
     if (spine.includes(kind)) continue;
     const into = edges.filter((edge) => edge.to === kind && !edge.stay);
     const pick = (list: Edge[]) => list.sort((p, q) => p.len - q.len)[0];
-    const stem = pick(into.filter((edge) => edge.from !== "start" && spine.includes(edge.from))) ?? pick(into.filter((edge) => edge.from !== "start")) ?? into[0];
-    if (stem) stem.stem = true;
+    const fromPath = into.filter((edge) => edge.from !== "start" && spine.includes(edge.from));
+    const short = into.some((edge) => edge.how === "round") ? pick(into.filter((edge) => edge.how !== "round" && tied.has(edge.from))) : undefined;
+    const stem = pick(fromPath.filter((edge) => edge.how !== "round")) ?? short ?? pick(fromPath) ?? pick(into.filter((edge) => edge.from !== "start")) ?? into[0];
+    if (!stem) continue;
+    stem.stem = true;
+    if (tied.has(stem.from)) tied.add(kind);
   }
 
   if (vertical) {
@@ -799,7 +911,7 @@ export function placeDoors(lay: Layout, kind: string, specs: DoorSpec[]): Record
       // door, box or arrow wins, so a door never sits on a line that isn't its own.
       const poly = edge.poly;
       const first = Math.hypot(poly[1].x - poly[0].x, poly[1].y - poly[0].y);
-      const turns = edge.how === "elbow" || edge.how === "channel";
+      const turns = edge.how === "elbow" || edge.how === "channel" || edge.how === "round";
       const run = turns && poly.length > 2 ? Math.hypot(poly[2].x - poly[1].x, poly[2].y - poly[1].y) : 0;
       const want = turns ? first + Math.min(run / 2, 16 + w / 2) : edge.len / 2;
       const spots: { at: Pt; cost: number }[] = [];
