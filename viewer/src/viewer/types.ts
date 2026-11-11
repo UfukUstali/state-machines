@@ -54,7 +54,8 @@ export type RowSummary = {
   id: string;
   createdAt: number;
   fields: Record<string, string | number | boolean | null>;
-  states: Record<string, { kind: string; timers: Timer[]; since?: number }>;
+  /** `name`: a name-like string in the state's data, for a row whose name lives in its state. */
+  states: Record<string, { kind: string; timers: Timer[]; since?: number; name?: string }>;
 };
 export type Rows = { rows: RowSummary[]; more: boolean; capped: boolean };
 export type RowView = {

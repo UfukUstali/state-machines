@@ -29,6 +29,7 @@ jobs:
         run: |
           npm ci
           npm run build
+          npm run build:viewer
       - name: Test
         run: |
           npm run typecheck

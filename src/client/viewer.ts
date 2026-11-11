@@ -71,7 +71,8 @@ export type ViewerRowSummary = {
   id: string;
   createdAt: number;
   fields: Record<string, Value>;
-  states: Record<string, { kind: string; timers: { event: string; dueAt: number }[]; since?: number }>;
+  /** `name`: a name-like string in the state's data (an entry whose name lives in its state), for a list to call the row by. */
+  states: Record<string, { kind: string; timers: { event: string; dueAt: number }[]; since?: number; name?: string }>;
 };
 /** `more`: there are more rows than it returned. `capped`: without an index it stopped scanning, so rows may be missing. */
 export type ViewerRows = { rows: ViewerRowSummary[]; more: boolean; capped: boolean };
@@ -113,6 +114,7 @@ const PER_STATE = 500; // counted per state, with an index
 const SCAN = 2000; // rows read without one
 const HISTORY = 50;
 const TEXT = 200; // a string field in a list is cut here
+const NAME_FIELDS = ["name", "title", "label", "displayName", "email", "username", "slug", "subject", "key"]; // as the viewer's words.ts
 const clamp = (value: number | undefined, fallback: number, max: number) => Math.max(1, Math.min(max, Math.floor(value ?? fallback) || fallback));
 const refuse = (code: string, message: string): never => {
   throw new ConvexError({ code, message });
@@ -187,6 +189,15 @@ export function makeViewer<DM extends GenericDataModel>({ tables, owned, runs, r
     }
     return fields;
   }
+  // A name-like string in a state's data, as the viewer's own `nameIn` finds one: a row whose name lives
+  // in its state (set while it's a draft, say) is still called by it in a list, not by a row it names.
+  function stateName(state: Loose | undefined) {
+    if (!state) return undefined;
+    for (const field of NAME_FIELDS) if (typeof state[field] === "string" && state[field]) return state[field] as string;
+    for (const [field, value] of Object.entries(state))
+      if (/(name|title)$/i.test(field) && !/file|path|url/i.test(field) && typeof value === "string" && value) return value;
+    return undefined;
+  }
   // When the row entered its state: its newest step that moved it, if that's among its last few facts.
   async function since(ctx: ReadCtx, run: ViewerRun, id: string, kind: string) {
     const { page } = await run.history(ctx, id, 8);
@@ -196,10 +207,12 @@ export function makeViewer<DM extends GenericDataModel>({ tables, owned, runs, r
   async function summary(ctx: ReadCtx, table: string, doc: Loose): Promise<ViewerRowSummary> {
     const states: ViewerRowSummary["states"] = {};
     for (const run of runsOn(table)) {
-      const kind = String((doc[run.field] as Loose | undefined)?.kind);
+      const state = doc[run.field] as Loose | undefined;
+      const kind = String(state?.kind);
+      const name = stateName(state);
       const timers = ((run.timers && (doc[run.timers] as { event: string; dueAt: number }[])) || []).map(({ event, dueAt }) => ({ event, dueAt }));
       const at = await since(ctx, run, doc._id as string, kind);
-      states[run.name] = { kind, timers, ...(at === undefined ? {} : { since: at }) };
+      states[run.name] = { kind, timers, ...(at === undefined ? {} : { since: at }), ...(name === undefined ? {} : { name: name.length > TEXT ? `${name.slice(0, TEXT)}…` : name }) };
     }
     return { table, id: doc._id as string, createdAt: doc._creationTime as number, fields: plain(table, doc), states };
   }

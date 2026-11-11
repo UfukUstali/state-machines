@@ -24,7 +24,7 @@
     "dev:build": "chokidar 'tsconfig*.json' 'src/**/*.ts' -i '**/*.test.ts' -c 'npm run build:codegen' --initial",
     "predev": "convex init && npm run build:codegen",
     "build": "tsc --project ./tsconfig.build.json",
-    "build:viewer": "npm --prefix viewer run build:lib",
+    "build:viewer": "node viewer/scripts/build-lib.mjs",
     "build:codegen": "npx convex codegen --component-dir ./src/component && npm run build",
     "build:clean": "rm -rf dist *.tsbuildinfo && npm run build:codegen",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/eslint && npm run typecheck --workspaces",

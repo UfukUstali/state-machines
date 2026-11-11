@@ -47,7 +47,13 @@ const link = {
 };
 function parse(hash: string): Route {
   const [path, query = ""] = hash.replace(/^#\/?/, "").split("?");
-  const parts = path.split("/").map(decodeURIComponent);
+  // A garbled link (a stray "%") is the home page, not an error that takes the app's page down with it.
+  let parts: string[];
+  try {
+    parts = path.split("/").map(decodeURIComponent);
+  } catch {
+    return { page: "home" };
+  }
   if (parts[0] === "r" && parts[1] && parts[2]) return { page: "row", table: parts[1], id: parts[2] };
   if (parts[0] === "t" && parts[1]) {
     const picked = new URLSearchParams(query).get("s");
@@ -88,7 +94,8 @@ export function MachinesViewer({ client, functions: given, config }: ViewerProps
 function useStable(functions: ViewerFunctions): ViewerFunctions {
   const { overview, counts, rows, row, send, create } = functions;
   const key = [overview, counts, rows, row, send, create].map((ref) => (ref ? getFunctionName(ref) : "")).join("|");
-  return useMemo(() => ({ overview, counts, rows, row, send, create }), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Keyed on the names alone, on purpose: the references themselves change every render.
+  return useMemo(() => ({ overview, counts, rows, row, send, create }), [key]);
 }
 
 function Pages({ functions, config }: Omit<ViewerProps, "client">) {
@@ -108,7 +115,12 @@ function Pages({ functions, config }: Omit<ViewerProps, "client">) {
     );
   // Sending needs both: the backend says this caller may, and the page was given the functions.
   const ctx: Ctx = { overview, functions, config, canSend: overview.send && !!functions.send };
-  if (route.page === "type" && overview.tables.some((table) => table.table === route.table)) return <TypePage ctx={ctx} table={route.table} picked={route.state} />;
+  if (route.page === "type" && overview.tables.some((table) => table.table === route.table)) {
+    // A stale link (a machine or state that's since been renamed) shows the type, not a query that throws.
+    const picked = route.state;
+    const known = picked && overview.machines.some((m) => m.name === picked.machine && m.table === route.table && m.states.some((state) => state.kind === picked.kind));
+    return <TypePage ctx={ctx} table={route.table} picked={known ? picked : undefined} />;
+  }
   if (route.page === "row" && overview.tables.some((table) => table.table === route.table)) return <RowPage ctx={ctx} table={route.table} id={route.id} />;
   return <Home ctx={ctx} />;
 }
@@ -167,6 +179,9 @@ function namer(ctx: Ctx, found: Map<string, RowSummary>) {
     labelOf(row, ctx.config, () => {
       const own = state && nameIn(Object.fromEntries(Object.entries(state).filter(([field]) => field !== "kind")));
       if (own) return own;
+      // A list has no state data, but the backend sends a name it found there.
+      const listed = Object.values(row.states).find((each) => each.name)?.name;
+      if (listed) return listed;
       for (const ref of borrowsFrom(ctx, row)) {
         const hit = found.get(ref.id);
         const name = hit && labelOf(hit, ctx.config);
