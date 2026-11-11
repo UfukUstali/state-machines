@@ -115,4 +115,5 @@ export type ViewerConfig = {
   >;
 };
 export type ViewerSettings = { detail: "quiet" | "detailed"; direction: "horizontal" | "vertical"; theme: "system" | "dark" | "light"; side: number };
-export type ViewerProps = { client: ConvexReactClient; functions: ViewerFunctions; config?: ViewerConfig };
+/** `client`: left out, the viewer uses the app's own ConvexProvider. */
+export type ViewerProps = { client?: ConvexReactClient; functions: ViewerFunctions; config?: ViewerConfig };

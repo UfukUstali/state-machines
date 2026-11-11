@@ -224,6 +224,35 @@ export const version = defineMachine(schema, {
 
 They're optional, and the manifest carries them, so a page that draws the machines can show them. `stateDiagram` puts each state's beside it as a note, and `explainTransitions(manifest)` writes the transitions out in words, as Markdown for under the diagram. `missingDescriptions(machines.manifests)` lists whatever has none, and each example's `diagrams:check` fails on it, so a new rule arrives with its meaning. Events have none: their objects are payloads, where `description` would be a field. A guard's "why not" and a role's refusal stay as they are, as they answer a caller, not a reader.
 
+### 7. The viewer, in your own admin page
+
+The viewer draws every machine from its rules, with live counts on each state, the rows in a state, and one row's state, history, parent and children. It ships in the package as a React component. Wrap the catalog's `machines.viewer(...)` handlers in queries of your own, with your app's own admin check as `read` (every query answers null when it says no), and leave out `send` for a read-only page:
+
+```ts
+// convex/viewer.ts
+import { viewerArgs } from "@convex-dev/state-machines";
+const viewer = machines.viewer({ read: async (ctx) => await isAdmin(ctx) });
+export const overview = query({ args: viewerArgs.overview, handler: viewer.overview });
+export const counts = query({ args: viewerArgs.counts, handler: viewer.counts });
+export const rows = query({ args: viewerArgs.rows, handler: viewer.rows });
+export const row = query({ args: viewerArgs.row, handler: viewer.row });
+```
+
+```tsx
+// The admin page. React is a peer dependency, like convex.
+import { MachinesViewer } from "@convex-dev/state-machines/viewer";
+import "@convex-dev/state-machines/viewer.css";
+
+<MachinesViewer functions={api.viewer} config={{ settings: { theme: "dark" } }} />
+```
+
+- It uses the app's own `ConvexProvider` (or a `client` you pass), so the queries run as whoever's signed in.
+- It routes by the URL's hash (`#/`, `#/t/<table>`, `#/r/<table>/<id>`), and only the hash: the page that hosts it keeps its path and query, and the app's router never sees the viewer's moves.
+- It sizes to its container, and its styles are all under `.mv`. Set `--mv-top` on it or a parent to the height of the app's own sticky header, so its bar and side panel stop below it.
+- `config.settings.theme` starts it in the app's theme (`"system"`, `"dark"` or `"light"`). The person can still change it in its settings, which are kept in localStorage.
+
+`viewer/` in this repo is its dev app, and `npm run build:viewer` builds it into `dist/viewer`.
+
 ## Using it in an existing app
 
 You can move one lifecycle at a time: an order, a build, a booking. Each one does mean reshaping the table it lives on, and changing the code that writes to it. Your other tables stay as they are, even one that already has a `state` union you'll move over later (see "State fields that aren't machines yet" below).

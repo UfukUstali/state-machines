@@ -6,7 +6,8 @@
     "dev": "vite --port 5191 --strictPort",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:lib": "vite build --config vite.lib.config.ts && tsc -p tsconfig.lib.json && node scripts/lib-dts.mjs"
   },
   "dependencies": {
     "convex": "1.46.0",

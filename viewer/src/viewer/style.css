@@ -17,7 +17,9 @@
   --shadow: 0 8px 28px rgba(40, 30, 20, 0.12), 0 1px 3px rgba(40, 30, 20, 0.08);
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
-  min-height: 100vh;
+  /* It sizes to its container. Inside an app's page, set --mv-top on it or a parent: how far down
+     the window its sticky bar and side panel stop (under the app's own header). --mv-height is the
+     height they have, the window's by default. */
   background: var(--bg);
   color: var(--text);
   font: 13px/1.45 var(--sans);
@@ -68,7 +70,7 @@
 .mv-icon { flex: none; display: inline-block; vertical-align: -2px; overflow: visible; }
 
 /* ---------- the bar ---------- */
-.mv-bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 22px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+.mv-bar { position: sticky; top: var(--mv-top, 0px); z-index: 20; display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 22px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
 .mv-bar-space { flex: 1; }
 .mv-crumb { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .mv-crumb .mv-icon { color: var(--faint); }
@@ -86,7 +88,7 @@
 .mv-page { display: grid; gap: 18px; padding: 22px 24px 48px; }
 .mv-page.split { grid-template-columns: minmax(0, 1fr) 12px var(--side, 288px); column-gap: 3px; align-items: start; }
 /* The divider: a thin line on hover, focus or while dragging, and a resize cursor. Sticky, so it's there wherever the page is scrolled. */
-.mv-divider { position: sticky; top: 72px; align-self: start; height: calc(100vh - 96px); cursor: col-resize; touch-action: none; outline: none; }
+.mv-divider { position: sticky; top: calc(var(--mv-top, 0px) + 72px); align-self: start; height: calc(var(--mv-height, 100vh) - var(--mv-top, 0px) - 96px); cursor: col-resize; touch-action: none; outline: none; }
 .mv-divider::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; transform: translateX(-50%); background: var(--line2); border-radius: 1px; opacity: 0; transition: opacity 0.15s, width 0.15s; }
 .mv-divider:hover::after, .mv-divider:focus-visible::after, .mv-divider.on::after { opacity: 1; }
 .mv-divider:focus-visible::after, .mv-divider.on::after { width: 2px; background: var(--muted); }
@@ -291,7 +293,7 @@
 .mv-newrow { position: absolute; top: 36px; right: 0; z-index: 30; }
 
 /* ---------- the side: rows, fields, history ---------- */
-.mv-side { position: sticky; top: 72px; max-height: calc(100vh - 96px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 12px; }
+.mv-side { position: sticky; top: calc(var(--mv-top, 0px) + 72px); max-height: calc(var(--mv-height, 100vh) - var(--mv-top, 0px) - 96px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 12px; }
 .mv-side-head { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 8px; margin-bottom: 4px; }
 .mv-side-head { gap: 8px; }
 .mv-side-head h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; font-size: 14px; font-weight: 600; color: var(--ink); min-width: 0; }
@@ -352,7 +354,7 @@
 .mv-trail.before { stroke: var(--faint); stroke-width: 1.4; stroke-opacity: 0.8; stroke-dasharray: 3 5; stroke-dashoffset: 0; animation: mv-fade 0.4s both; pointer-events: stroke; }
 
 /* The row page's side: its fields, then its history, each its own panel. */
-.mv-sides { position: sticky; top: 72px; display: grid; gap: 14px; max-height: calc(100vh - 96px); overflow: auto; }
+.mv-sides { position: sticky; top: calc(var(--mv-top, 0px) + 72px); display: grid; gap: 14px; max-height: calc(var(--mv-height, 100vh) - var(--mv-top, 0px) - 96px); overflow: auto; }
 .mv-side-part { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
 .mv-side-part .mv-fields { padding: 2px 6px; margin: 0; border: 0; gap: 7px; }
 .mv-side-part .mv-fields > div { display: grid; grid-template-columns: minmax(64px, 38%) minmax(0, 1fr); gap: 12px; align-items: baseline; justify-content: stretch; }

@@ -24,6 +24,7 @@
     "dev:build": "chokidar 'tsconfig*.json' 'src/**/*.ts' -i '**/*.test.ts' -c 'npm run build:codegen' --initial",
     "predev": "convex init && npm run build:codegen",
     "build": "tsc --project ./tsconfig.build.json",
+    "build:viewer": "npm --prefix viewer run build:lib",
     "build:codegen": "npx convex codegen --component-dir ./src/component && npm run build",
     "build:clean": "rm -rf dist *.tsbuildinfo && npm run build:codegen",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/eslint && npm run typecheck --workspaces",
@@ -31,12 +32,13 @@
     "test": "vitest run",
     "test:watch": "vitest --clearScreen false",
     "diagrams": "npm run diagrams --workspaces",
-    "check": "npm run build && npm run typecheck && npm run lint && npm test && npm run diagrams:check --workspaces && npm run check:probes -w examples/coordination",
+    "check": "npm run build && npm run build:viewer && npm run typecheck && npm run lint && npm test && npm run diagrams:check --workspaces && npm run check:probes -w examples/coordination",
     "prepare": "npm run build",
     "preversion": "npm ci && npm run build:clean && npm run check",
     "alpha": "npm version prerelease --preid alpha && npm publish --tag alpha && git push --follow-tags",
     "release": "npm version patch && npm publish && git push --follow-tags",
-    "version": "(npm whoami || npm login) && vim -c 'normal o' -c 'normal o## '$npm_package_version CHANGELOG.md && prettier -w CHANGELOG.md && git add CHANGELOG.md"
+    "version": "(npm whoami || npm login) && vim -c 'normal o' -c 'normal o## '$npm_package_version CHANGELOG.md && prettier -w CHANGELOG.md && git add CHANGELOG.md",
+    "prepack": "npm run build:viewer"
   },
   "files": [
     "dist",
@@ -55,6 +57,11 @@
       "types": "./dist/client/index.d.ts",
       "default": "./dist/client/index.js"
     },
+    "./viewer": {
+      "types": "./dist/viewer/index.d.ts",
+      "default": "./dist/viewer/index.js"
+    },
+    "./viewer.css": "./dist/viewer/viewer.css",
     "./test": "./src/test.ts",
     "./eslint": "./src/eslint/index.js",
     "./_generated/component.js": {
@@ -73,7 +80,13 @@
     }
   },
   "peerDependencies": {
-    "convex": "^1.46.0"
+    "convex": "^1.46.0",
+    "react": "^18.3.0 || ^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   },
   "dependencies": {
     "convex-helpers": "0.1.128"

@@ -13,6 +13,18 @@
 //   #/                      the entity types, each with its machines and a count on every state
 //   #/t/<table>?s=<m>.<k>   one type: its machines large, and the rows in a state
 //   #/r/<table>/<id>        one row: its token, its doors, its history, its parent and children
+//
+// Inside an app's own page (`@convex-dev/state-machines/viewer`, with `viewer.css` imported once):
+// - Routing is the hash, and only the hash: the app's router keeps the path and query, so the page
+//   that hosts the viewer (say /admin/machines) stays that page while the viewer moves between its
+//   own three. Its links are plain `#/...` anchors, which path-based routers leave alone. A host
+//   that already uses the hash for something else can't host it.
+// - `client` is optional: left out, it uses the ConvexProvider the app already has (and its auth).
+// - It sizes to its container, not the window. Its styles are all under `.mv`, and two variables
+//   fit it under an app's own header: `--mv-top` (how far down the window its sticky bar and side
+//   panel stop, default 0) and `--mv-height` (the height they have, default 100vh).
+// - Its theme is its own setting ("system" by default). An app with one fixed theme passes it as
+//   `config.settings.theme`, so the viewer starts in it; a person's own pick still wins.
 import { ConvexProvider, useMutation, useQueries, useQuery } from "convex/react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Countdown, Info, Spinner, useNow } from "./bits";
@@ -56,13 +68,13 @@ function useRoute() {
 type Ctx = { overview: Overview; functions: ViewerFunctions; config?: ViewerConfig; canSend: boolean };
 
 export function MachinesViewer({ client, functions, config }: ViewerProps) {
-  return (
-    <ConvexProvider client={client}>
-      <WithSettings defaults={config?.settings}>
-        <Pages functions={functions} config={config} />
-      </WithSettings>
-    </ConvexProvider>
+  const pages = (
+    <WithSettings defaults={config?.settings}>
+      <Pages functions={functions} config={config} />
+    </WithSettings>
   );
+  // Without a client, the app's own provider (and its signed-in auth) answers the queries.
+  return client ? <ConvexProvider client={client}>{pages}</ConvexProvider> : pages;
 }
 
 function Pages({ functions, config }: Omit<ViewerProps, "client">) {
@@ -73,7 +85,7 @@ function Pages({ functions, config }: Omit<ViewerProps, "client">) {
     return (
       <div className="mv-empty">
         <Icon name="lock" size={20} />
-        <p>The viewer is off for this deployment.</p>
+        <p>The viewer is off for this deployment, or for you.</p>
         <Info side="right">
           <p>The app's viewer functions answered nothing: its own check said no. In the example that's the deployment's environment:</p>
           <code>npx convex env set MACHINES_VIEWER 1</code>

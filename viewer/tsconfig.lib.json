@@ -1,0 +1,13 @@
+{
+  // The viewer's declarations for the package (dist/viewer/*.d.ts). vite.lib.config.ts builds its JS.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rootDir": "src/viewer",
+    "outDir": "../dist/viewer"
+  },
+  "include": ["src/viewer"],
+  "exclude": ["src/**/*.test.ts"]
+}
