@@ -1,8 +1,13 @@
 // Lays a machine out from its manifest alone, the same way every time: the
 // happy path runs left to right along the middle, states that go wrong or
 // end early drop below it, detours that come back sit above, and loops arc
-// back over the top. No layout engine: columns and lanes are worked out from
-// the rules, so two machines with the same shape draw the same.
+// back over the top (or under, if that tangles much less). No layout engine:
+// columns and lanes are worked out from the rules, so two machines with the
+// same shape draw the same. Then it's made as untangled as it can be: states
+// on one side of a column take the lanes in whichever order crosses least,
+// every arrow gets a track of its own (nudge), and doors sit where no other
+// arrow runs. tangles.ts counts what's left; layout.test.ts keeps it from
+// growing.
 //
 // Vertical is the same plan turned: the happy path runs top to bottom, so time
 // flows down, and lanes sit beside it (going wrong to the right, detours to the
@@ -11,6 +16,7 @@
 // swapped to x and y at the end. Text is drawn upright on the boxes, so nothing
 // is rotated.
 import type { Manifest } from "./types";
+import { cross, hitsRect, inset, tangles } from "./tangles";
 import { human, unhappy } from "./words";
 
 export type Pt = { x: number; y: number };
@@ -64,8 +70,67 @@ const LANE_GAP_V = 104;
 
 const unique = <T>(items: T[]) => [...new Set(items)];
 
-/** The happy path, and each state's column and lane. `path` overrides the happy path, as the app's config may. */
-export function plan(m: Manifest, path?: string[]) {
+export type Plan = ReturnType<typeof firstPlan> & { over: "top" | "bottom" };
+const plans = new WeakMap<Manifest, Map<string, Plan>>();
+
+/**
+ * The happy path, and each state's column and lane. `path` overrides the happy path, as the app's config may.
+ *
+ * The first plan puts each state on its side of the path in the order the rules declare them. Then the
+ * order that tangles least is chosen: the states off the path in one column and on one side swap lanes,
+ * and the arcs along the path go over it or under it, whichever crosses and overlaps the fewest arrows,
+ * both ways round. Over is kept unless under is clearly better. It's worked out once per machine, so a
+ * row's page, its type's page and its thumbnail all draw it the same.
+ */
+export function plan(m: Manifest, path?: string[]): Plan {
+  const key = JSON.stringify(path ?? null);
+  const hit = plans.get(m)?.get(key);
+  if (hit) return hit;
+  const made = arrange(m, path);
+  if (!plans.has(m)) plans.set(m, new Map());
+  plans.get(m)!.set(key, made);
+  return made;
+}
+
+function arrange(m: Manifest, path?: string[]): Plan {
+  const first = { ...firstPlan(m, path), over: "top" as const };
+  const score = (candidate: Plan) =>
+    (["horizontal", "vertical"] as const).reduce((sum, dir) => {
+      const knotted = tangles(compute(m, {}, path, dir, candidate, true));
+      return sum + knotted.crossings * 10 + knotted.throughBoxes * 30 + knotted.overlaps * 6 + knotted.tight * 2;
+    }, 0);
+  // The states that may trade lanes: off the path, in one column, on one side of it.
+  const groups = new Map<string, string[]>();
+  for (const kind of first.kinds) if (first.lane[kind] !== 0) groups.set(`${first.col[kind]}|${Math.sign(first.lane[kind])}`, [...(groups.get(`${first.col[kind]}|${Math.sign(first.lane[kind])}`) ?? []), kind]);
+  const movable = [...groups.values()].filter((kinds) => kinds.length > 1);
+  let best: Plan = first;
+  let low = score(first);
+  for (const over of ["top", "bottom"] as const) {
+    // Under the path has to be clearly better: it's where things go wrong.
+    let current: Plan = { ...best, over };
+    let value = over === best.over ? low : score(current) + 15;
+    for (let sweep = 0; sweep < 2; sweep++) {
+      let changed = false;
+      for (const kinds of movable) {
+        const lanes = kinds.map((kind) => current.lane[kind]).sort((p, q) => Math.abs(p) - Math.abs(q));
+        const orders = kinds.length <= 4 ? permutations(kinds) : [kinds, ...kinds.slice(1).map((_, i) => kinds.map((kind, j) => kinds[j === i ? i + 1 : j === i + 1 ? i : j]))];
+        for (const order of orders) {
+          const lane = { ...current.lane };
+          order.forEach((kind, index) => (lane[kind] = lanes[index]));
+          if (order.every((kind) => lane[kind] === current.lane[kind])) continue;
+          const candidate = { ...current, lane };
+          const tried = score(candidate) + (over === "bottom" ? 15 : 0);
+          if (tried < value - 1e-9) [current, value, changed] = [candidate, tried, true];
+        }
+      }
+      if (!changed) break;
+    }
+    if (value < low - 1e-9) [best, low] = [current, value];
+  }
+  return best;
+}
+
+function firstPlan(m: Manifest, path?: string[]) {
   const kinds = m.states.map((state) => state.kind);
   const final = new Set(m.states.filter((state) => state.final).map((state) => state.kind));
   const succ: Record<string, string[]> = Object.fromEntries(kinds.map((kind) => [kind, []]));
@@ -149,8 +214,9 @@ type Raw = { id: string; from: string; to: string; events: string[]; s: Side; t:
 
 // From here on, in the main/cross terms above: `x` is along the path and `y` across it. Horizontal, those
 // are the page's x and y. Vertical, they're swapped at the end.
-function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Direction): Layout {
-  const { kinds, final, spine, col, lane, starts } = plan(m, path);
+/** `given`: a plan to try instead of the machine's own. `rough`: without tracks, to weigh plans quickly. */
+function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Direction, given?: Plan, rough = false): Layout {
+  const { kinds, final, spine, col, lane, starts, over } = given ?? plan(m, path);
   const vertical = dir === "vertical";
   const w = widthOf(m);
   const gap = vertical ? RANK_GAP_V : GAP;
@@ -217,11 +283,14 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
     };
     if (dl === 0) {
       if (dc > 0 && !between(a.lane)) return { s: "right", t: "left", how: "straight", back: false };
-      const side = a.lane > 0 ? "bottom" : "top";
+      const side = a.lane > 0 ? "bottom" : a.lane < 0 ? "top" : over;
       return { s: side, t: side, how: "arc", back: dc < 0 };
     }
     const s = dl > 0 ? "bottom" : "top";
-    if (dc === 0) return { s, t: dl > 0 ? "top" : "bottom", how: "straight", back: false };
+    // Straight down (or up) the column, unless a state is in the way: then around it, through the gap beside the column.
+    let inWay = false;
+    for (let l = Math.min(a.lane, b.lane) + 1; l < Math.max(a.lane, b.lane); l++) inWay ||= at(a.col, l);
+    if (dc === 0) return { s, t: dl > 0 ? "top" : "bottom", how: inWay ? "channel" : "straight", back: false };
     // Down (or up) the source's column and straight into the target's side, if nothing is in the way...
     let blocked = between(b.lane) || at(a.col, b.lane);
     for (let l = Math.min(a.lane, b.lane) + 1; l < Math.max(a.lane, b.lane); l++) blocked ||= at(a.col, l);
@@ -288,9 +357,12 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
       }
       continue;
     }
-    // Along a top or bottom: left to right by where the other end is. Of two that go the same way, the deeper turns first.
-    // A bus takes one place, where its nearest member would.
-    const depth = (item: End) => Math.abs(item.other.lane - box.lane) * Math.sign(item.other.cx - box.cx || 1);
+    // Along a top or bottom: those that turn left, then those that go straight on, then those that turn
+    // right. Of two that turn the same way, the one that turns nearer the box is nearer the way it turns,
+    // so neither crosses the other: an arc nested over another has its ends outside the other's. A bus
+    // takes one place, where its nearest member would. (The tracks pass may still reorder them.)
+    const way = (item: End) => Math.sign(item.other.cx - box.cx);
+    const reach = (item: End) => (item.raw.how === "arc" ? Math.min(78, 28 + 11 * Math.abs(item.other.col - box.col)) : item.raw.how === "straight" ? Infinity : Math.abs(item.other.cy - box.cy));
     const slots: End[][] = [];
     for (const item of list) {
       const slot = item.bus ? slots.find((other) => other[0].bus === item.bus) : undefined;
@@ -298,7 +370,12 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
       else slots.push([item]);
     }
     const lead = (slot: End[]) => slot.reduce((best, item) => (Math.abs(item.other.cx - box.cx) < Math.abs(best.other.cx - box.cx) ? item : best));
-    slots.sort((p, q) => lead(p).other.cx - lead(q).other.cx || depth(lead(q)) - depth(lead(p)));
+    slots.sort((p, q) => {
+      const [a, b] = [lead(p), lead(q)];
+      if (way(a) !== way(b)) return way(a) - way(b);
+      // Equal reach (two arcs between the same states): by name, mirrored at the other end, so they nest.
+      return (way(a) || 1) * (reach(b) - reach(a)) || (a.raw.id < b.raw.id ? -1 : 1) * (way(a) < 0 ? -1 : 1);
+    });
     const step = Math.min(18, (box.w * 0.7) / slots.length);
     slots.forEach((slot, index) => slot.forEach((item) => offset.set(`${item.raw.id}|${item.end}`, (index - (slots.length - 1) / 2) * step)));
   }
@@ -317,8 +394,12 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
     const p1 = port(b, raw.t, offset.get(`${raw.id}|t`) ?? 0);
     if (raw.how === "arc") {
       const up = raw.s === "top" ? -1 : 1;
-      const lift = up * Math.min(104, 38 + 15 * Math.abs(b.col - a.col));
-      add(raw.id, raw.from, raw.to, raw.events, raw.s, cubic(p0, { x: p0.x, y: p0.y + lift }, { x: p1.x, y: p1.y + lift }, p1), "arc");
+      // How high its top is: the curve's controls are a third higher again, so its top touches its frame.
+      const lift = up * Math.min(78, 28 + 11 * Math.abs(b.col - a.col));
+      // Drawn as a curve on its frame (up, across, down), which is laid out like any other arrow first.
+      // Its top is level, past the further of its ends (the token's box is taller).
+      const top = up < 0 ? Math.min(p0.y, p1.y) + lift : Math.max(p0.y, p1.y) + lift;
+      add(raw.id, raw.from, raw.to, raw.events, raw.s, lines([p0, { x: p0.x, y: top }, { x: p1.x, y: top }, p1]), "arc");
     } else if (raw.how === "elbow") add(raw.id, raw.from, raw.to, raw.events, raw.s, lines([p0, { x: p0.x, y: p1.y }, p1]), "elbow");
     else if (raw.how === "channel") {
       const down = b.lane > a.lane;
@@ -360,6 +441,20 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
     add(`start>${kind}`, "start", kind, events, "right", box.lane === 0 && box.col === 0 ? lines([{ x: start.x + 5, y: start.y }, to]) : lines([{ x: start.x, y: start.y + 5 * Math.sign(box.cy - start.y) }, { x: start.x, y: box.cy }, to]));
   }
 
+  // Arrows that would run along one line, or too close beside each other, get a track each, in the
+  // order that crosses least; arrows leaving one side of a box are ordered the same way, so the port
+  // nearest a turn is the arrow that turns there. An arc takes part by its frame: its ends and its
+  // height, so arcs over one another nest.
+  const fixed = (edge: Edge) => edge.stay || edge.from === "start" || (edge.how === "straight" && edge.side === "right");
+  if (!rough) nudge(edges, boxes, fixed);
+  for (const edge of edges) {
+    if (edge.how !== "arc") continue;
+    const [p0, c1, c2, p1] = edge.poly;
+    Object.assign(edge, cubic(p0, { x: c1.x, y: p0.y + ((c1.y - p0.y) * 4) / 3 }, { x: c2.x, y: p1.y + ((c2.y - p1.y) * 4) / 3 }, p1));
+    edge.len = length(edge.poly);
+    edge.head = head(edge.poly);
+  }
+
   // Each state off the happy path keeps one arrow in, drawn faintly when nothing else is, so no state floats
   // loose: from the last state on the path that leads to it (the shortest), else from the nearest state, else its birth.
   for (const kind of kinds) {
@@ -393,6 +488,215 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
   const ys = [start.y, ...Object.values(boxes).flatMap((box) => [box.y, box.y + box.h]), ...edges.flatMap((edge) => edge.poly.map((p) => p.y))];
   const [x0, x1, y0, y1] = [Math.min(...xs) - padX, Math.max(...xs) + padX, Math.min(...ys) - padY, Math.max(...ys) + padY];
   return { dir, boxes, kinds, edges, byId: Object.fromEntries(edges.map((edge) => [edge.id, edge])), start, spine, x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+// ------------------------------------------------------------------ Tracks
+
+/** How far apart two arrows run side by side: far enough to tell apart, and to follow each. */
+const TRACK = 12;
+/** One straight run of an arrow: constant in `axis`, from `lo` to `hi` along the other. A run from a port is held to its side. */
+type Run = { edge: Edge; i: number; at: number; lo: number; hi: number; fixed: boolean; ports: { key: string; lo: number; hi: number }[] };
+
+/**
+ * Gives every run its own track. Runs of different arrows that would lie on one line, or closer than a
+ * track apart, form a group, as do the runs that leave one side of a box. Each group's runs are set a
+ * track apart, in whichever order crosses the fewest other arrows and runs behind the fewest boxes, so
+ * the port nearest a turn is the arrow that turns there, and two arrows never share a line unless they
+ * share a port (a bus, or a join, which is one line on purpose). Fixed arrows (the happy path, arcs,
+ * loops) hold still, and the others are set around them. Runs along the path first (an arc's top, a
+ * trunk), then across it (ports, drops), twice.
+ */
+function nudge(edges: Edge[], boxes: Record<string, Box>, fixed: (edge: Edge) => boolean) {
+  const movable = edges.filter((edge) => !fixed(edge));
+  // An arc's frame keeps its four points: it's turned back into a curve from them.
+  for (const edge of movable) if (edge.how !== "arc") edge.poly = simplify(edge.poly);
+  const list = Object.values(boxes);
+  const near = (p: Pt, q: Pt) => Math.abs(p.x - q.x) < 0.5 && Math.abs(p.y - q.y) < 0.5;
+  const sharePort = (a: Edge, b: Edge) => near(a.poly[0], b.poly[0]) || near(a.poly[a.poly.length - 1], b.poly[b.poly.length - 1]);
+  // Up to three rounds, until a round moves nothing: spreading one group can bring it near another.
+  let calm = 0;
+  for (const axis of ["y", "x", "y", "x", "y", "x"] as const) {
+    if (calm >= 2) break;
+    calm++;
+    const other = axis === "x" ? "y" : "x";
+    const runs: Run[] = [];
+    for (const edge of edges) {
+      if (edge.stay) continue;
+      const p = edge.poly;
+      for (let i = 0; i < p.length - 1; i++) {
+        const [a, b] = [p[i], p[i + 1]];
+        if (Math.abs(a[axis] - b[axis]) > 0.5 || Math.abs(a[other] - b[other]) < 0.5) continue;
+        const run: Run = { edge, i, at: a[axis], lo: Math.min(a[other], b[other]), hi: Math.max(a[other], b[other]), fixed: fixed(edge), ports: [] };
+        for (const [box, pt] of [[i === 0 ? boxes[edge.from] : undefined, a], [i === p.length - 2 ? boxes[edge.to] : undefined, b]] as const) {
+          if (!box) continue;
+          // Along a top or bottom, anywhere but the corners. Along a left or right, near the name's row.
+          // A short side (a box's end, vertical) uses all of it but its rounded corners.
+          const [lo, hi] = axis === "x" ? (box.w < 60 ? [box.x + 5, box.x + box.w - 5] : [box.x + 10, box.x + box.w - 10]) : [box.cy - 15, box.cy + 15];
+          const side = axis === "x" ? (pt.y < box.cy ? "top" : "bottom") : pt.x < box.cx ? "left" : "right";
+          run.ports.push({ key: `${box.kind}|${side}`, lo, hi });
+        }
+        runs.push(run);
+      }
+    }
+    // Runs that are one line on purpose (a bus's trunk, a join) move as one: a unit.
+    const unitOf = runs.map((_, index) => index);
+    const find = (parent: number[], i: number): number => (parent[i] === i ? i : (parent[i] = find(parent, parent[i])));
+    const overlap = (r: Run, s: Run) => Math.min(r.hi, s.hi) - Math.max(r.lo, s.lo);
+    for (let i = 0; i < runs.length; i++)
+      for (let j = i + 1; j < runs.length; j++)
+        if (Math.abs(runs[i].at - runs[j].at) < 0.5 && overlap(runs[i], runs[j]) > 0.5 && sharePort(runs[i].edge, runs[j].edge)) unitOf[find(unitOf, i)] = find(unitOf, j);
+    // Units that are too close, or leave one side of a box, are a group.
+    const groupOf = runs.map((_, index) => index);
+    for (let i = 0; i < runs.length; i++)
+      for (let j = i + 1; j < runs.length; j++) {
+        if (find(unitOf, i) === find(unitOf, j) || runs[i].edge === runs[j].edge) continue;
+        const close = Math.abs(runs[i].at - runs[j].at) < TRACK - 0.5 && overlap(runs[i], runs[j]) > 2;
+        const side = runs[i].ports.some((port) => runs[j].ports.some((mine) => mine.key === port.key));
+        if (close || side) groupOf[find(groupOf, find(unitOf, i))] = find(groupOf, find(unitOf, j));
+      }
+    const groups = new Map<number, Map<number, Run[]>>();
+    runs.forEach((run, index) => {
+      const units = groups.get(find(groupOf, find(unitOf, index))) ?? new Map<number, Run[]>();
+      units.set(find(unitOf, index), [...(units.get(find(unitOf, index)) ?? []), run]);
+      groups.set(find(groupOf, find(unitOf, index)), units);
+    });
+    for (const unitMap of groups.values()) {
+      const units = [...unitMap.values()].sort((p, q) => p[0].at - q[0].at);
+      if (units.length < 2 || units.every((unit) => unit.some((run) => run.fixed))) continue;
+      // A track apart, closer if the runs on one side of a box need it to fit. Arcs further: their curves
+      // lean in toward each other between their tops and their ends.
+      let step = units.some((unit) => unit.some((run) => run.edge.how === "arc")) ? TRACK * 2 : TRACK;
+      const sides = new Map<string, { n: number; room: number }>();
+      for (const unit of units)
+        for (const port of new Map(unit.flatMap((run) => run.ports.map((item) => [item.key, item] as const))).values()) {
+          const seen = sides.get(port.key) ?? { n: 0, room: port.hi - port.lo };
+          sides.set(port.key, { ...seen, n: seen.n + 1 });
+        }
+      for (const { n, room } of sides.values()) if (n > 1) step = Math.min(step, room / (n - 1));
+      const anchor = units.findIndex((unit) => unit.some((run) => run.fixed));
+      const centre = units.reduce((sum, unit) => sum + unit[0].at, 0) / units.length;
+      // Runs between boxes (not from a port) stay in the gap they run in: closer together if they must.
+      let gap: [number, number] = [-Infinity, Infinity];
+      if (!sides.size) {
+        const [from, to] = [Math.min(...units.flat().map((run) => run.lo)), Math.max(...units.flat().map((run) => run.hi))];
+        let inside = false;
+        for (const box of list) {
+          const [o0, o1] = other === "x" ? [box.x, box.x + box.w] : [box.y, box.y + box.h];
+          if (o1 <= from + 1 || o0 >= to - 1) continue;
+          const [b0, b1] = axis === "x" ? [box.x, box.x + box.w] : [box.y, box.y + box.h];
+          if (b1 <= centre) gap[0] = Math.max(gap[0], b1 + 10);
+          else if (b0 >= centre) gap[1] = Math.min(gap[1], b0 - 10);
+          else inside = true;
+        }
+        if (inside) gap = [-Infinity, Infinity];
+        else if (units.length > 1 && Number.isFinite(gap[1] - gap[0])) step = Math.max(5, Math.min(step, (gap[1] - gap[0]) / (units.length - 1)));
+      }
+      // What a move changes: each moving run and the runs either side of it. The rest stands still.
+      const changing = new Map<Edge, Set<number>>();
+      for (const unit of units)
+        for (const run of unit) {
+          if (run.fixed) continue;
+          const set = changing.get(run.edge) ?? new Set<number>();
+          for (const i of [run.i - 1, run.i, run.i + 1]) if (i >= 0 && i < run.edge.poly.length - 1) set.add(i);
+          changing.set(run.edge, set);
+        }
+      const still = edges.flatMap((edge) => edge.poly.slice(1).flatMap((p, i) => (changing.get(edge)?.has(i) ? [] : [{ edge, seg: [edge.poly[i], p] as [Pt, Pt] }])));
+      // Each changing run only meets what's near where it could go: the band the group's tracks span.
+      const span = (units.length + 1) * step + 40;
+      const band = [Math.min(...units.map((unit) => unit[0].at)) - span, Math.max(...units.map((unit) => unit[0].at)) + span];
+      const live = [...changing].flatMap(([edge, set]) =>
+        [...set].map((i) => {
+          const [a, b] = [edge.poly[i], edge.poly[i + 1]];
+          const box = { lo: Math.min(a[other], b[other]) - 1, hi: Math.max(a[other], b[other]) + 1, from: Math.min(band[0], a[axis], b[axis]), to: Math.max(band[1], a[axis], b[axis]) };
+          const meets = (seg: [Pt, Pt]) => Math.max(seg[0][other], seg[1][other]) >= box.lo && Math.min(seg[0][other], seg[1][other]) <= box.hi && Math.max(seg[0][axis], seg[1][axis]) >= box.from && Math.min(seg[0][axis], seg[1][axis]) <= box.to;
+          return { edge, i, still: still.filter((item) => item.edge !== edge && !sharePort(edge, item.edge) && meets(item.seg)), boxes: list.filter((item) => meets([{ x: item.x, y: item.y }, { x: item.x + item.w, y: item.y + item.h }])) };
+        }),
+      );
+      const place = (order: Run[][]) => {
+        let at: number[];
+        if (anchor >= 0) {
+          const k = order.indexOf(units[anchor]);
+          at = order.map((_, index) => units[anchor][0].at + (index - k) * step);
+        } else {
+          at = order.map((_, index) => centre + (index - (order.length - 1) / 2) * step);
+          // Slid as a whole to keep every port on its side.
+          let [lo, hi] = [gap[0] - at[0], gap[1] - at[at.length - 1]];
+          order.forEach((unit, index) => unit.forEach((run) => run.ports.forEach((port) => ([lo, hi] = [Math.max(lo, port.lo - at[index]), Math.min(hi, port.hi - at[index])]))));
+          const shift = lo <= hi ? Math.min(hi, Math.max(lo, 0)) : (lo + hi) / 2;
+          at = at.map((value) => value + shift);
+        }
+        return at;
+      };
+      const apply = (order: Run[][], at: number[]) =>
+        order.forEach((unit, index) =>
+          unit.forEach((run) => {
+            if (run.fixed) return;
+            run.edge.poly[run.i][axis] = at[index];
+            run.edge.poly[run.i + 1][axis] = at[index];
+          }),
+        );
+      const cost = (order: Run[][]) => {
+        const at = place(order);
+        apply(order, at);
+        let [crossings, through] = [0, 0];
+        live.forEach(({ edge, i, still: near, boxes: around }, index) => {
+          const seg: [Pt, Pt] = [edge.poly[i], edge.poly[i + 1]];
+          for (const other of near) if (cross(seg, other.seg)) crossings++;
+          for (const other of live.slice(index + 1)) if (other.edge !== edge && !sharePort(edge, other.edge) && cross(seg, [other.edge.poly[other.i], other.edge.poly[other.i + 1]])) crossings++;
+          for (const box of around) {
+            const own = box.kind === edge.from || box.kind === edge.to;
+            if (hitsRect(seg, inset({ l: box.x, t: box.y, r: box.x + box.w, b: box.y + box.h }, own ? 4 : 2))) through++;
+          }
+        });
+        return crossings * 10 + through * 100 + order.reduce((sum, unit, index) => sum + Math.abs(at[index] - unit[0].at), 0) * 0.02;
+      };
+      const orders = units.length <= 5 ? permutations(units) : [units, [...units].reverse()];
+      let best = units;
+      let low = Infinity;
+      for (const order of orders) {
+        const value = cost(order);
+        if (value < low - 1e-9) [best, low] = [order, value];
+      }
+      // A big group: from the best order, swap neighbours while that helps.
+      for (let improved = units.length > 5; improved; ) {
+        improved = false;
+        for (let i = 0; i + 1 < best.length; i++) {
+          const order = [...best];
+          [order[i], order[i + 1]] = [order[i + 1], order[i]];
+          const value = cost(order);
+          if (value < low - 1e-9) [best, low, improved] = [order, value, true];
+        }
+      }
+      const final = place(best);
+      if (best.some((unit, index) => unit.some((run) => !run.fixed && Math.abs(run.at - final[index]) > 0.5))) calm = 0;
+      apply(best, final);
+      for (const unit of units) for (const run of unit) run.at = run.edge.poly[run.i][axis];
+    }
+  }
+  for (const edge of movable) {
+    if (edge.how === "arc") continue;
+    Object.assign(edge, lines(edge.poly));
+    edge.len = length(edge.poly);
+    edge.head = head(edge.poly);
+  }
+}
+
+function permutations<T>(items: T[]): T[][] {
+  if (items.length <= 1) return [items];
+  return items.flatMap((item, index) => permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]));
+}
+
+/** A path without repeated points, or points in the middle of a straight run. */
+function simplify(poly: Pt[]) {
+  const out: Pt[] = [];
+  for (const p of poly) {
+    const q = { x: p.x, y: p.y };
+    if (out.length && Math.abs(out[out.length - 1].x - q.x) < 0.5 && Math.abs(out[out.length - 1].y - q.y) < 0.5) continue;
+    const [a, b] = [out[out.length - 2], out[out.length - 1]];
+    if (a && b && ((Math.abs(a.x - b.x) < 0.5 && Math.abs(b.x - q.x) < 0.5) || (Math.abs(a.y - b.y) < 0.5 && Math.abs(b.y - q.y) < 0.5))) out[out.length - 1] = q;
+    else out.push(q);
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ Paths
@@ -490,23 +794,41 @@ export function placeDoors(lay: Layout, kind: string, specs: DoorSpec[]): Record
       for (let tries = 0; tries < 6 && hits(at, w); tries++) at = { x: at.x, y: at.y + up * (DOOR_H + 6) };
       stayAt = { x: at.x + w / 2 + 6, y: at.y };
     } else {
+      // Where it would like to be: just past the turn on an arrow that turns, else halfway. Then the
+      // spots along its own arrow, nearest that first, and beside it; the one that covers no other
+      // door, box or arrow wins, so a door never sits on a line that isn't its own.
       const poly = edge.poly;
       const first = Math.hypot(poly[1].x - poly[0].x, poly[1].y - poly[0].y);
       const turns = edge.how === "elbow" || edge.how === "channel";
-      const run = turns ? Math.hypot(poly[2].x - poly[1].x, poly[2].y - poly[1].y) : 0;
-      let distance = turns ? first + Math.min(run / 2, 16 + w / 2) : edge.len / 2;
-      at = along(poly, distance);
-      // On a straight arrow there's nowhere along it to go, so the next door sits beside the first.
-      const beside = edge.how === "straight" || edge.how === "arc";
-      for (let tries = 0; tries < 8 && hits(at, w); tries++) {
-        // Under an arc's top, toward the lane it bridges. Beside a straight arrow, one above and one below in turn.
-        // Vertical, an arrow runs down: the next door sits below on an arc, and to either side of a straight one.
-        if (lay.dir === "vertical" && edge.how === "arc") at = { x: at.x, y: at.y + DOOR_H + 5 };
-        else if (lay.dir === "vertical" && beside) at = { x: at.x + (nth % 2 ? -1 : 1) * (w + 8) * Math.ceil((tries + 1) / 2), y: at.y };
-        else if (edge.how === "arc") at = { x: at.x, y: at.y + (edge.side === "top" ? 1 : -1) * (DOOR_H + 5) };
-        else if (beside) at = { x: at.x, y: at.y + (nth % 2 ? -1 : 1) * (DOOR_H + 5) * Math.ceil((tries + 1) / 2) };
-        else at = along(poly, (distance += w * 0.5 + 12));
+      const run = turns && poly.length > 2 ? Math.hypot(poly[2].x - poly[1].x, poly[2].y - poly[1].y) : 0;
+      const want = turns ? first + Math.min(run / 2, 16 + w / 2) : edge.len / 2;
+      const spots: { at: Pt; cost: number }[] = [];
+      for (let d = 0; d < edge.len; d += 8)
+        for (const sign of d ? [1, -1] : [1]) {
+          const distance = want + sign * d;
+          if (distance > 10 && distance < edge.len - 10) spots.push({ at: along(poly, distance), cost: d * 0.4 });
+        }
+      // A second door on a straight arrow or an arc may sit beside it: across it (vertical, to either
+      // side; horizontal, above and below), or toward the lane an arc bridges. A first is always on it.
+      const mid = along(poly, want);
+      for (let k = 1; k <= (nth ? 3 : 0); k++) {
+        if (edge.how === "arc") {
+          const inward = lay.dir === "vertical" ? { x: 0, y: 1 } : { x: 0, y: edge.side === "top" ? 1 : -1 };
+          spots.push({ at: { x: mid.x + inward.x * k * (DOOR_H + 5), y: mid.y + inward.y * k * (DOOR_H + 5) }, cost: 150 + 30 * k });
+        } else if (edge.how === "straight")
+          for (const sign of nth % 2 ? [-1, 1] : [1, -1])
+            spots.push({ at: lay.dir === "vertical" && edge.side !== "bottom" && edge.side !== "top" ? { x: mid.x + sign * (w + 8) * k, y: mid.y } : { x: mid.x, y: mid.y + sign * (DOOR_H + 5) * k }, cost: 150 + 30 * k + (sign === (nth % 2 ? -1 : 1) ? 0 : 1) });
       }
+      const others = lay.edges.filter((other) => other !== edge && !other.stay).map((other) => other.poly);
+      const boxes = lay.kinds.map((other) => lay.boxes[other]);
+      const score = ({ at: p, cost }: { at: Pt; cost: number }) => {
+        const rect = { l: p.x - w / 2 + 1, t: p.y - DOOR_H / 2 + 1, r: p.x + w / 2 - 1, b: p.y + DOOR_H / 2 - 1 };
+        let total = cost + (hits(p, w) ? 1000 : 0);
+        for (const b of boxes) if (rect.l < b.x + b.w + 2 && b.x - 2 < rect.r && rect.t < b.y + b.h + 2 && b.y - 2 < rect.b) total += 300;
+        for (const other of others) if (other.slice(1).some((q, i) => hitsRect([other[i], q], rect))) total += 100;
+        return total;
+      };
+      at = spots.reduce((best, spot) => (score(spot) < score(best) ? spot : best), spots[0] ?? { at: mid, cost: 0 }).at;
     }
     rects.push({ ...at, w });
     placed[spec.key] = at;

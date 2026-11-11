@@ -1,0 +1,362 @@
+{
+ "business/payment": {
+  "horizontal": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  },
+  "vertical": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  }
+ },
+ "business/fulfillment": {
+  "horizontal": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  },
+  "vertical": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  }
+ },
+ "business/subscription": {
+  "horizontal": {
+   "crossings": 8,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 1,
+   "unnamed": 1,
+   "doorHits": 3
+  },
+  "vertical": {
+   "crossings": 10,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 1,
+   "doorHits": 11
+  }
+ },
+ "business/review": {
+  "horizontal": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  },
+  "vertical": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  }
+ },
+ "business/approval": {
+  "horizontal": {
+   "crossings": 1,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 1
+  },
+  "vertical": {
+   "crossings": 1,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 1,
+   "doorHits": 1
+  }
+ },
+ "business/lifecycle": {
+  "horizontal": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 3
+  },
+  "vertical": {
+   "crossings": 1,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 2,
+   "doorHits": 5
+  }
+ },
+ "business/firstResponse": {
+  "horizontal": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  },
+  "vertical": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  }
+ },
+ "business/resolution": {
+  "horizontal": {
+   "crossings": 1,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  },
+  "vertical": {
+   "crossings": 1,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  }
+ },
+ "business/job": {
+  "horizontal": {
+   "crossings": 1,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  },
+  "vertical": {
+   "crossings": 2,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 1
+  }
+ },
+ "coordination/booking": {
+  "horizontal": {
+   "crossings": 5,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 2,
+   "doorHits": 2
+  },
+  "vertical": {
+   "crossings": 5,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 1,
+   "doorHits": 1
+  }
+ },
+ "coordination/match": {
+  "horizontal": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  },
+  "vertical": {
+   "crossings": 1,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  }
+ },
+ "coordination/player": {
+  "horizontal": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  },
+  "vertical": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  }
+ },
+ "coordination/post": {
+  "horizontal": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 2
+  },
+  "vertical": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 2,
+   "doorHits": 4
+  }
+ },
+ "coordination/revision": {
+  "horizontal": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 2
+  },
+  "vertical": {
+   "crossings": 1,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 1,
+   "doorHits": 3
+  }
+ },
+ "coordination/kyc": {
+  "horizontal": {
+   "crossings": 23,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 1,
+   "doorHits": 6
+  },
+  "vertical": {
+   "crossings": 23,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 3
+  }
+ },
+ "coordination/onboarding": {
+  "horizontal": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 1
+  },
+  "vertical": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  }
+ },
+ "coordination/access": {
+  "horizontal": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  },
+  "vertical": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  }
+ },
+ "coordination/delivery": {
+  "horizontal": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 1
+  },
+  "vertical": {
+   "crossings": 1,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  }
+ },
+ "lets-build-it/project": {
+  "horizontal": {
+   "crossings": 5,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 2
+  },
+  "vertical": {
+   "crossings": 6,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 3
+  }
+ },
+ "lets-build-it/version": {
+  "horizontal": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  },
+  "vertical": {
+   "crossings": 0,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 0,
+   "doorHits": 0
+  }
+ }
+}
