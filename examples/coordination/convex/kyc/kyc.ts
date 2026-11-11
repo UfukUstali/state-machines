@@ -35,8 +35,8 @@ export const MAX_RESENDS = 3;
 
 type ResumableKind = Resumable["kind"];
 // Back to where it was.
-const lift = <K extends ResumableKind>(kind: K) => ({ to: kind, guard: `was_${kind}`, effect: "resume" }) as const;
-const suspend = { SUSPEND: { to: "suspended", effect: "suspend" } } as const;
+const lift = <K extends ResumableKind>(kind: K, description: string) => ({ to: kind, guard: `was_${kind}`, effect: "resume", description }) as const;
+const suspend = { SUSPEND: { to: "suspended", effect: "suspend", description: "An admin suspends the user, giving a reason, at whatever stage they're at; the stage is remembered so they can go back to it." } } as const;
 
 export const kyc = defineMachine(
   schema,
@@ -44,6 +44,7 @@ export const kyc = defineMachine(
     name: "kyc",
     history: false,
     table: "users",
+    description: "A user's identity check: they confirm their email with a link, then an outside provider checks who they are, and a rejection can be appealed once; an admin can suspend them at any stage.",
     callers: {
       user: "Only the user themselves can do that.",
       admin: "Only an admin can do that.",
@@ -73,55 +74,61 @@ export const kyc = defineMachine(
       resumesPending: "It wasn't waiting for that identity check.",
     },
     states: {
-      start: { on: { SIGN_UP: { to: "email_unverified", effect: "sendFirstLink" } } },
+      start: { on: { SIGN_UP: { to: "email_unverified", effect: "sendFirstLink", description: "The user signs up, and a link to confirm their email, valid for 15 minutes, is sent to them." } } },
       email_unverified: {
-        timers: { LINK_EXPIRED: { at: "expiresAt" } },
+        description: "The user has been emailed a link and has 15 minutes to open it.",
+        timers: { LINK_EXPIRED: { at: "expiresAt", description: "The latest link's 15 minutes are up and the user hasn't opened it." } },
         on: {
-          VERIFY_EMAIL: { to: "email_verified", guard: "tokenMatches", effect: "verifyEmail" },
+          VERIFY_EMAIL: { to: "email_verified", guard: "tokenMatches", effect: "verifyEmail", description: "The user opens the latest link, which confirms the email address is theirs." },
           // Keep the fresh deadline as data for the email-link countdown.
-          RESEND: { guard: "canResend", effect: "sendLink" },
-          LINK_EXPIRED: { to: "link_expired", effect: "expireLink" },
+          RESEND: { guard: "canResend", effect: "sendLink", description: "The user asks for a fresh link, which replaces the old one and restarts the 15 minutes; only three resends are allowed." },
+          LINK_EXPIRED: { to: "link_expired", effect: "expireLink", description: "The link ran out before the user opened it." },
           ...suspend,
         },
       },
       link_expired: {
-        on: { RESEND: { to: "email_unverified", guard: "canResend", effect: "sendLink" }, ...suspend },
+        description: "The link ran out unused; the user can ask for a new one.",
+        on: { RESEND: { to: "email_unverified", guard: "canResend", effect: "sendLink", description: "The user asks for a new link and gets another 15 minutes, unless they've used up their three resends." }, ...suspend },
       },
       email_verified: {
-        on: { START_IDENTITY: { to: "identity_pending", effect: "startIdentity" }, ...suspend },
+        description: "The email is confirmed; the user still has to start the identity check.",
+        on: { START_IDENTITY: { to: "identity_pending", effect: "startIdentity", description: "The user starts the identity check with the outside provider." }, ...suspend },
       },
       identity_pending: {
+        description: "Waiting for the identity provider to report its decision.",
         on: {
-          IDENTITY_APPROVED: { to: "verified", guard: "sameInquiry", effect: "approve" },
-          IDENTITY_DECLINED: { to: "rejected", guard: "sameInquiry", effect: "decline" },
+          IDENTITY_APPROVED: { to: "verified", guard: "sameInquiry", effect: "approve", description: "The identity provider reports that this check passed, so the user is verified." },
+          IDENTITY_DECLINED: { to: "rejected", guard: "sameInquiry", effect: "decline", description: "The identity provider reports that this check failed, with a reason, so the user is rejected." },
           ...suspend,
         },
       },
-      verified: { on: { ...suspend } },
+      verified: { description: "The user's email and identity are both confirmed.", on: { ...suspend } },
       rejected: {
-        on: { APPEAL: { to: "appeal", guard: "canAppeal", effect: "appeal" }, ...suspend },
+        description: "The identity check failed; the user can appeal the decision once.",
+        on: { APPEAL: { to: "appeal", guard: "canAppeal", effect: "appeal", description: "The user appeals the rejection with a message, which they can do only once." }, ...suspend },
       },
       appeal: {
+        description: "An admin is reviewing the user's appeal against the rejection.",
         on: {
-          UPHOLD_APPEAL: { to: "verified", effect: "upholdAppeal" },
-          DENY_APPEAL: { to: "rejected", effect: "denyAppeal" },
+          UPHOLD_APPEAL: { to: "verified", effect: "upholdAppeal", description: "An admin accepts the appeal, so the user is verified after all." },
+          DENY_APPEAL: { to: "rejected", effect: "denyAppeal", description: "An admin turns the appeal down, so the rejection stands and can't be appealed again." },
           ...suspend,
         },
       },
       suspended: {
+        description: "An admin has paused the user at whatever stage they were at; that stage is remembered so they can go back to it.",
         on: {
           LIFT: [
-            lift("email_unverified"),
-            lift("link_expired"),
-            lift("email_verified"),
-            lift("identity_pending"),
-            lift("verified"),
-            lift("rejected"),
-            lift("appeal"),
+            lift("email_unverified", "An admin lifts the suspension, and the user goes back to waiting for their email link, with a fresh 15 minutes."),
+            lift("link_expired", "An admin lifts the suspension, and the user goes back to having an expired link."),
+            lift("email_verified", "An admin lifts the suspension, and the user goes back to having a confirmed email, ready to start the identity check."),
+            lift("identity_pending", "An admin lifts the suspension, and the user goes back to waiting for the identity provider."),
+            lift("verified", "An admin lifts the suspension, and the user goes back to being verified."),
+            lift("rejected", "An admin lifts the suspension, and the user goes back to being rejected."),
+            lift("appeal", "An admin lifts the suspension, and the user's appeal goes back to being reviewed."),
           ],
-          // Stays suspended; the state it goes back to moves on.
-          IDENTITY_APPROVED: { guard: "resumesPending", effect: "resultMeanwhile" },
-          IDENTITY_DECLINED: { guard: "resumesPending", effect: "resultMeanwhile" },
+          IDENTITY_APPROVED: { guard: "resumesPending", effect: "resultMeanwhile", description: "The identity provider approves the check while the user is suspended; they stay suspended, but will come back verified." },
+          IDENTITY_DECLINED: { guard: "resumesPending", effect: "resultMeanwhile", description: "The identity provider declines the check while the user is suspended; they stay suspended, but will come back rejected." },
         },
       },
     },

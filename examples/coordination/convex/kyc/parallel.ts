@@ -26,6 +26,7 @@ export const onboarding = defineMachine(
     history: false,
     table: "members",
     field: "onboardingState",
+    description: "A member's onboarding: they confirm their email with a link, then an outside provider checks who they are; while their access is suspended they can't take a step, but the provider's result still lands.",
     callers: { user: "Only the user themselves can do that." },
     events: {
       user: { SIGN_UP: {}, VERIFY_EMAIL: { token: v.string() }, RESEND: {}, START_IDENTITY: {} },
@@ -41,32 +42,35 @@ export const onboarding = defineMachine(
       sameInquiry: "That result is for another inquiry.",
     },
     states: {
-      start: { on: { SIGN_UP: { to: "email_unverified", effect: "sendFirstLink" } } },
+      start: { on: { SIGN_UP: { to: "email_unverified", effect: "sendFirstLink", description: "The member signs up, and a link to confirm their email, valid for 15 minutes, is sent to them." } } },
       email_unverified: {
-        // Runs on while suspended: a suspension doesn't stop the link expiring.
-        timers: { LINK_EXPIRED: { at: "expiresAt" } },
+        description: "The member has been emailed a link and has 15 minutes to open it.",
+        timers: { LINK_EXPIRED: { at: "expiresAt", description: "The latest link's 15 minutes are up and the member hasn't opened it; a suspension doesn't stop the clock." } },
         on: {
-          VERIFY_EMAIL: { to: "email_verified", guard: ["active", "tokenMatches"], effect: "verifyEmail" },
-          RESEND: { guard: ["active", "canResend"], effect: "sendLink" },
-          LINK_EXPIRED: { to: "link_expired", effect: "expireLink" },
+          VERIFY_EMAIL: { to: "email_verified", guard: ["active", "tokenMatches"], effect: "verifyEmail", description: "The member opens the latest link, which confirms the email address is theirs, unless they're suspended." },
+          RESEND: { guard: ["active", "canResend"], effect: "sendLink", description: "The member asks for a fresh link, which replaces the old one and restarts the 15 minutes; not while suspended, and only three resends are allowed." },
+          LINK_EXPIRED: { to: "link_expired", effect: "expireLink", description: "The link ran out before the member opened it." },
         },
       },
       link_expired: {
-        on: { RESEND: { to: "email_unverified", guard: ["active", "canResend"], effect: "sendLink" } },
+        description: "The link ran out unused; the member can ask for a new one.",
+        on: { RESEND: { to: "email_unverified", guard: ["active", "canResend"], effect: "sendLink", description: "The member asks for a new link and gets another 15 minutes, unless they're suspended or have used up their three resends." } },
       },
       email_verified: {
-        on: { START_IDENTITY: { to: "identity_pending", guard: "active", effect: "startIdentity" } },
+        description: "The email is confirmed; the member still has to start the identity check.",
+        on: { START_IDENTITY: { to: "identity_pending", guard: "active", effect: "startIdentity", description: "The member starts the identity check with the outside provider, unless they're suspended." } },
       },
       identity_pending: {
+        description: "Waiting for the identity provider to report its decision.",
         on: {
           // No `active`: the provider's result lands while suspended, with no
           // extra rules and no second index.
-          IDENTITY_APPROVED: { to: "verified", guard: "sameInquiry", effect: "approve" },
-          IDENTITY_DECLINED: { to: "rejected", guard: "sameInquiry", effect: "decline" },
+          IDENTITY_APPROVED: { to: "verified", guard: "sameInquiry", effect: "approve", description: "The identity provider reports that this check passed, so the member is verified, even if they're suspended right now." },
+          IDENTITY_DECLINED: { to: "rejected", guard: "sameInquiry", effect: "decline", description: "The identity provider reports that this check failed, so the member is rejected, even if they're suspended right now." },
         },
       },
-      verified: {},
-      rejected: {},
+      verified: { description: "The member's email and identity are both confirmed." },
+      rejected: { description: "The identity check failed, and onboarding ends there." },
     },
   },
   {
@@ -97,13 +101,13 @@ export const access = defineMachine(
     history: false,
     table: "members",
     field: "accessState",
+    description: "Whether an admin has suspended a member; it runs beside their onboarding, so a suspension blocks the member's own steps without moving their onboarding.",
     callers: { user: "Only the user themselves can do that.", admin: "Only an admin can do that." },
     events: { user: { SIGN_UP: {} }, admin: { SUSPEND: { reason: v.string() }, LIFT: {} } },
     states: {
-      start: { on: { SIGN_UP: { to: "active" } } },
-      active: { on: { SUSPEND: { to: "suspended", effect: "suspend" } } },
-      // One way back, whatever onboarding is doing.
-      suspended: { on: { LIFT: { to: "active" } } },
+      start: { on: { SIGN_UP: { to: "active", description: "The member signs up and starts with full access." } } },
+      active: { description: "The member can take their onboarding steps.", on: { SUSPEND: { to: "suspended", effect: "suspend", description: "An admin suspends the member, giving a reason." } } },
+      suspended: { description: "An admin has suspended the member, who can't take an onboarding step until it's lifted.", on: { LIFT: { to: "active", description: "An admin lifts the suspension, and the member picks up wherever their onboarding had got to." } } },
     },
   },
   {

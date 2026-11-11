@@ -24,6 +24,7 @@ export const match = defineMachine(
   {
     name: "match",
     table: "matches",
+    description: "A game lobby that fills with players, counts down once everyone's ready and the host starts it, and runs until one player is left.",
     // Nobody signs in to a lobby: its events are public, and the host role
     // reads the identity's subject as the player's ID.
     callers: { anyone: "Anyone can.", host: "Only the host can start the match." },
@@ -40,44 +41,48 @@ export const match = defineMachine(
       oneLeft: "More than one player is still playing.",
     },
     states: {
-      start: { on: { CREATE: { to: "empty" } } },
+      start: { on: { CREATE: { to: "empty", description: "Someone opens a new lobby; it stays empty until the first player joins." } } },
       empty: {
-        on: { JOIN: { to: "waiting", effect: "seatHost", creates: { machine: "player", event: "SEAT" } } },
+        description: "A new lobby with nobody in it yet; the first player to join becomes the host.",
+        on: { JOIN: { to: "waiting", effect: "seatHost", creates: { machine: "player", event: "SEAT" }, description: "The first player joins and becomes the host." } },
       },
       waiting: {
+        description: "The lobby is open: players join and get ready, and the host starts the match once enough of them are ready.",
         on: {
           // No `to`: stays waiting, with a player more.
-          JOIN: { guard: "hasRoom", effect: "seatPlayer", creates: { machine: "player", event: "SEAT" } },
-          START: { to: "countdown", guard: ["enoughPlayers", "everyoneReady"], effect: "startCountdown" },
+          JOIN: { guard: "hasRoom", effect: "seatPlayer", creates: { machine: "player", event: "SEAT" }, description: "Another player joins, as long as the lobby isn't full." },
+          START: { to: "countdown", guard: ["enoughPlayers", "everyoneReady"], effect: "startCountdown", description: "The host starts the match once there are enough players and all of them are ready, which begins a 10-second countdown." },
           PLAYER_LEFT: [
-            { to: "abandoned", guard: "nobodyLeft", effect: "abandon" },
-            { effect: "passHost" },
+            { to: "abandoned", guard: "nobodyLeft", effect: "abandon", description: "The last player in the lobby leaves, so it's abandoned." },
+            { effect: "passHost", description: "A player leaves but others are still in the lobby; if the host left, whoever has been in the lobby longest becomes host." },
           ],
         },
       },
       countdown: {
-        timers: { GO: { after: COUNTDOWN_MS } },
+        description: "The match is about to begin; any player leaving now calls it off.",
+        timers: { GO: { after: COUNTDOWN_MS, description: "Ten seconds have passed since the host started the countdown." } },
         on: {
-          GO: { to: "in_progress", effect: "startMatch", sends: [{ machine: "player", event: "MATCH_STARTED", onRefused: "ignore" }] },
+          GO: { to: "in_progress", effect: "startMatch", sends: [{ machine: "player", event: "MATCH_STARTED", onRefused: "ignore" }], description: "The countdown ends, so the match begins and every ready player starts playing." },
           PLAYER_LEFT: [
-            { to: "abandoned", guard: "nobodyLeft", effect: "abandon" },
-            // Leaving the state cancels its timer; the host passes on if needed.
-            { to: "waiting", effect: "passHost" },
+            { to: "abandoned", guard: "nobodyLeft", effect: "abandon", description: "The last player leaves during the countdown, so the lobby is abandoned." },
+            // Leaving the state cancels its timer.
+            { to: "waiting", effect: "passHost", description: "A player leaves during the countdown, so it's called off and the lobby goes back to waiting; if the host left, whoever has been in the lobby longest becomes host." },
           ],
         },
       },
       in_progress: {
+        description: "The match is being played, with no host, until only one player is left.",
         on: {
           PLAYER_LEFT: [
-            { to: "finished", guard: "oneLeft", effect: "finish", sends: [{ machine: "player", event: "WON", onRefused: "rollback" }] },
-            // Others are still playing: noted, nothing to do. It writes no
-            // row (a step that changes nothing writes nothing), only history.
-            {},
+            { to: "finished", guard: "oneLeft", effect: "finish", sends: [{ machine: "player", event: "WON", onRefused: "rollback" }], description: "A player drops out and only one is still playing, so the match ends and that player is told they won." },
+            // It writes no row (a step that changes nothing writes nothing),
+            // only history.
+            { description: "A player drops out but others are still playing, so the match carries on." },
           ],
         },
       },
-      finished: {},
-      abandoned: {},
+      finished: { description: "The match is over; the last player standing won." },
+      abandoned: { description: "Everyone left before the match got going." },
     },
   },
   {

@@ -31,14 +31,15 @@ const providerEvent = { occurredAt: v.number() };
 
 // Shared transitions, spread into each state that has them. `cancellable` is
 // in every state but canceled; `paid` is in past_due, charging and grace.
-const cancellable = { CANCEL: { to: "canceled", effect: "cancelRequested" } } as const;
-const paid = { RENEWED: { to: "active", guard: "newer", effect: "renew" } } as const;
+const cancellable = { CANCEL: { to: "canceled", effect: "cancelRequested", description: "The customer cancels their subscription; it ends straight away." } } as const;
+const paid = { RENEWED: { to: "active", guard: "newer", effect: "renew", description: "The provider reports the overdue invoice paid after all; the subscription is back in good standing for a new period." } } as const;
 
 export const subscription = defineMachine(
   schema,
   {
     name: "subscription",
     table: "subscriptions",
+    description: "A customer's SaaS subscription: a free trial, then billing every 30 days, with retries and a grace period when a payment fails, and pauses on request.",
     callers: { customer: "Only the subscribed account can do that." },
     events: {
       customer: { SUBSCRIBE: {}, CHANGE_PLAN: { plan }, PAUSE: { resumeAt: v.number() }, RESUME: {}, CANCEL: {} },
@@ -56,52 +57,58 @@ export const subscription = defineMachine(
     },
 
     states: {
-      start: { on: { SUBSCRIBE: { to: "trialing" } } },
+      start: { on: { SUBSCRIBE: { to: "trialing", description: "The customer signs up and starts a 14-day free trial." } } },
       trialing: {
-        timers: { TRIAL_OVER: { after: TRIAL_MS } },
+        description: "The customer is trying the product free for 14 days, with full access.",
+        timers: { TRIAL_OVER: { after: TRIAL_MS, description: "The 14-day free trial has ended." } },
         on: {
-          TRIAL_OVER: { to: "active", effect: "startPeriod" },
+          TRIAL_OVER: { to: "active", effect: "startPeriod", description: "The trial is over, so the first paid 30-day period begins." },
           // No `to`: stays trialing, and the trial's timer keeps running.
-          CHANGE_PLAN: { guard: "otherPlan", effect: "switchPlan" },
+          CHANGE_PLAN: { guard: "otherPlan", effect: "switchPlan", description: "The customer picks a different plan during the trial; nothing is charged, and the trial's end date doesn't move." },
           ...cancellable,
         },
       },
       active: {
+        description: "The subscription is paid up and the customer has full access for the current period.",
         on: {
-          RENEWED: { guard: "newer", effect: "renew" },
-          PAYMENT_FAILED: { to: "past_due", guard: "newer", effect: "startDunning" },
-          CHANGE_PLAN: { guard: "otherPlan", effect: "prorate" },
-          PAUSE: { to: "paused", guard: "futureDate", effect: "pause" },
+          RENEWED: { guard: "newer", effect: "renew", description: "The provider reports the next period paid; the subscription carries on into it." },
+          PAYMENT_FAILED: { to: "past_due", guard: "newer", effect: "startDunning", description: "The provider couldn't take a renewal payment, so we start retrying it on a schedule (days 1, 3 and 7)." },
+          CHANGE_PLAN: { guard: "otherPlan", effect: "prorate", description: "The customer switches plan mid-period; they are charged or credited the difference for the time left." },
+          PAUSE: { to: "paused", guard: "futureDate", effect: "pause", description: "The customer pauses their subscription until a date they choose." },
           ...cancellable,
         },
       },
       past_due: {
-        timers: { RETRY_DUE: { at: "nextRetryAt" } },
-        on: { RETRY_DUE: { to: "charging", effect: "retryCharge" }, ...paid, ...cancellable },
+        description: "A payment failed and the customer keeps access while we wait for the next scheduled retry (1, 3 and 7 days after the failure).",
+        timers: { RETRY_DUE: { at: "nextRetryAt", description: "The next scheduled retry of the failed payment is due." } },
+        on: { RETRY_DUE: { to: "charging", effect: "retryCharge", description: "It's time to retry, so we ask the provider to charge the failed invoice again." }, ...paid, ...cancellable },
       },
       charging: {
+        description: "A retry of the failed payment is with the provider and we are waiting for its answer.",
         on: {
           PAYMENT_FAILED: [
-            { to: "past_due", guard: ["newer", "retriesLeft"], effect: "nextRetry" },
-            { to: "grace", guard: "newer", effect: "startGrace" },
+            { to: "past_due", guard: ["newer", "retriesLeft"], effect: "nextRetry", description: "The retry failed but there are retries left, so we wait for the next one." },
+            { to: "grace", guard: "newer", effect: "startGrace", description: "The last retry failed too, so the customer gets a final 3 days before the subscription ends." },
           ],
           ...paid,
           ...cancellable,
         },
       },
       grace: {
-        timers: { GRACE_OVER: { at: "endsAt" } },
-        on: { GRACE_OVER: { to: "canceled", effect: "cancelUnpaid" }, ...paid, ...cancellable },
+        description: "Every retry failed; the customer keeps access for 3 more days in case they pay.",
+        timers: { GRACE_OVER: { at: "endsAt", description: "The 3-day grace period after the last failed retry has run out." } },
+        on: { GRACE_OVER: { to: "canceled", effect: "cancelUnpaid", description: "The customer never paid, so the subscription is cancelled for non-payment." }, ...paid, ...cancellable },
       },
       paused: {
-        timers: { RESUME_DUE: { at: "resumeAt" } },
+        description: "The customer has paused their subscription until a chosen date; they have no access and aren't billed.",
+        timers: { RESUME_DUE: { at: "resumeAt", description: "The date the customer chose to resume on has arrived." } },
         on: {
-          RESUME_DUE: { to: "active", effect: "resume" },
-          RESUME: { to: "active", effect: "resume" },
+          RESUME_DUE: { to: "active", effect: "resume", description: "The pause is over, so a fresh 30-day period begins." },
+          RESUME: { to: "active", effect: "resume", description: "The customer resumes early; a fresh 30-day period begins now." },
           ...cancellable,
         },
       },
-      canceled: {},
+      canceled: { description: "The subscription has ended, at the customer's request or because they didn't pay; access is gone." },
     },
   },
   {

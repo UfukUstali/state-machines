@@ -21,6 +21,7 @@ export const delivery = defineMachine(
     name: "delivery",
     history: false,
     table: "deliveries",
+    description: "An order on its way from the shop to the door: offered to one free driver at a time until someone accepts, then picked up and delivered, or brought back.",
     callers: { driver: "Only the driver holding this delivery can do that." },
     events: {
       driver: { ACCEPT: {}, DECLINE: {}, PICK_UP: { lat: v.number(), lng: v.number() }, DELIVER: {}, FAIL: { reason: v.string() }, RETURN: {} },
@@ -30,41 +31,46 @@ export const delivery = defineMachine(
     },
     guards: { driverFree: "No driver is free who hasn't already passed on it." },
     states: {
-      start: { on: { CREATE: { to: "ready_for_pickup", effect: "ready" } } },
+      start: { on: { CREATE: { to: "ready_for_pickup", effect: "ready", description: "Dispatch creates the delivery for a new order, and it waits for a driver." } } },
       ready_for_pickup: {
+        description: "No driver has the order yet, and nobody is free who hasn't already passed on it.",
         on: {
-          OFFER: { to: "offered", guard: "driverFree", effect: "offerToNext" },
-          DRIVER_FREE: { to: "offered", guard: "driverFree", effect: "offerToNext" },
+          OFFER: { to: "offered", guard: "driverFree", effect: "offerToNext", description: "Dispatch looks for a driver, for a new order or when a new driver joins, and offers the order to the next free one who hasn't passed on it." },
+          DRIVER_FREE: { to: "offered", guard: "driverFree", effect: "offerToNext", description: "A driver has just finished another job, so the order is offered to the next free driver who hasn't passed on it." },
         },
       },
       offered: {
-        timers: { NO_ANSWER: { at: "expiresAt" } },
+        description: "One driver has 30 seconds to accept the order.",
+        timers: { NO_ANSWER: { at: "expiresAt", description: "The driver's 30 seconds to answer the offer are up." } },
         on: {
-          ACCEPT: { to: "assigned", effect: "assign" },
+          ACCEPT: { to: "assigned", effect: "assign", description: "The driver accepts, so the order is theirs and they're no longer free for other orders." },
           DECLINE: [
-            { guard: "driverFree", effect: "offerToNext" },
-            { to: "ready_for_pickup", effect: "passOn" },
+            { guard: "driverFree", effect: "offerToNext", description: "The driver passes, so the order is offered to the next free driver who hasn't passed on it, with a fresh 30 seconds." },
+            { to: "ready_for_pickup", effect: "passOn", description: "The driver passes and nobody else is free who hasn't, so the order waits for a driver." },
           ],
           NO_ANSWER: [
-            { guard: "driverFree", effect: "offerToNext" },
-            { to: "ready_for_pickup", effect: "passOn" },
+            { guard: "driverFree", effect: "offerToNext", description: "The driver didn't answer in time, which counts as passing, so the order is offered to the next free driver with a fresh 30 seconds." },
+            { to: "ready_for_pickup", effect: "passOn", description: "The driver didn't answer in time and nobody else is free who hasn't passed, so the order waits for a driver." },
           ],
         },
       },
       assigned: {
-        on: { PICK_UP: { to: "picked_up", effect: "pickUp" } },
+        description: "A driver has accepted the order and is on the way to collect it.",
+        on: { PICK_UP: { to: "picked_up", effect: "pickUp", description: "The driver collects the order from the shop, and their position starts being tracked." } },
       },
       picked_up: {
+        description: "The driver is on the road with the order.",
         on: {
-          DELIVER: { to: "delivered", effect: "deliver", sends: freed },
-          FAIL: { to: "failed_delivery", effect: "fail" },
+          DELIVER: { to: "delivered", effect: "deliver", sends: freed, description: "The driver hands the order over at the door; they're free again, so the oldest waiting order they haven't passed on is offered." },
+          FAIL: { to: "failed_delivery", effect: "fail", description: "The driver couldn't deliver the order, and says why." },
         },
       },
       failed_delivery: {
-        on: { RETURN: { to: "returned", effect: "giveBack", sends: freed } },
+        description: "The delivery failed; the driver still has the order and has to bring it back.",
+        on: { RETURN: { to: "returned", effect: "giveBack", sends: freed, description: "The driver brings the order back to the shop; they're free again, so the oldest waiting order they haven't passed on is offered." } },
       },
-      delivered: {},
-      returned: {},
+      delivered: { description: "The order reached the customer." },
+      returned: { description: "The order couldn't be delivered and is back at the shop." },
     },
   },
   {

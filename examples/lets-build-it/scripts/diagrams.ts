@@ -5,9 +5,9 @@
 // checks, links included.
 //
 //   npx tsx scripts/diagrams.ts           rewrite docs/diagrams.md
-//   npx tsx scripts/diagrams.ts --check   fail if it's out of date
+//   npx tsx scripts/diagrams.ts --check   fail if it's out of date, or anything has no description
 import { readFileSync, writeFileSync } from "node:fs";
-import { linkedDiagram, stateDiagram } from "@convex-dev/state-machines";
+import { explainTransitions, linkedDiagram, missingDescriptions, stateDiagram } from "@convex-dev/state-machines";
 import { machines as catalog } from "../convex/machines";
 
 const machines = catalog.manifests;
@@ -27,15 +27,25 @@ const markdown = [
   ...machines.flatMap((machine) => [
     `## \`${machine.name}\`, on \`${machine.table}.${machine.field}\``,
     "",
-    "Under each state are its own data fields, `?` if optional. `[*] -->` is how a row is born (`born with <machine>`: a machine on the same row, born by the same event, and both must take it), and `--> [*]` marks a final state: nothing more happens to the row, and an operator's purge may delete it. Each event says who sends it: a role (`(owner)`) or `(server)` for internal code, with its payload's fields (`EDIT(prompt)`), `from <machine>` for a link, or its timer. A timer `after 20 seconds` counts from entering the state, and again from its own firing when that transition stays; `at deadline` is the time in the state's `deadline` field, and moves when the field does. A timer its state refuses is spent, and so is a fired `at` timer whose field didn't move. A timer whose step throws stays pending, its job failed, until an operator's `rearmTimer`. An arrow from a state to itself stays in it. A list is tried in order: `[1. guard]`, then the next, and `[else]` last. `creates 1+ version by BUILD`: the effect creates one or more versions, each born by BUILD.",
+    // What it's for, in the rules' own words, before how it works.
+    ...(machine.description ? [machine.description, ""] : []),
+    "Under each state are its own data fields, `?` if optional. `[*] -->` is how a row is born (`born with <machine>`: a machine on the same row, born by the same event, and both must take it), and `--> [*]` marks a final state: nothing more happens to the row, and an operator's purge may delete it. Each event says who sends it: a role (`(owner)`) or `(server)` for internal code, with its payload's fields (`EDIT(prompt)`), `from <machine>` for a link, or its timer. A timer `after 20 seconds` counts from entering the state, and again from its own firing when that transition stays; `at deadline` is the time in the state's `deadline` field, and moves when the field does. A timer its state refuses is spent, and so is a fired `at` timer whose field didn't move. A timer whose step throws stays pending, its job failed, until an operator's `rearmTimer`. An arrow from a state to itself stays in it. A list is tried in order: `[1. guard]`, then the next, and `[else]` last. `creates 1+ version by BUILD`: the effect creates one or more versions, each born by BUILD. The notes and the list under the diagram are the rules' own descriptions: what each state means, and why each transition happens.",
     "",
     fence(stateDiagram(machine, machines)),
+    "",
+    explainTransitions(machine),
     "",
   ]),
 ].join("\n");
 
 const path = new URL("../docs/diagrams.md", import.meta.url);
 if (process.argv.includes("--check")) {
+  // A rule with no description draws, but can't say what it means: the check wants every one.
+  const missing = missingDescriptions(machines);
+  if (missing.length) {
+    console.error(`These have no description yet:\n- ${missing.join("\n- ")}`);
+    process.exit(1);
+  }
   if (readFileSync(path, "utf8") !== markdown) {
     console.error("docs/diagrams.md is out of date. Run `npm run diagrams`.");
     process.exit(1);

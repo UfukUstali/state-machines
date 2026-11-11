@@ -18,22 +18,47 @@ flowchart LR
 
 ## `project`, on `projects.state`
 
-Under each state are its own data fields, `?` if optional. `[*] -->` is how a row is born (`born with <machine>`: a machine on the same row, born by the same event, and both must take it), and `--> [*]` marks a final state: nothing more happens to the row, and an operator's purge may delete it. Each event says who sends it: a role (`(owner)`) or `(server)` for internal code, with its payload's fields (`EDIT(prompt)`), `from <machine>` for a link, or its timer. A timer `after 20 seconds` counts from entering the state, and again from its own firing when that transition stays; `at deadline` is the time in the state's `deadline` field, and moves when the field does. A timer its state refuses is spent, and so is a fired `at` timer whose field didn't move. A timer whose step throws stays pending, its job failed, until an operator's `rearmTimer`. An arrow from a state to itself stays in it. A list is tried in order: `[1. guard]`, then the next, and `[else]` last. `creates 1+ version by BUILD`: the effect creates one or more versions, each born by BUILD.
+A kid's game: its stage follows its builds, from no app, through building, to a working game the kid can change by asking for edits.
+
+Under each state are its own data fields, `?` if optional. `[*] -->` is how a row is born (`born with <machine>`: a machine on the same row, born by the same event, and both must take it), and `--> [*]` marks a final state: nothing more happens to the row, and an operator's purge may delete it. Each event says who sends it: a role (`(owner)`) or `(server)` for internal code, with its payload's fields (`EDIT(prompt)`), `from <machine>` for a link, or its timer. A timer `after 20 seconds` counts from entering the state, and again from its own firing when that transition stays; `at deadline` is the time in the state's `deadline` field, and moves when the field does. A timer its state refuses is spent, and so is a fired `at` timer whose field didn't move. A timer whose step throws stays pending, its job failed, until an operator's `rearmTimer`. An arrow from a state to itself stays in it. A list is tried in order: `[1. guard]`, then the next, and `[else]` last. `creates 1+ version by BUILD`: the effect creates one or more versions, each born by BUILD. The notes and the list under the diagram are the rules' own descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "noApp" as noApp
+  note right of noApp
+Created, and nothing built yet.
+  end note
   state "building" as building
   building : building
+  note right of building
+The first version is building; the kid
+waits to see whether it works.
+  end note
   state "failed" as failed
   failed : lastBuild
+  note right of failed
+The first build failed or timed out, and
+its credits came back; the kid can try
+again.
+  end note
   state "ready" as ready
   ready : current
+  note right of ready
+A working game, and nothing building.
+  end note
   state "editing" as editing
   editing : current, building
+  note right of editing
+A change the kid asked for is building;
+the current version still works
+meanwhile.
+  end note
   state "deleted" as deleted
   deleted : deletedAt
+  note right of deleted
+Deleted. Nothing more can happen.
+  end note
   [*] --> noApp : CREATE (owner)
   [*] --> noApp : IMPORT (server)
   noApp --> building : BUILD (owner) [canAffordBuild] / startBuild, creates 1+ version by BUILD
@@ -52,23 +77,81 @@ stateDiagram-v2
   deleted --> [*]
 ```
 
+How a row is born:
+
+- `CREATE (owner)` → `noApp`. A kid starts a new project; there's no game in it yet.
+- `IMPORT (server)` → `noApp`. The server makes a project for a kid, from an import or the seed; there's no game in it yet.
+
+From `noApp`:
+
+- `BUILD (owner)` [canAffordBuild] → `building`. The kid asks for their game to be made; it costs credits, and starts its first version building.
+- `DELETE (owner)` → `deleted`. The kid deletes the project before anything was built.
+
+From `building`:
+
+- `BUILD_SUCCEEDED from version` [isItsBuild] → `ready`. The version it was building finished; the project has a working game.
+- `BUILD_FAILED from version` [isItsBuild] → `failed`. The version it was building failed or timed out; its credits have already come back.
+- `DELETE (owner)` → `deleted`. The kid deletes the project mid-build; the build is cancelled, and its credits come back.
+
+From `failed`:
+
+- `RETRY (owner)` [canAffordBuild] → `building`. The kid tries again; it costs credits, and starts a new version building.
+- `DELETE (owner)` → `deleted`. The kid gives up on the project and deletes it.
+
+From `ready`:
+
+- `EDIT(prompt) (owner)` [canAffordEdit] → `editing`. The kid asks for a change to their game; it costs credits, and builds a new version while the current one keeps working.
+- `PROMOTE (owner)` [hasEarlierVersion] stays put. The kid goes back to the working version before the current one.
+- `DELETE (owner)` → `deleted`. The kid deletes their game.
+
+From `editing`:
+
+- `BUILD_SUCCEEDED from version` [isItsBuild] → `ready`. The edit's version finished; the game switches to it.
+- `BUILD_FAILED from version` [isItsBuild] → `ready`. The edit's version failed or timed out; the game stays on the version that worked, and the credits have come back.
+- `DELETE (owner)` → `deleted`. The kid deletes the project mid-edit; the edit is cancelled, and its credits come back.
+
 ## `version`, on `versions.state`
 
-Under each state are its own data fields, `?` if optional. `[*] -->` is how a row is born (`born with <machine>`: a machine on the same row, born by the same event, and both must take it), and `--> [*]` marks a final state: nothing more happens to the row, and an operator's purge may delete it. Each event says who sends it: a role (`(owner)`) or `(server)` for internal code, with its payload's fields (`EDIT(prompt)`), `from <machine>` for a link, or its timer. A timer `after 20 seconds` counts from entering the state, and again from its own firing when that transition stays; `at deadline` is the time in the state's `deadline` field, and moves when the field does. A timer its state refuses is spent, and so is a fired `at` timer whose field didn't move. A timer whose step throws stays pending, its job failed, until an operator's `rearmTimer`. An arrow from a state to itself stays in it. A list is tried in order: `[1. guard]`, then the next, and `[else]` last. `creates 1+ version by BUILD`: the effect creates one or more versions, each born by BUILD.
+One attempt to build a kid's game from their prompt: it tries the models in turn, and ends once, giving the credits back if no game came of it.
+
+Under each state are its own data fields, `?` if optional. `[*] -->` is how a row is born (`born with <machine>`: a machine on the same row, born by the same event, and both must take it), and `--> [*]` marks a final state: nothing more happens to the row, and an operator's purge may delete it. Each event says who sends it: a role (`(owner)`) or `(server)` for internal code, with its payload's fields (`EDIT(prompt)`), `from <machine>` for a link, or its timer. A timer `after 20 seconds` counts from entering the state, and again from its own firing when that transition stays; `at deadline` is the time in the state's `deadline` field, and moves when the field does. A timer its state refuses is spent, and so is a fired `at` timer whose field didn't move. A timer whose step throws stays pending, its job failed, until an operator's `rearmTimer`. An arrow from a state to itself stays in it. A list is tried in order: `[1. guard]`, then the next, and `[else]` last. `creates 1+ version by BUILD`: the effect creates one or more versions, each born by BUILD. The notes and the list under the diagram are the rules' own descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "building" as building
   building : model
+  note right of building
+A model is generating this version; it
+has 20 seconds before the watchdog gives
+up.
+  end note
   state "ready" as ready
   ready : model, builtAt
+  note right of ready
+The build worked: this version is a
+playable game.
+  end note
   state "failed" as failed
   failed : model, error, refunded
+  note right of failed
+The pipeline gave up with an error, and
+the credits came back. Nothing more
+happens.
+  end note
   state "timedOut" as timedOut
   timedOut : model, refunded
+  note right of timedOut
+No game arrived within 20 seconds, and
+the credits came back. Nothing more
+happens.
+  end note
   state "cancelled" as cancelled
   cancelled : refunded
+  note right of cancelled
+Its project was deleted while it was
+building, and the credits came back.
+  end note
   [*] --> building : BUILD from project / firstModel
   building --> ready : SUCCEEDED (server) / finish, sends BUILD_SUCCEEDED to project (ignore)
   building --> failed : FAILED(error) (server) / refundFailure, sends BUILD_FAILED to project (ignore)
@@ -80,3 +163,16 @@ stateDiagram-v2
   timedOut --> [*]
   cancelled --> [*]
 ```
+
+How a row is born:
+
+- `BUILD from project` → `building`. Its project starts a build, for a new game, a retry or an edit; it begins with the first model.
+
+From `building`:
+
+- The clock sends `TIMED_OUT` after 20 seconds. The watchdog: 20 seconds have passed since the build began, with no finished game.
+- `SUCCEEDED (server)` → `ready`. The generation pipeline reports a finished game; the project switches to it.
+- `FAILED(error) (server)` → `failed`. The pipeline reports an error it can't recover from; the credits go back, and the project hears the build failed.
+- `TIMED_OUT after 20 seconds` → `timedOut`. The watchdog gives up on the build; the credits go back, and the project hears it failed.
+- `TRY_FALLBACK (server)` [hasFallbackModel] stays put. The current model couldn't make the game, so the pipeline moves on to the next one; the build carries on within the same 20 seconds.
+- `CANCEL from project` → `cancelled`. Its project was deleted mid-build; the build stops and the credits go back.

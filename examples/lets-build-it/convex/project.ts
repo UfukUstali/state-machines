@@ -23,6 +23,7 @@ export const project = defineMachine(
   {
     name: "project",
     table: "projects",
+    description: "A kid's game: its stage follows its builds, from no app, through building, to a working game the kid can change by asking for edits.",
     callers: { owner: "Only the kid who owns this project can do that." },
     events: {
       owner: { CREATE: {}, BUILD: {}, EDIT: { prompt: v.string() }, RETRY: {}, PROMOTE: {}, DELETE: {} },
@@ -39,44 +40,53 @@ export const project = defineMachine(
       isItsBuild: "That isn't the version this project is building.",
     },
     states: {
-      start: { on: { CREATE: { to: "noApp" }, IMPORT: { to: "noApp" } } },
-      noApp: {
+      start: {
         on: {
-          BUILD: { to: "building", guard: "canAffordBuild", effect: "startBuild", creates: { machine: "version", event: "BUILD" } },
-          DELETE: { to: "deleted", effect: "markDeleted" },
+          CREATE: { to: "noApp", description: "A kid starts a new project; there's no game in it yet." },
+          IMPORT: { to: "noApp", description: "The server makes a project for a kid, from an import or the seed; there's no game in it yet." },
+        },
+      },
+      noApp: {
+        description: "Created, and nothing built yet.",
+        on: {
+          BUILD: { to: "building", guard: "canAffordBuild", effect: "startBuild", creates: { machine: "version", event: "BUILD" }, description: "The kid asks for their game to be made; it costs credits, and starts its first version building." },
+          DELETE: { to: "deleted", effect: "markDeleted", description: "The kid deletes the project before anything was built." },
         },
       },
       building: {
+        description: "The first version is building; the kid waits to see whether it works.",
         on: {
-          BUILD_SUCCEEDED: { to: "ready", guard: "isItsBuild", effect: "useBuild" },
-          BUILD_FAILED: { to: "failed", guard: "isItsBuild", effect: "keepFailedBuild" },
+          BUILD_SUCCEEDED: { to: "ready", guard: "isItsBuild", effect: "useBuild", description: "The version it was building finished; the project has a working game." },
+          BUILD_FAILED: { to: "failed", guard: "isItsBuild", effect: "keepFailedBuild", description: "The version it was building failed or timed out; its credits have already come back." },
           // The project is gone whatever the version says, so a refusal (a version already ended) is ignored.
-          DELETE: { to: "deleted", effect: "markDeleted", sends: [{ machine: "version", event: "CANCEL", onRefused: "ignore" }] },
+          DELETE: { to: "deleted", effect: "markDeleted", sends: [{ machine: "version", event: "CANCEL", onRefused: "ignore" }], description: "The kid deletes the project mid-build; the build is cancelled, and its credits come back." },
         },
       },
       failed: {
+        description: "The first build failed or timed out, and its credits came back; the kid can try again.",
         on: {
-          RETRY: { to: "building", guard: "canAffordBuild", effect: "startBuild", creates: { machine: "version", event: "BUILD" } },
-          DELETE: { to: "deleted", effect: "markDeleted" },
+          RETRY: { to: "building", guard: "canAffordBuild", effect: "startBuild", creates: { machine: "version", event: "BUILD" }, description: "The kid tries again; it costs credits, and starts a new version building." },
+          DELETE: { to: "deleted", effect: "markDeleted", description: "The kid gives up on the project and deletes it." },
         },
       },
       ready: {
+        description: "A working game, and nothing building.",
         on: {
-          EDIT: { to: "editing", guard: "canAffordEdit", effect: "startEdit", creates: { machine: "version", event: "BUILD" } },
+          EDIT: { to: "editing", guard: "canAffordEdit", effect: "startEdit", creates: { machine: "version", event: "BUILD" }, description: "The kid asks for a change to their game; it costs credits, and builds a new version while the current one keeps working." },
           // No `to`: stays ready, with another version current.
-          PROMOTE: { guard: "hasEarlierVersion", effect: "useEarlierVersion" },
-          DELETE: { to: "deleted", effect: "markDeleted" },
+          PROMOTE: { guard: "hasEarlierVersion", effect: "useEarlierVersion", description: "The kid goes back to the working version before the current one." },
+          DELETE: { to: "deleted", effect: "markDeleted", description: "The kid deletes their game." },
         },
       },
       editing: {
+        description: "A change the kid asked for is building; the current version still works meanwhile.",
         on: {
-          BUILD_SUCCEEDED: { to: "ready", guard: "isItsBuild", effect: "useBuild" },
-          BUILD_FAILED: { to: "ready", guard: "isItsBuild", effect: "keepCurrent" },
-          // An edit in flight is cancelled, and refunded.
-          DELETE: { to: "deleted", effect: "markDeleted", sends: [{ machine: "version", event: "CANCEL", onRefused: "ignore" }] },
+          BUILD_SUCCEEDED: { to: "ready", guard: "isItsBuild", effect: "useBuild", description: "The edit's version finished; the game switches to it." },
+          BUILD_FAILED: { to: "ready", guard: "isItsBuild", effect: "keepCurrent", description: "The edit's version failed or timed out; the game stays on the version that worked, and the credits have come back." },
+          DELETE: { to: "deleted", effect: "markDeleted", sends: [{ machine: "version", event: "CANCEL", onRefused: "ignore" }], description: "The kid deletes the project mid-edit; the edit is cancelled, and its credits come back." },
         },
       },
-      deleted: {},
+      deleted: { description: "Deleted. Nothing more can happen." },
     },
   },
   {

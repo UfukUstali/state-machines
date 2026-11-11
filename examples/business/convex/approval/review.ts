@@ -15,13 +15,14 @@ import { approval, MAX_APPROVERS, roundOf } from "./approval";
 // history.
 
 // From draft, or from rejected as the next round.
-const submit = { to: "in_review", guard: "hasApprovers", effect: "submit", creates: { machine: "approval", event: "REQUEST" } } as const;
+const submit = { to: "in_review", guard: "hasApprovers", effect: "submit", creates: { machine: "approval", event: "REQUEST" }, description: "The owner sends the document for review to the approvers they name; each one is asked for a decision in a new round." } as const;
 
 export const review = defineMachine(
   schema,
   {
     name: "review",
     table: "documents",
+    description: "A document going through sign-off: its owner names the approvers, and it is approved when they all approve, or rejected as soon as one rejects.",
     callers: { owner: "Only the document's owner can do that." },
     events: {
       owner: { CREATE: {}, SUBMIT: { approvers: v.array(v.string()) } },
@@ -34,24 +35,26 @@ export const review = defineMachine(
     },
 
     states: {
-      start: { on: { CREATE: { to: "draft" } } },
-      draft: { on: { SUBMIT: submit } },
+      start: { on: { CREATE: { to: "draft", description: "The owner creates a new document." } } },
+      draft: { description: "The owner is still writing the document; nobody has been asked to review it yet.", on: { SUBMIT: submit } },
       in_review: {
+        description: "The document is with its approvers for this round, waiting for every one of them to decide.",
         on: {
           APPROVED: [
-            { to: "approved", guard: "allApproved", effect: "approve" },
+            { to: "approved", guard: "allApproved", effect: "approve", description: "The last approver of the round approves, so the document is approved." },
             // Stays: nothing changes but the history.
-            {},
+            { description: "An approver approves but others still have to decide; the document stays in review." },
           ],
           REJECTED: {
             to: "rejected",
             effect: "reject",
             sends: [{ machine: "approval", event: "ROUND_CLOSED", onRefused: "ignore" }],
+            description: "One approver rejects the document, which ends the round at once; the others no longer need to decide.",
           },
         },
       },
-      approved: {},
-      rejected: { on: { SUBMIT: submit } },
+      approved: { description: "Every approver in the round approved the document; it is signed off." },
+      rejected: { description: "An approver rejected the document, with a reason; the owner can change it and submit it again for a new round.", on: { SUBMIT: submit } },
     },
   },
   {

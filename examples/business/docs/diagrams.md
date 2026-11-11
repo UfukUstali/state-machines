@@ -17,24 +17,60 @@ flowchart LR
 
 ### `payment`, on `orders.paymentState`
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so.
+The money side of an order: the card is authorised, held for a free cancellation window, then charged, and refunded if the goods come back.
+
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "awaiting" as awaiting
+  note right of awaiting
+The order is placed and its stock held,
+waiting for the card to be authorised;
+it has 30 minutes.
+  end note
   state "authorised" as authorised
   authorised : authorisationId
+  note right of authorised
+The card is authorised but nothing has
+been taken yet; for 30 minutes the
+customer can still cancel free of
+charge.
+  end note
   state "capturing" as capturing
   capturing : authorisationId
+  note right of capturing
+We have asked the payment provider to
+take the money and are waiting for its
+answer.
+  end note
   state "captured" as captured
   captured : chargeId, capturedAt
+  note right of captured
+The customer has paid; the money is ours
+unless the goods come back.
+  end note
   state "refunding" as refunding
   refunding : chargeId
+  note right of refunding
+The goods came back and the refund is
+with the payment provider.
+  end note
   state "refunded" as refunded
   refunded : chargeId, refundedAt
+  note right of refunded
+The goods were returned and the customer
+was refunded in full; nothing more
+happens.
+  end note
   state "voided" as voided
   voided : reason, voidedAt
+  note right of voided
+No money moved: the order was cancelled
+in the free window, never paid for, or
+declined at the charge.
+  end note
   [*] --> awaiting : PLACE (customer) / reserve
   awaiting --> authorised : AUTHORISED(authorisationId) (server) / hold
   awaiting --> voided : NEVER_PAID after 30 minutes / expireUnpaid, sends ORDER_CANCELLED to fulfillment (ignore)
@@ -49,24 +85,83 @@ stateDiagram-v2
   voided --> [*]
 ```
 
+How a row is born:
+
+- `PLACE (customer)` → `awaiting`. The customer places an order; its stock is set aside while we wait for the card.
+
+From `awaiting`:
+
+- The clock sends `NEVER_PAID` after 30 minutes. 30 minutes have passed and the card was never authorised.
+- `AUTHORISED(authorisationId) (server)` → `authorised`. The payment provider authorises the card; the money is held but not yet taken.
+- `NEVER_PAID after 30 minutes` → `voided`. Nobody paid in time, so the order lapses, its stock goes back, and the order won't be sent.
+- `CANCEL (customer)` → `voided`. The customer cancels before any money is taken; the stock goes back on the shelf, any card hold is released, and the order won't be sent.
+
+From `authorised`:
+
+- The clock sends `WINDOW_CLOSED` after 30 minutes. The 30-minute free cancellation window has closed.
+- `WINDOW_CLOSED after 30 minutes` → `capturing`. The window is over, so we ask the provider to take the money.
+- `CANCEL (customer)` → `voided`. The customer cancels before any money is taken; the stock goes back on the shelf, any card hold is released, and the order won't be sent.
+
+From `capturing`:
+
+- `CAPTURED(chargeId) (server)` → `captured`. The provider confirms the money has been taken.
+- `CAPTURE_FAILED(reason) (server)` → `voided`. The provider declines the charge; the order is called off, its stock goes back, and it won't be sent.
+
+From `captured`:
+
+- `RETURNED from fulfillment` → `refunding`. The warehouse has received the goods back, so we ask the provider to refund the customer.
+
+From `refunding`:
+
+- `REFUNDED (server)` → `refunded`. The provider confirms the customer has their money back.
+
 ### `fulfillment`, on `orders.fulfillmentState`
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so.
+The goods side of an order: the warehouse packs it once the free cancellation window has closed, ships it once it's paid for, and takes it back if it's returned.
+
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "unfulfilled" as unfulfilled
+  note right of unfulfilled
+The order is waiting for the warehouse;
+it can't be packed while the customer
+can still cancel for free.
+  end note
   state "packed" as packed
   packed : packedAt
+  note right of packed
+The order is packed and waiting to go
+out; it can't ship until the money has
+been taken.
+  end note
   state "shipped" as shipped
   shipped : carrier, trackingNumber, shippedAt
+  note right of shipped
+The parcel is with the carrier, on its
+way to the customer.
+  end note
   state "delivered" as delivered
   delivered : trackingNumber, deliveredAt
+  note right of delivered
+The customer has the goods; they can
+still send them back.
+  end note
   state "returned" as returned
   returned : trackingNumber, returnedAt
+  note right of returned
+The goods came back and are in stock
+again; the refund is handled by the
+payment.
+  end note
   state "cancelled" as cancelled
   cancelled : cancelledAt
+  note right of cancelled
+The order was called off before it
+shipped; nothing was sent.
+  end note
   [*] --> unfulfilled : PLACE (customer)
   unfulfilled --> packed : PACK (warehouse) [windowClosed] / pack
   unfulfilled --> cancelled : ORDER_CANCELLED from payment / cancel
@@ -78,28 +173,86 @@ stateDiagram-v2
   cancelled --> [*]
 ```
 
+How a row is born:
+
+- `PLACE (customer)` → `unfulfilled`. The customer places an order; nothing has been done with the goods yet.
+
+From `unfulfilled`:
+
+- `PACK (warehouse)` [windowClosed] → `packed`. The warehouse packs the order, allowed only once the free cancellation window has closed.
+- `ORDER_CANCELLED from payment` → `cancelled`. The payment side called the order off (cancelled, unpaid or declined), so there is nothing to pack.
+
+From `packed`:
+
+- `SHIP(carrier, trackingNumber) (warehouse)` [paymentCaptured] → `shipped`. The warehouse hands the parcel to a carrier, allowed only once the payment has been taken.
+- `ORDER_CANCELLED from payment` → `cancelled`. The charge was declined, so the packed order is called off and won't ship.
+
+From `shipped`:
+
+- `DELIVERED (warehouse)` → `delivered`. The carrier reports the parcel delivered.
+
+From `delivered`:
+
+- `RETURN_RECEIVED (warehouse)` → `returned`. The warehouse receives the goods back; they go back into stock and the customer is refunded.
+
 ## 2. SaaS subscription
 
 ### `subscription`, on `subscriptions.state`
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so.
+A customer's SaaS subscription: a free trial, then billing every 30 days, with retries and a grace period when a payment fails, and pauses on request.
+
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "trialing" as trialing
+  note right of trialing
+The customer is trying the product free
+for 14 days, with full access.
+  end note
   state "active" as active
   active : periodStart, periodEnd
+  note right of active
+The subscription is paid up and the
+customer has full access for the current
+period.
+  end note
   state "past_due" as past_due
   past_due : invoiceId, failedAt, retries, nextRetryAt
+  note right of past_due
+A payment failed and the customer keeps
+access while we wait for the next
+scheduled retry (1, 3 and 7 days after
+the failure).
+  end note
   state "charging" as charging
   charging : invoiceId, failedAt, retries
+  note right of charging
+A retry of the failed payment is with
+the provider and we are waiting for its
+answer.
+  end note
   state "grace" as grace
   grace : invoiceId, endsAt
+  note right of grace
+Every retry failed; the customer keeps
+access for 3 more days in case they pay.
+  end note
   state "paused" as paused
   paused : resumeAt
+  note right of paused
+The customer has paused their
+subscription until a chosen date; they
+have no access and aren't billed.
+  end note
   state "canceled" as canceled
   canceled : canceledAt, reason
+  note right of canceled
+The subscription has ended, at the
+customer's request or because they
+didn't pay; access is gone.
+  end note
   [*] --> trialing : SUBSCRIBE (customer)
   trialing --> active : TRIAL_OVER after 14 days / startPeriod
   trialing --> trialing : CHANGE_PLAN(plan) (customer) [otherPlan] / switchPlan
@@ -125,6 +278,53 @@ stateDiagram-v2
   canceled --> [*]
 ```
 
+How a row is born:
+
+- `SUBSCRIBE (customer)` → `trialing`. The customer signs up and starts a 14-day free trial.
+
+From `trialing`:
+
+- The clock sends `TRIAL_OVER` after 14 days. The 14-day free trial has ended.
+- `TRIAL_OVER after 14 days` → `active`. The trial is over, so the first paid 30-day period begins.
+- `CHANGE_PLAN(plan) (customer)` [otherPlan] stays put. The customer picks a different plan during the trial; nothing is charged, and the trial's end date doesn't move.
+- `CANCEL (customer)` → `canceled`. The customer cancels their subscription; it ends straight away.
+
+From `active`:
+
+- `RENEWED(occurredAt, periodStart, periodEnd) (server)` [newer] stays put. The provider reports the next period paid; the subscription carries on into it.
+- `PAYMENT_FAILED(occurredAt, invoiceId) (server)` [newer] → `past_due`. The provider couldn't take a renewal payment, so we start retrying it on a schedule (days 1, 3 and 7).
+- `CHANGE_PLAN(plan) (customer)` [otherPlan] stays put. The customer switches plan mid-period; they are charged or credited the difference for the time left.
+- `PAUSE(resumeAt) (customer)` [futureDate] → `paused`. The customer pauses their subscription until a date they choose.
+- `CANCEL (customer)` → `canceled`. The customer cancels their subscription; it ends straight away.
+
+From `past_due`:
+
+- The clock sends `RETRY_DUE` at nextRetryAt. The next scheduled retry of the failed payment is due.
+- `RETRY_DUE at nextRetryAt` → `charging`. It's time to retry, so we ask the provider to charge the failed invoice again.
+- `RENEWED(occurredAt, periodStart, periodEnd) (server)` [newer] → `active`. The provider reports the overdue invoice paid after all; the subscription is back in good standing for a new period.
+- `CANCEL (customer)` → `canceled`. The customer cancels their subscription; it ends straight away.
+
+From `charging`:
+
+- `PAYMENT_FAILED(occurredAt, invoiceId) (server)` [1. newer, retriesLeft] → `past_due`. The retry failed but there are retries left, so we wait for the next one.
+- `PAYMENT_FAILED(occurredAt, invoiceId) (server)` [2. newer] → `grace`. The last retry failed too, so the customer gets a final 3 days before the subscription ends.
+- `RENEWED(occurredAt, periodStart, periodEnd) (server)` [newer] → `active`. The provider reports the overdue invoice paid after all; the subscription is back in good standing for a new period.
+- `CANCEL (customer)` → `canceled`. The customer cancels their subscription; it ends straight away.
+
+From `grace`:
+
+- The clock sends `GRACE_OVER` at endsAt. The 3-day grace period after the last failed retry has run out.
+- `GRACE_OVER at endsAt` → `canceled`. The customer never paid, so the subscription is cancelled for non-payment.
+- `RENEWED(occurredAt, periodStart, periodEnd) (server)` [newer] → `active`. The provider reports the overdue invoice paid after all; the subscription is back in good standing for a new period.
+- `CANCEL (customer)` → `canceled`. The customer cancels their subscription; it ends straight away.
+
+From `paused`:
+
+- The clock sends `RESUME_DUE` at resumeAt. The date the customer chose to resume on has arrived.
+- `RESUME_DUE at resumeAt` → `active`. The pause is over, so a fresh 30-day period begins.
+- `RESUME (customer)` → `active`. The customer resumes early; a fresh 30-day period begins now.
+- `CANCEL (customer)` → `canceled`. The customer cancels their subscription; it ends straight away.
+
 ## 3. Document approval
 
 The machines and the declared links between them (dotted).
@@ -141,18 +341,38 @@ flowchart LR
 
 ### `review`, on `documents.state`
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so.
+A document going through sign-off: its owner names the approvers, and it is approved when they all approve, or rejected as soon as one rejects.
+
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "draft" as draft
+  note right of draft
+The owner is still writing the document;
+nobody has been asked to review it yet.
+  end note
   state "in_review" as in_review
   in_review : round, submittedAt
+  note right of in_review
+The document is with its approvers for
+this round, waiting for every one of
+them to decide.
+  end note
   state "approved" as approved
   approved : round, approvedAt
+  note right of approved
+Every approver in the round approved the
+document; it is signed off.
+  end note
   state "rejected" as rejected
   rejected : round, rejectedBy, reason, rejectedAt
+  note right of rejected
+An approver rejected the document, with
+a reason; the owner can change it and
+submit it again for a new round.
+  end note
   [*] --> draft : CREATE (owner)
   draft --> in_review : SUBMIT(approvers) (owner) [hasApprovers] / submit, creates 1+ approval by REQUEST
   in_review --> approved : APPROVED from approval [1. allApproved] / approve
@@ -162,23 +382,65 @@ stateDiagram-v2
   approved --> [*]
 ```
 
+How a row is born:
+
+- `CREATE (owner)` → `draft`. The owner creates a new document.
+
+From `draft`:
+
+- `SUBMIT(approvers) (owner)` [hasApprovers] → `in_review`. The owner sends the document for review to the approvers they name; each one is asked for a decision in a new round.
+
+From `in_review`:
+
+- `APPROVED from approval` [1. allApproved] → `approved`. The last approver of the round approves, so the document is approved.
+- `APPROVED from approval` [else] stays put. An approver approves but others still have to decide; the document stays in review.
+- `REJECTED from approval` → `rejected`. One approver rejects the document, which ends the round at once; the others no longer need to decide.
+
+From `rejected`:
+
+- `SUBMIT(approvers) (owner)` [hasApprovers] → `in_review`. The owner sends the document for review to the approvers they name; each one is asked for a decision in a new round.
+
 ### `approval`, on `approvals.state`
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so.
+One approver's decision on one round of a document's review; if they take more than 48 hours, the document's owner is told.
+
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "pending" as pending
   pending : overdueAt
+  note right of pending
+Waiting for the approver to decide; they
+have 48 hours before it's escalated.
+  end note
   state "escalated" as escalated
   escalated : escalatedAt
+  note right of escalated
+The approver is overdue and the owner
+has been told; they can still decide, or
+the owner or an admin can hand it to
+someone else.
+  end note
   state "approved" as approved
   approved : decidedAt
+  note right of approved
+This approver approved the document.
+  end note
   state "rejected" as rejected
   rejected : reason, decidedAt
+  note right of rejected
+This approver rejected the document,
+giving a reason.
+  end note
   state "cancelled" as cancelled
   cancelled : cancelledAt
+  note right of cancelled
+The round ended before this approver
+decided, because someone else rejected
+the document.
+  end note
   [*] --> pending : REQUEST from review / request
   pending --> approved : APPROVE (approver) / approve, sends APPROVED to review (rollback)
   pending --> rejected : REJECT(reason) (approver) / reject, sends REJECTED to review (rollback)
@@ -193,6 +455,26 @@ stateDiagram-v2
   rejected --> [*]
   cancelled --> [*]
 ```
+
+How a row is born:
+
+- `REQUEST from review` → `pending`. The document is submitted for review with this person as one of its approvers.
+
+From `pending`:
+
+- The clock sends `OVERDUE` at overdueAt. 48 hours have passed since the approver was asked, with no decision.
+- `APPROVE (approver)` → `approved`. The approver approves the document, and the review counts it towards the round.
+- `REJECT(reason) (approver)` → `rejected`. The approver rejects the document with a reason, which rejects the whole round.
+- `REASSIGN(approverId) (manager)` [notOnRound] stays put. The document's owner or an admin hands this decision to someone else, who is told and gets a fresh 48 hours.
+- `ROUND_CLOSED from review` → `cancelled`. Another approver rejected the document, so this decision is no longer needed.
+- `OVERDUE at overdueAt` → `escalated`. The approver is taking too long, so the document's owner is told.
+
+From `escalated`:
+
+- `APPROVE (approver)` → `approved`. The approver approves the document, and the review counts it towards the round.
+- `REJECT(reason) (approver)` → `rejected`. The approver rejects the document with a reason, which rejects the whole round.
+- `REASSIGN(approverId) (manager)` [notOnRound] → `pending`. The document's owner or an admin hands this decision to someone else, who is told and gets a fresh 48 hours.
+- `ROUND_CLOSED from review` → `cancelled`. Another approver rejected the document, so this decision is no longer needed.
 
 ## 4. Support ticket
 
@@ -212,20 +494,45 @@ flowchart LR
 
 ### `lifecycle`, on `tickets.lifecycleState`
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so.
+A support ticket as agents and customers see it: open, waiting on the customer, on hold, solved, then closed a week after it was solved.
+
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "open" as open
+  note right of open
+The ticket is with the support team, for
+an agent to work on.
+  end note
   state "pending_customer" as pending_customer
   pending_customer : askedAt
+  note right of pending_customer
+An agent has asked the customer
+something and we are waiting for their
+answer; the resolution clock is stopped.
+  end note
   state "on_hold" as on_hold
   on_hold : reason
+  note right of on_hold
+An agent has parked the ticket, giving a
+reason; the resolution clock keeps
+running.
+  end note
   state "solved" as solved
   solved : solvedAt
+  note right of solved
+An agent has solved the ticket; it
+closes itself after 7 days unless the
+customer replies.
+  end note
   state "closed" as closed
   closed : closedAt
+  note right of closed
+The ticket is finished; nothing more
+happens to it.
+  end note
   [*] --> open : OPEN (customer)
   open --> open : AGENT_REPLY (agent), sends RESPONDED to firstResponse (ignore)
   open --> pending_customer : ASK_CUSTOMER (agent) / ask, sends RESPONDED to firstResponse (ignore), sends PAUSE to resolution (ignore)
@@ -242,19 +549,61 @@ stateDiagram-v2
   closed --> [*]
 ```
 
+How a row is born:
+
+- `OPEN (customer)` → `open`. A customer opens a support ticket.
+
+From `open`:
+
+- `AGENT_REPLY (agent)` stays put. An agent replies to the customer; the ticket stays open, and the first response has been made.
+- `ASK_CUSTOMER (agent)` → `pending_customer`. An agent asks the customer for more information, which counts as a reply; the resolution clock stops while we wait.
+- `HOLD(reason) (agent)` → `on_hold`. An agent puts the ticket on hold, giving a reason; the resolution clock keeps running.
+- `SOLVE (agent)` → `solved`. An agent marks the ticket solved, which also counts as a reply; both SLA clocks stop.
+- `CUSTOMER_REPLY (customer)` stays put. The customer adds a reply; the ticket stays where it is.
+
+From `pending_customer`:
+
+- `CUSTOMER_REPLY (customer)` → `open`. The customer answers, so the ticket is back with support and the resolution clock starts again.
+- `SOLVE (agent)` → `solved`. An agent marks the ticket solved, which also counts as a reply; both SLA clocks stop.
+
+From `on_hold`:
+
+- `RELEASE (agent)` → `open`. An agent takes the ticket off hold and back into the queue.
+- `SOLVE (agent)` → `solved`. An agent marks the ticket solved, which also counts as a reply; both SLA clocks stop.
+- `CUSTOMER_REPLY (customer)` stays put. The customer adds a reply; the ticket stays where it is.
+
+From `solved`:
+
+- The clock sends `AUTO_CLOSE` after 7 days. 7 days have passed since the ticket was solved without the customer replying.
+- `AUTO_CLOSE after 7 days` → `closed`. The customer didn't come back within a week, so the ticket closes for good.
+- `CUSTOMER_REPLY (customer)` → `open`. The customer replies to a solved ticket, which reopens it and starts the resolution clock again.
+
 ### `firstResponse`, on `tickets.firstResponseState`
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so.
+The first-response SLA clock: an agent must reply within an hour of an urgent ticket opening, or 8 hours of a normal one.
+
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "due" as due
   due : dueAt
+  note right of due
+Nobody from support has replied yet, and
+the clock is running.
+  end note
   state "met" as met
   met : respondedAt
+  note right of met
+Support replied within the deadline.
+  end note
   state "breached" as breached
   breached : breachedAt
+  note right of breached
+Support didn't reply in time; a reply
+now doesn't change that.
+  end note
   [*] --> due : OPEN (customer) / startClock
   due --> met : RESPONDED from lifecycle / meet
   due --> breached : MISSED at dueAt / breach
@@ -262,21 +611,52 @@ stateDiagram-v2
   breached --> [*]
 ```
 
+How a row is born:
+
+- `OPEN (customer)` → `due`. The customer opens a ticket, which starts the clock for the first reply: 1 hour if urgent, 8 hours if normal.
+
+From `due`:
+
+- The clock sends `MISSED` at dueAt. The first-reply deadline for the ticket's priority has passed.
+- `RESPONDED from lifecycle` → `met`. An agent replied, asked the customer something, or solved the ticket in time.
+- `MISSED at dueAt` → `breached`. The deadline passed with no reply from support, so the SLA is broken.
+
 ### `resolution`, on `tickets.resolutionState`
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so.
+The resolution SLA clock: the ticket must be solved within 4 hours if urgent or 3 days if normal, not counting time spent waiting on the customer.
+
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "running" as running
   running : dueAt
+  note right of running
+The ticket is being worked on and the
+time to solve it is counting down.
+  end note
   state "paused" as paused
   paused : remainingMs
+  note right of paused
+The clock is stopped while support waits
+on the customer; time spent waiting
+doesn't count.
+  end note
   state "breached" as breached
   breached : breachedAt
+  note right of breached
+The ticket wasn't solved in time;
+nothing that happens to it later changes
+that.
+  end note
   state "met" as met
   met : remainingMs
+  note right of met
+The ticket was solved in time; the clock
+is stopped with the time that was left,
+in case the customer reopens it.
+  end note
   [*] --> running : OPEN (customer) / startClock
   running --> paused : PAUSE from lifecycle / pause
   running --> met : SOLVED from lifecycle / meet
@@ -287,27 +667,75 @@ stateDiagram-v2
   breached --> [*]
 ```
 
+How a row is born:
+
+- `OPEN (customer)` → `running`. The customer opens a ticket, which starts the clock to solve it: 4 hours if urgent, 3 days if normal.
+
+From `running`:
+
+- The clock sends `MISSED` at dueAt. The time allowed to solve the ticket has run out.
+- `PAUSE from lifecycle` → `paused`. Support is waiting on the customer, so the clock stops and keeps the time that was left.
+- `SOLVED from lifecycle` → `met`. The ticket was solved in time.
+- `MISSED at dueAt` → `breached`. The ticket wasn't solved in time, so the SLA is broken.
+
+From `paused`:
+
+- `RESUME from lifecycle` → `running`. The customer answered, so the clock starts again with the time that was left.
+- `SOLVED from lifecycle` → `met`. The ticket was solved while the clock was stopped, so it counts as in time.
+
+From `met`:
+
+- `REOPENED from lifecycle` → `running`. The customer reopened the solved ticket, so the clock starts again with the time that was left.
+
 ## 5. AI generation jobs
 
 ### `job`, on `jobs.state`
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so.
+A user's AI generation job, run by outside workers: queued, claimed by a worker, retried with a growing wait if it fails or goes quiet, and given up after four runs.
+
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "queued" as queued
   queued : attempt
+  note right of queued
+The job is waiting for a worker to pick
+it up; a user can have at most 3 jobs
+running at once.
+  end note
   state "running" as running
   running : attempt, workerId, startedAt, deadline
+  note right of running
+A worker is running the job and must
+check in at least every 30 seconds to
+show it is still alive.
+  end note
   state "retrying" as retrying
   retrying : attempt, lastError, retryAt
+  note right of retrying
+The last run failed or went quiet; the
+job waits before its next run, 1, 4,
+then 16 seconds.
+  end note
   state "succeeded" as succeeded
   succeeded : attempt, output, finishedAt
+  note right of succeeded
+The job finished and its output is
+ready.
+  end note
   state "failed" as failed
   failed : attempts, error, failedAt
+  note right of failed
+Every run failed or went quiet, four in
+all, so the job has given up.
+  end note
   state "cancelled" as cancelled
   cancelled : cancelledAt
+  note right of cancelled
+The user cancelled the job.
+  end note
   [*] --> queued : ENQUEUE (owner) / enqueue
   queued --> running : START(workerId) (server) [underLimit] / claim
   queued --> cancelled : CANCEL (owner) / cancel
@@ -324,3 +752,29 @@ stateDiagram-v2
   failed --> [*]
   cancelled --> [*]
 ```
+
+How a row is born:
+
+- `ENQUEUE (owner)` → `queued`. The user asks for a generation; the job joins the queue for its first run.
+
+From `queued`:
+
+- `START(workerId) (server)` [underLimit] → `running`. A worker claims the job, allowed only while fewer than 3 of the user's jobs are running.
+- `CANCEL (owner)` → `cancelled`. The user cancels the job before it finishes; it won't run again.
+
+From `running`:
+
+- The clock sends `STALLED` at deadline. 30 seconds have passed without a heartbeat from the worker.
+- `HEARTBEAT(attempt) (server)` [currentRun] stays put. The worker checks in to say it is still working, which gives it another 30 seconds.
+- `SUCCEEDED(attempt, output) (server)` [currentRun] → `succeeded`. The worker reports the job finished, with its output.
+- `FAILED(attempt, error) (server)` [1. currentRun, retriesLeft] → `retrying`. The worker reports an error and the job has runs left, so it will be retried after a short wait.
+- `FAILED(attempt, error) (server)` [2. currentRun] → `failed`. The worker reports an error on the fourth and last run, so the job gives up.
+- `STALLED at deadline` [1. retriesLeft] → `retrying`. The worker went quiet, so the job is treated as failed and retried after a short wait.
+- `STALLED at deadline` [else] → `failed`. The worker went quiet on the fourth and last run, so the job gives up.
+- `CANCEL (owner)` → `cancelled`. The user cancels the job before it finishes; it won't run again.
+
+From `retrying`:
+
+- The clock sends `RETRY_DUE` at retryAt. The wait before the next run is over.
+- `RETRY_DUE at retryAt` → `queued`. The wait is over, so the job goes back in the queue for its next run.
+- `CANCEL (owner)` → `cancelled`. The user cancels the job before it finishes; it won't run again.

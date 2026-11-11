@@ -19,6 +19,7 @@ export const fulfillment = defineMachine(
     name: "fulfillment",
     table: "orders",
     field: "fulfillmentState",
+    description: "The goods side of an order: the warehouse packs it once the free cancellation window has closed, ships it once it's paid for, and takes it back if it's returned.",
     callers: {
       customer: "Only the customer who placed the order can do that.",
       warehouse: "Only the warehouse can do that.",
@@ -40,33 +41,38 @@ export const fulfillment = defineMachine(
     },
 
     states: {
-      start: { on: { PLACE: { to: "unfulfilled" } } },
+      start: { on: { PLACE: { to: "unfulfilled", description: "The customer places an order; nothing has been done with the goods yet." } } },
       unfulfilled: {
+        description: "The order is waiting for the warehouse; it can't be packed while the customer can still cancel for free.",
         on: {
-          PACK: { to: "packed", guard: "windowClosed", effect: "pack" },
-          ORDER_CANCELLED: { to: "cancelled", effect: "cancel" },
+          PACK: { to: "packed", guard: "windowClosed", effect: "pack", description: "The warehouse packs the order, allowed only once the free cancellation window has closed." },
+          ORDER_CANCELLED: { to: "cancelled", effect: "cancel", description: "The payment side called the order off (cancelled, unpaid or declined), so there is nothing to pack." },
         },
       },
       packed: {
+        description: "The order is packed and waiting to go out; it can't ship until the money has been taken.",
         on: {
-          SHIP: { to: "shipped", guard: "paymentCaptured", effect: "ship" },
-          ORDER_CANCELLED: { to: "cancelled", effect: "cancel" },
+          SHIP: { to: "shipped", guard: "paymentCaptured", effect: "ship", description: "The warehouse hands the parcel to a carrier, allowed only once the payment has been taken." },
+          ORDER_CANCELLED: { to: "cancelled", effect: "cancel", description: "The charge was declined, so the packed order is called off and won't ship." },
         },
       },
       shipped: {
-        on: { DELIVERED: { to: "delivered", effect: "deliver" } },
+        description: "The parcel is with the carrier, on its way to the customer.",
+        on: { DELIVERED: { to: "delivered", effect: "deliver", description: "The carrier reports the parcel delivered." } },
       },
       delivered: {
+        description: "The customer has the goods; they can still send them back.",
         on: {
           RETURN_RECEIVED: {
             to: "returned",
             effect: "receiveReturn",
             sends: [{ machine: "payment", event: "RETURNED", onRefused: "rollback" }],
+            description: "The warehouse receives the goods back; they go back into stock and the customer is refunded.",
           },
         },
       },
-      returned: {},
-      cancelled: {},
+      returned: { description: "The goods came back and are in stock again; the refund is handled by the payment." },
+      cancelled: { description: "The order was called off before it shipped; nothing was sent." },
     },
   },
   {

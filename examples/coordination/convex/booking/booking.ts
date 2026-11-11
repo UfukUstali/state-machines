@@ -28,13 +28,14 @@ export const OFFER_MS = 15 * 60_000;
 export const TAKES_A_PLACE = ["held", "offered", "confirmed", "checked_in"] as const;
 
 const offer = { machine: "booking", event: "OFFER", onRefused: "ignore" } as const;
-const cancel = { to: "cancelled", effect: "cancel", sends: [offer] } as const;
+const cancel = { to: "cancelled", effect: "cancel", sends: [offer], description: "The customer cancels; the place they had comes free for the first booking on the waitlist, and a paid booking is refunded." } as const;
 
 export const booking = defineMachine(
   schema,
   {
     name: "booking",
     table: "bookings",
+    description: "A customer's booking for one place in a time slot: held while they pay, or put on a waitlist when the slot is full, then checked in and completed at the front desk.",
     callers: {
       customer: "Only the customer who made this booking can do that.",
       desk: "Only the front desk can do that.",
@@ -58,50 +59,54 @@ export const booking = defineMachine(
         on: {
           // The first transition whose guards pass wins.
           REQUEST: [
-            { to: "held", guard: ["placeFree", "nobodyWaiting"] },
-            { to: "waitlisted", effect: "joinWaitlist" },
+            { to: "held", guard: ["placeFree", "nobodyWaiting"], description: "The customer asks for a place; one is free and nobody is waiting ahead of them, so it's held while they pay." },
+            { to: "waitlisted", effect: "joinWaitlist", description: "The customer asks for a place, but the slot is full or others are already waiting, so the booking joins the back of the waitlist." },
           ],
         },
       },
       held: {
-        timers: { HOLD_LAPSED: { after: HOLD_MS } },
+        description: "A place is held for this customer for 10 minutes while they pay.",
+        timers: { HOLD_LAPSED: { after: HOLD_MS, description: "Ten minutes have passed since the place was held and the customer still hasn't paid." } },
         on: {
-          PAY: { to: "confirmed", effect: "confirm" },
-          HOLD_LAPSED: { to: "expired", effect: "lapse", sends: [offer] },
+          PAY: { to: "confirmed", effect: "confirm", description: "The payment provider reports that the customer paid, so the place is theirs." },
+          HOLD_LAPSED: { to: "expired", effect: "lapse", sends: [offer], description: "The customer didn't pay in time; the hold ends and the place is offered to the first booking on the waitlist." },
           CANCEL: cancel,
         },
       },
       waitlisted: {
+        description: "The slot was full, so the booking waits in line for a place; the first to join is the first offered one.",
         on: {
           // Only a booking sends it, and the link picked this one. The guards
           // say the same again, so a sender's mistake can't overbook or jump the line.
-          OFFER: { to: "offered", guard: ["placeFree", "firstInLine"], effect: "offerPlace" },
-          // Leaving the line frees nothing, so it tells nobody.
-          CANCEL: { to: "cancelled", effect: "cancel" },
+          OFFER: { to: "offered", guard: ["placeFree", "firstInLine"], effect: "offerPlace", description: "A place has come free and this booking is first in line, so the place is offered to it." },
+          CANCEL: { to: "cancelled", effect: "cancel", description: "The customer leaves the waitlist; they had no place, so nobody else is offered one." },
         },
       },
       offered: {
-        timers: { OFFER_LAPSED: { after: OFFER_MS } },
+        description: "A place came free and is kept for this customer for 15 minutes while they pay.",
+        timers: { OFFER_LAPSED: { after: OFFER_MS, description: "Fifteen minutes have passed since the place was offered and the customer still hasn't paid." } },
         on: {
-          PAY: { to: "confirmed", effect: "confirm" },
-          OFFER_LAPSED: { to: "expired", effect: "lapse", sends: [offer] },
+          PAY: { to: "confirmed", effect: "confirm", description: "The payment provider reports that the customer paid for the offered place, so it's theirs." },
+          OFFER_LAPSED: { to: "expired", effect: "lapse", sends: [offer], description: "The customer didn't take up the offer in time; the place passes to the next booking in line." },
           CANCEL: cancel,
         },
       },
       confirmed: {
+        description: "Paid for; the place is the customer's until they turn up or cancel.",
         on: {
-          CHECK_IN: { to: "checked_in", effect: "checkIn" },
-          NO_SHOW: { to: "no_show", guard: "slotStarted", effect: "markNoShow" },
+          CHECK_IN: { to: "checked_in", effect: "checkIn", description: "The customer arrives and the front desk checks them in." },
+          NO_SHOW: { to: "no_show", guard: "slotStarted", effect: "markNoShow", description: "The slot has started without the customer, so the front desk marks them as not having turned up." },
           CANCEL: cancel,
         },
       },
       checked_in: {
-        on: { COMPLETE: { to: "completed", effect: "complete" } },
+        description: "The customer has arrived and is using their place.",
+        on: { COMPLETE: { to: "completed", effect: "complete", description: "The front desk marks the visit as finished." } },
       },
-      completed: {},
-      no_show: {},
-      cancelled: {},
-      expired: {},
+      completed: { description: "The customer came and the visit is over." },
+      no_show: { description: "The customer paid but didn't turn up for the slot." },
+      cancelled: { description: "The customer cancelled; only a paid booking got money back." },
+      expired: { description: "The hold or the offer ran out before the customer paid." },
     },
   },
   {

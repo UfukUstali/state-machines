@@ -10,28 +10,66 @@ A sends arrow can reach zero to many rows. Links are limited to four deep and 10
 
 ### `booking`, on `bookings.state`
 
-Under each state are its own data fields.
+A customer's booking for one place in a time slot: held while they pay, or put on a waitlist when the slot is full, then checked in and completed at the front desk.
+
+Under each state are its own data fields. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "held" as held
+  note right of held
+A place is held for this customer for 10
+minutes while they pay.
+  end note
   state "waitlisted" as waitlisted
   waitlisted : joinedAt
+  note right of waitlisted
+The slot was full, so the booking waits
+in line for a place; the first to join
+is the first offered one.
+  end note
   state "offered" as offered
   offered : offeredAt
+  note right of offered
+A place came free and is kept for this
+customer for 15 minutes while they pay.
+  end note
   state "confirmed" as confirmed
   confirmed : paymentId, paid
+  note right of confirmed
+Paid for; the place is the customer's
+until they turn up or cancel.
+  end note
   state "checked_in" as checked_in
   checked_in : paymentId, checkedInAt
+  note right of checked_in
+The customer has arrived and is using
+their place.
+  end note
   state "completed" as completed
   completed : paymentId, completedAt
+  note right of completed
+The customer came and the visit is over.
+  end note
   state "no_show" as no_show
   no_show : paymentId, markedAt
+  note right of no_show
+The customer paid but didn't turn up for
+the slot.
+  end note
   state "cancelled" as cancelled
   cancelled : refunded, cancelledAt
+  note right of cancelled
+The customer cancelled; only a paid
+booking got money back.
+  end note
   state "expired" as expired
   expired : lapsed
+  note right of expired
+The hold or the offer ran out before the
+customer paid.
+  end note
   [*] --> held : REQUEST (customer) [1. placeFree, nobodyWaiting]
   [*] --> waitlisted : REQUEST (customer) [else] / joinWaitlist
   held --> confirmed : PAY(paymentId) (server) / confirm
@@ -52,6 +90,40 @@ stateDiagram-v2
   expired --> [*]
 ```
 
+How a row is born:
+
+- `REQUEST (customer)` [1. placeFree, nobodyWaiting] → `held`. The customer asks for a place; one is free and nobody is waiting ahead of them, so it's held while they pay.
+- `REQUEST (customer)` [else] → `waitlisted`. The customer asks for a place, but the slot is full or others are already waiting, so the booking joins the back of the waitlist.
+
+From `held`:
+
+- The clock sends `HOLD_LAPSED` after 10 minutes. Ten minutes have passed since the place was held and the customer still hasn't paid.
+- `PAY(paymentId) (server)` → `confirmed`. The payment provider reports that the customer paid, so the place is theirs.
+- `HOLD_LAPSED after 10 minutes` → `expired`. The customer didn't pay in time; the hold ends and the place is offered to the first booking on the waitlist.
+- `CANCEL (customer)` → `cancelled`. The customer cancels; the place they had comes free for the first booking on the waitlist, and a paid booking is refunded.
+
+From `waitlisted`:
+
+- `OFFER from booking` [placeFree, firstInLine] → `offered`. A place has come free and this booking is first in line, so the place is offered to it.
+- `CANCEL (customer)` → `cancelled`. The customer leaves the waitlist; they had no place, so nobody else is offered one.
+
+From `offered`:
+
+- The clock sends `OFFER_LAPSED` after 15 minutes. Fifteen minutes have passed since the place was offered and the customer still hasn't paid.
+- `PAY(paymentId) (server)` → `confirmed`. The payment provider reports that the customer paid for the offered place, so it's theirs.
+- `OFFER_LAPSED after 15 minutes` → `expired`. The customer didn't take up the offer in time; the place passes to the next booking in line.
+- `CANCEL (customer)` → `cancelled`. The customer cancels; the place they had comes free for the first booking on the waitlist, and a paid booking is refunded.
+
+From `confirmed`:
+
+- `CHECK_IN (desk)` → `checked_in`. The customer arrives and the front desk checks them in.
+- `NO_SHOW (desk)` [slotStarted] → `no_show`. The slot has started without the customer, so the front desk marks them as not having turned up.
+- `CANCEL (customer)` → `cancelled`. The customer cancels; the place they had comes free for the first booking on the waitlist, and a paid booking is refunded.
+
+From `checked_in`:
+
+- `COMPLETE (desk)` → `completed`. The front desk marks the visit as finished.
+
 ## 2. Lobby and match
 
 The machines, and the declared links between them (dotted).
@@ -69,22 +141,49 @@ flowchart LR
 
 ### `match`, on `matches.state`
 
-Under each state are its own data fields.
+A game lobby that fills with players, counts down once everyone's ready and the host starts it, and runs until one player is left.
+
+Under each state are its own data fields. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "empty" as empty
+  note right of empty
+A new lobby with nobody in it yet; the
+first player to join becomes the host.
+  end note
   state "waiting" as waiting
   waiting : host
+  note right of waiting
+The lobby is open: players join and get
+ready, and the host starts the match
+once enough of them are ready.
+  end note
   state "countdown" as countdown
   countdown : host
+  note right of countdown
+The match is about to begin; any player
+leaving now calls it off.
+  end note
   state "in_progress" as in_progress
   in_progress : startedAt
+  note right of in_progress
+The match is being played, with no host,
+until only one player is left.
+  end note
   state "finished" as finished
   finished : winner, finishedAt
+  note right of finished
+The match is over; the last player
+standing won.
+  end note
   state "abandoned" as abandoned
   abandoned : abandonedAt
+  note right of abandoned
+Everyone left before the match got
+going.
+  end note
   [*] --> empty : CREATE (anyone)
   empty --> waiting : JOIN(name) (anyone) / seatHost, creates 1+ player by SEAT
   waiting --> waiting : JOIN(name) (anyone) [hasRoom] / seatPlayer, creates 1+ player by SEAT
@@ -100,20 +199,66 @@ stateDiagram-v2
   abandoned --> [*]
 ```
 
+How a row is born:
+
+- `CREATE (anyone)` → `empty`. Someone opens a new lobby; it stays empty until the first player joins.
+
+From `empty`:
+
+- `JOIN(name) (anyone)` → `waiting`. The first player joins and becomes the host.
+
+From `waiting`:
+
+- `JOIN(name) (anyone)` [hasRoom] stays put. Another player joins, as long as the lobby isn't full.
+- `START (host)` [enoughPlayers, everyoneReady] → `countdown`. The host starts the match once there are enough players and all of them are ready, which begins a 10-second countdown.
+- `PLAYER_LEFT from player` [1. nobodyLeft] → `abandoned`. The last player in the lobby leaves, so it's abandoned.
+- `PLAYER_LEFT from player` [else] stays put. A player leaves but others are still in the lobby; if the host left, whoever has been in the lobby longest becomes host.
+
+From `countdown`:
+
+- The clock sends `GO` after 10 seconds. Ten seconds have passed since the host started the countdown.
+- `GO after 10 seconds` → `in_progress`. The countdown ends, so the match begins and every ready player starts playing.
+- `PLAYER_LEFT from player` [1. nobodyLeft] → `abandoned`. The last player leaves during the countdown, so the lobby is abandoned.
+- `PLAYER_LEFT from player` [else] → `waiting`. A player leaves during the countdown, so it's called off and the lobby goes back to waiting; if the host left, whoever has been in the lobby longest becomes host.
+
+From `in_progress`:
+
+- `PLAYER_LEFT from player` [1. oneLeft] → `finished`. A player drops out and only one is still playing, so the match ends and that player is told they won.
+- `PLAYER_LEFT from player` [else] stays put. A player drops out but others are still playing, so the match carries on.
+
 ### `player`, on `players.state`
 
-Under each state are its own data fields.
+One player in one match, from joining the lobby through getting ready and playing, until they leave or win.
+
+Under each state are its own data fields. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "joined" as joined
+  note right of joined
+The player is in the lobby but not ready
+yet.
+  end note
   state "ready" as ready
+  note right of ready
+The player is ready and waiting for the
+match to start.
+  end note
   state "playing" as playing
+  note right of playing
+The player is in the running match.
+  end note
   state "won" as won
   won : wonAt
+  note right of won
+The player was the last one standing.
+  end note
   state "left" as left
   left : leftAt
+  note right of left
+The player left the lobby or the match.
+  end note
   [*] --> joined : SEAT from match
   joined --> ready : READY (anyone)
   joined --> left : LEAVE (anyone) [1. matchActive] / leave, sends PLAYER_LEFT to match (rollback)
@@ -127,6 +272,28 @@ stateDiagram-v2
   won --> [*]
   left --> [*]
 ```
+
+How a row is born:
+
+- `SEAT from match` → `joined`. Someone joins a match's lobby, and the match seats them as a new player.
+
+From `joined`:
+
+- `READY (anyone)` → `ready`. The player says they're ready to play.
+- `LEAVE (anyone)` [1. matchActive] → `left`. The player leaves while the match is still on; the match must take the news, so it can pass the host on, call off a countdown or end the game.
+- `LEAVE (anyone)` [else] → `left`. The player leaves a match that has already ended or been removed; the match is told, but it's fine if it no longer cares.
+
+From `ready`:
+
+- `MATCH_STARTED from match` → `playing`. The countdown ended and the match began, so the player starts playing.
+- `LEAVE (anyone)` [1. matchActive] → `left`. The player leaves while the match is still on; the match must take the news, so it can pass the host on, call off a countdown or end the game.
+- `LEAVE (anyone)` [else] → `left`. The player leaves a match that has already ended or been removed; the match is told, but it's fine if it no longer cares.
+
+From `playing`:
+
+- `WON from match` → `won`. Everyone else has dropped out, so the match names this player the winner.
+- `LEAVE (anyone)` [1. matchActive] → `left`. The player leaves while the match is still on; the match must take the news, so it can pass the host on, call off a countdown or end the game.
+- `LEAVE (anyone)` [else] → `left`. The player leaves a match that has already ended or been removed; the match is told, but it's fine if it no longer cares.
 
 ## 3. Content publishing
 
@@ -145,18 +312,38 @@ flowchart LR
 
 ### `post`, on `posts.state`
 
-Under each state are its own data fields.
+A post whose content is written as a series of revisions; it says which revision readers see.
+
+Under each state are its own data fields. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "draft" as draft
+  note right of draft
+The post has never been published; its
+first revision is still to be written
+and approved.
+  end note
   state "published" as published
   published : live, publishedAt
+  note right of published
+The post is live, and readers see its
+live revision.
+  end note
   state "unpublished" as unpublished
   unpublished : lastLive, unpublishedAt
+  note right of unpublished
+The post is taken down and readers can't
+see it; its last live revision is kept
+so it can go back up.
+  end note
   state "archived" as archived
   archived : archivedAt
+  note right of archived
+The post is retired for good; nothing
+more can change it.
+  end note
   [*] --> draft : CREATE (anyone)
   draft --> published : REVISION_PUBLISHED from revision / goLive
   draft --> draft : EDIT (anyone) [noOpenRevision] / startOver, creates 1+ revision by OPEN
@@ -171,24 +358,73 @@ stateDiagram-v2
   archived --> [*]
 ```
 
+How a row is born:
+
+- `CREATE (anyone)` → `draft`. An author creates a new post; readers see nothing until its first revision is published.
+
+From `draft`:
+
+- `REVISION_PUBLISHED from revision` → `published`. The post's first revision is published, so the post goes live with it.
+- `EDIT (anyone)` [noOpenRevision] stays put. An author starts a revision from a blank body: the first one, or a fresh one after an earlier one was discarded; only one revision can be open at a time.
+- `ARCHIVE (anyone)` → `archived`. The post is archived for good, and any of its revisions still being written, reviewed or waiting to go live are withdrawn.
+
+From `published`:
+
+- `REVISION_PUBLISHED from revision` stays put. A newer revision is published, so it goes live and the one it replaces is marked superseded.
+- `EDIT (anyone)` [noOpenRevision] stays put. An author starts a new revision as a copy of the live one, while the post stays live; only one revision can be open at a time.
+- `UNPUBLISH (anyone)` → `unpublished`. The post is taken down; its last live revision is remembered so it can be put back.
+- `ARCHIVE (anyone)` → `archived`. The post is archived for good, and any of its revisions still being written, reviewed or waiting to go live are withdrawn.
+
+From `unpublished`:
+
+- `REVISION_PUBLISHED from revision` → `published`. A newer revision is published while the post is down, so the post goes live again with it and the old one is marked superseded.
+- `REPUBLISH (anyone)` → `published`. The post goes back up with the revision that was live before it came down.
+- `ARCHIVE (anyone)` → `archived`. The post is archived for good, and any of its revisions still being written, reviewed or waiting to go live are withdrawn.
+
 ### `revision`, on `revisions.state`
 
-Under each state are its own data fields.
+One revision of a post's content, which goes through review once: written, reviewed, then published straight away or at a set time, until a later revision replaces it.
+
+Under each state are its own data fields. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "draft" as draft
+  note right of draft
+The author is writing this revision.
+  end note
   state "in_review" as in_review
   in_review : submittedAt
+  note right of in_review
+The revision is waiting for a reviewer
+to publish it, schedule it or send it
+back.
+  end note
   state "scheduled" as scheduled
   scheduled : publishAt
+  note right of scheduled
+Approved and waiting to go live at its
+publish time, which may be days away.
+  end note
   state "published" as published
   published : publishedAt
+  note right of published
+This is the post's live revision, or was
+until the post was taken down.
+  end note
   state "superseded" as superseded
   superseded : publishedAt, supersededAt
+  note right of superseded
+A later revision replaced this one.
+  end note
   state "discarded" as discarded
   discarded : discardedAt
+  note right of discarded
+Thrown away by its author, or withdrawn
+because its post was archived or removed
+before it went live.
+  end note
   [*] --> draft : OPEN from post
   draft --> in_review : SUBMIT (anyone) / submit
   draft --> discarded : DISCARD (anyone) / discard
@@ -208,31 +444,97 @@ stateDiagram-v2
   discarded --> [*]
 ```
 
+How a row is born:
+
+- `OPEN from post` → `draft`. An author starts editing the post, which opens this revision as a new draft.
+
+From `draft`:
+
+- `SUBMIT (anyone)` → `in_review`. The author sends the revision for review.
+- `DISCARD (anyone)` → `discarded`. The author throws the revision away.
+- `POST_ARCHIVED from post` → `discarded`. The post was archived before this revision went live, so the revision is withdrawn.
+
+From `in_review`:
+
+- `REQUEST_CHANGES (anyone)` → `draft`. The reviewer sends it back to the author for changes.
+- `PUBLISH (anyone)` → `published`. Someone publishes the revision now, and the post makes it live in place of the one before.
+- `SCHEDULE(publishAt) (anyone)` [inFuture] → `scheduled`. The reviewer approves it to go live at a set time in the future.
+- `POST_ARCHIVED from post` → `discarded`. The post was archived before this revision went live, so the revision is withdrawn.
+
+From `scheduled`:
+
+- The clock sends `PUBLISH_DUE` at publishAt. The publish time chosen for this revision has arrived.
+- `SCHEDULE(publishAt) (anyone)` [inFuture] stays put. Someone picks a new publish time in the future, and the revision waits for that instead.
+- `UNSCHEDULE (anyone)` → `in_review`. Someone calls off the scheduled time, so the revision goes back to review.
+- `PUBLISH (anyone)` → `published`. Someone publishes the revision now, and the post makes it live in place of the one before.
+- `PUBLISH_DUE at publishAt` [1. postOpen] → `published`. The publish time arrives and the post is still open, so the revision goes live.
+- `PUBLISH_DUE at publishAt` [else] → `discarded`. The publish time arrives but the post has been archived or removed, so the revision is thrown away instead of going live.
+- `POST_ARCHIVED from post` → `discarded`. The post was archived before this revision went live, so the revision is withdrawn.
+
+From `published`:
+
+- `SUPERSEDED from post` → `superseded`. A later revision of the post was published and replaced this one.
+
 ## 4. Onboarding and KYC
 
 ### `kyc`, on `users.state`
 
-Under each state are its own data fields.
+A user's identity check: they confirm their email with a link, then an outside provider checks who they are, and a rejection can be appealed once; an admin can suspend them at any stage.
+
+Under each state are its own data fields. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "email_unverified" as email_unverified
   email_unverified : token, resends, expiresAt
+  note right of email_unverified
+The user has been emailed a link and has
+15 minutes to open it.
+  end note
   state "link_expired" as link_expired
   link_expired : resends
+  note right of link_expired
+The link ran out unused; the user can
+ask for a new one.
+  end note
   state "email_verified" as email_verified
   email_verified : verifiedAt
+  note right of email_verified
+The email is confirmed; the user still
+has to start the identity check.
+  end note
   state "identity_pending" as identity_pending
   identity_pending : inquiryId
+  note right of identity_pending
+Waiting for the identity provider to
+report its decision.
+  end note
   state "verified" as verified
   verified : inquiryId, verifiedAt
+  note right of verified
+The user's email and identity are both
+confirmed.
+  end note
   state "rejected" as rejected
   rejected : inquiryId, reason, appealed
+  note right of rejected
+The identity check failed; the user can
+appeal the decision once.
+  end note
   state "appeal" as appeal
   appeal : inquiryId, reason, message
+  note right of appeal
+An admin is reviewing the user's appeal
+against the rejection.
+  end note
   state "suspended" as suspended
   suspended : reason, suspendedAt, resume
+  note right of suspended
+An admin has paused the user at whatever
+stage they were at; that stage is
+remembered so they can go back to it.
+  end note
   [*] --> email_unverified : SIGN_UP (user) / sendFirstLink
   email_unverified --> email_verified : VERIFY_EMAIL(token) (user) [tokenMatches] / verifyEmail
   email_unverified --> email_unverified : RESEND (user) [canResend] / sendLink
@@ -262,27 +564,108 @@ stateDiagram-v2
   suspended --> suspended : IDENTITY_DECLINED(inquiryId, reason) (server) [resumesPending] / resultMeanwhile
 ```
 
+How a row is born:
+
+- `SIGN_UP (user)` → `email_unverified`. The user signs up, and a link to confirm their email, valid for 15 minutes, is sent to them.
+
+From `email_unverified`:
+
+- The clock sends `LINK_EXPIRED` at expiresAt. The latest link's 15 minutes are up and the user hasn't opened it.
+- `VERIFY_EMAIL(token) (user)` [tokenMatches] → `email_verified`. The user opens the latest link, which confirms the email address is theirs.
+- `RESEND (user)` [canResend] stays put. The user asks for a fresh link, which replaces the old one and restarts the 15 minutes; only three resends are allowed.
+- `LINK_EXPIRED at expiresAt` → `link_expired`. The link ran out before the user opened it.
+- `SUSPEND(reason) (admin)` → `suspended`. An admin suspends the user, giving a reason, at whatever stage they're at; the stage is remembered so they can go back to it.
+
+From `link_expired`:
+
+- `RESEND (user)` [canResend] → `email_unverified`. The user asks for a new link and gets another 15 minutes, unless they've used up their three resends.
+- `SUSPEND(reason) (admin)` → `suspended`. An admin suspends the user, giving a reason, at whatever stage they're at; the stage is remembered so they can go back to it.
+
+From `email_verified`:
+
+- `START_IDENTITY (user)` → `identity_pending`. The user starts the identity check with the outside provider.
+- `SUSPEND(reason) (admin)` → `suspended`. An admin suspends the user, giving a reason, at whatever stage they're at; the stage is remembered so they can go back to it.
+
+From `identity_pending`:
+
+- `IDENTITY_APPROVED(inquiryId) (server)` [sameInquiry] → `verified`. The identity provider reports that this check passed, so the user is verified.
+- `IDENTITY_DECLINED(inquiryId, reason) (server)` [sameInquiry] → `rejected`. The identity provider reports that this check failed, with a reason, so the user is rejected.
+- `SUSPEND(reason) (admin)` → `suspended`. An admin suspends the user, giving a reason, at whatever stage they're at; the stage is remembered so they can go back to it.
+
+From `verified`:
+
+- `SUSPEND(reason) (admin)` → `suspended`. An admin suspends the user, giving a reason, at whatever stage they're at; the stage is remembered so they can go back to it.
+
+From `rejected`:
+
+- `APPEAL(message) (user)` [canAppeal] → `appeal`. The user appeals the rejection with a message, which they can do only once.
+- `SUSPEND(reason) (admin)` → `suspended`. An admin suspends the user, giving a reason, at whatever stage they're at; the stage is remembered so they can go back to it.
+
+From `appeal`:
+
+- `UPHOLD_APPEAL (admin)` → `verified`. An admin accepts the appeal, so the user is verified after all.
+- `DENY_APPEAL (admin)` → `rejected`. An admin turns the appeal down, so the rejection stands and can't be appealed again.
+- `SUSPEND(reason) (admin)` → `suspended`. An admin suspends the user, giving a reason, at whatever stage they're at; the stage is remembered so they can go back to it.
+
+From `suspended`:
+
+- `LIFT (admin)` [1. was_email_unverified] → `email_unverified`. An admin lifts the suspension, and the user goes back to waiting for their email link, with a fresh 15 minutes.
+- `LIFT (admin)` [2. was_link_expired] → `link_expired`. An admin lifts the suspension, and the user goes back to having an expired link.
+- `LIFT (admin)` [3. was_email_verified] → `email_verified`. An admin lifts the suspension, and the user goes back to having a confirmed email, ready to start the identity check.
+- `LIFT (admin)` [4. was_identity_pending] → `identity_pending`. An admin lifts the suspension, and the user goes back to waiting for the identity provider.
+- `LIFT (admin)` [5. was_verified] → `verified`. An admin lifts the suspension, and the user goes back to being verified.
+- `LIFT (admin)` [6. was_rejected] → `rejected`. An admin lifts the suspension, and the user goes back to being rejected.
+- `LIFT (admin)` [7. was_appeal] → `appeal`. An admin lifts the suspension, and the user's appeal goes back to being reviewed.
+- `IDENTITY_APPROVED(inquiryId) (server)` [resumesPending] stays put. The identity provider approves the check while the user is suspended; they stay suspended, but will come back verified.
+- `IDENTITY_DECLINED(inquiryId, reason) (server)` [resumesPending] stays put. The identity provider declines the check while the user is suspended; they stay suspended, but will come back rejected.
+
 ## 4, the other way: suspension as a second machine on the row
 
 ### `onboarding`, on `members.onboardingState`
 
-Under each state are its own data fields.
+A member's onboarding: they confirm their email with a link, then an outside provider checks who they are; while their access is suspended they can't take a step, but the provider's result still lands.
+
+Under each state are its own data fields. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "email_unverified" as email_unverified
   email_unverified : token, resends, expiresAt
+  note right of email_unverified
+The member has been emailed a link and
+has 15 minutes to open it.
+  end note
   state "link_expired" as link_expired
   link_expired : resends
+  note right of link_expired
+The link ran out unused; the member can
+ask for a new one.
+  end note
   state "email_verified" as email_verified
   email_verified : verifiedAt
+  note right of email_verified
+The email is confirmed; the member still
+has to start the identity check.
+  end note
   state "identity_pending" as identity_pending
   identity_pending : inquiryId
+  note right of identity_pending
+Waiting for the identity provider to
+report its decision.
+  end note
   state "verified" as verified
   verified : inquiryId, verifiedAt
+  note right of verified
+The member's email and identity are both
+confirmed.
+  end note
   state "rejected" as rejected
   rejected : inquiryId, reason, appealed
+  note right of rejected
+The identity check failed, and
+onboarding ends there.
+  end note
   [*] --> email_unverified : SIGN_UP (user) / sendFirstLink, born with access
   email_unverified --> email_verified : VERIFY_EMAIL(token) (user) [active, tokenMatches] / verifyEmail
   email_unverified --> email_unverified : RESEND (user) [active, canResend] / sendLink
@@ -295,44 +678,120 @@ stateDiagram-v2
   rejected --> [*]
 ```
 
+How a row is born:
+
+- `SIGN_UP (user)` → `email_unverified`. The member signs up, and a link to confirm their email, valid for 15 minutes, is sent to them.
+
+From `email_unverified`:
+
+- The clock sends `LINK_EXPIRED` at expiresAt. The latest link's 15 minutes are up and the member hasn't opened it; a suspension doesn't stop the clock.
+- `VERIFY_EMAIL(token) (user)` [active, tokenMatches] → `email_verified`. The member opens the latest link, which confirms the email address is theirs, unless they're suspended.
+- `RESEND (user)` [active, canResend] stays put. The member asks for a fresh link, which replaces the old one and restarts the 15 minutes; not while suspended, and only three resends are allowed.
+- `LINK_EXPIRED at expiresAt` → `link_expired`. The link ran out before the member opened it.
+
+From `link_expired`:
+
+- `RESEND (user)` [active, canResend] → `email_unverified`. The member asks for a new link and gets another 15 minutes, unless they're suspended or have used up their three resends.
+
+From `email_verified`:
+
+- `START_IDENTITY (user)` [active] → `identity_pending`. The member starts the identity check with the outside provider, unless they're suspended.
+
+From `identity_pending`:
+
+- `IDENTITY_APPROVED(inquiryId) (server)` [sameInquiry] → `verified`. The identity provider reports that this check passed, so the member is verified, even if they're suspended right now.
+- `IDENTITY_DECLINED(inquiryId, reason) (server)` [sameInquiry] → `rejected`. The identity provider reports that this check failed, so the member is rejected, even if they're suspended right now.
+
 ### `access`, on `members.accessState`
 
-Under each state are its own data fields.
+Whether an admin has suspended a member; it runs beside their onboarding, so a suspension blocks the member's own steps without moving their onboarding.
+
+Under each state are its own data fields. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "active" as active
+  note right of active
+The member can take their onboarding
+steps.
+  end note
   state "suspended" as suspended
   suspended : reason, suspendedAt
+  note right of suspended
+An admin has suspended the member, who
+can't take an onboarding step until it's
+lifted.
+  end note
   [*] --> active : SIGN_UP (user), born with onboarding
   active --> suspended : SUSPEND(reason) (admin) / suspend
   suspended --> active : LIFT (admin)
 ```
 
+How a row is born:
+
+- `SIGN_UP (user)` → `active`. The member signs up and starts with full access.
+
+From `active`:
+
+- `SUSPEND(reason) (admin)` → `suspended`. An admin suspends the member, giving a reason.
+
+From `suspended`:
+
+- `LIFT (admin)` → `active`. An admin lifts the suspension, and the member picks up wherever their onboarding had got to.
+
 ## 5. Delivery dispatch
 
 ### `delivery`, on `deliveries.state`
 
-Under each state are its own data fields.
+An order on its way from the shop to the door: offered to one free driver at a time until someone accepts, then picked up and delivered, or brought back.
+
+Under each state are its own data fields. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "ready_for_pickup" as ready_for_pickup
   ready_for_pickup : passedOn
+  note right of ready_for_pickup
+No driver has the order yet, and nobody
+is free who hasn't already passed on it.
+  end note
   state "offered" as offered
   offered : expiresAt, driver, passedOn
+  note right of offered
+One driver has 30 seconds to accept the
+order.
+  end note
   state "assigned" as assigned
   assigned : driver
+  note right of assigned
+A driver has accepted the order and is
+on the way to collect it.
+  end note
   state "picked_up" as picked_up
   picked_up : driver, pickedUpAt
+  note right of picked_up
+The driver is on the road with the
+order.
+  end note
   state "delivered" as delivered
   delivered : driver, deliveredAt
+  note right of delivered
+The order reached the customer.
+  end note
   state "failed_delivery" as failed_delivery
   failed_delivery : driver, reason
+  note right of failed_delivery
+The delivery failed; the driver still
+has the order and has to bring it back.
+  end note
   state "returned" as returned
   returned : returnedAt
+  note right of returned
+The order couldn't be delivered and is
+back at the shop.
+  end note
   [*] --> ready_for_pickup : CREATE (server) / ready
   ready_for_pickup --> offered : OFFER (server) [driverFree] / offerToNext
   ready_for_pickup --> offered : DRIVER_FREE from delivery [driverFree] / offerToNext
@@ -348,3 +807,34 @@ stateDiagram-v2
   delivered --> [*]
   returned --> [*]
 ```
+
+How a row is born:
+
+- `CREATE (server)` → `ready_for_pickup`. Dispatch creates the delivery for a new order, and it waits for a driver.
+
+From `ready_for_pickup`:
+
+- `OFFER (server)` [driverFree] → `offered`. Dispatch looks for a driver, for a new order or when a new driver joins, and offers the order to the next free one who hasn't passed on it.
+- `DRIVER_FREE from delivery` [driverFree] → `offered`. A driver has just finished another job, so the order is offered to the next free driver who hasn't passed on it.
+
+From `offered`:
+
+- The clock sends `NO_ANSWER` at expiresAt. The driver's 30 seconds to answer the offer are up.
+- `ACCEPT (driver)` → `assigned`. The driver accepts, so the order is theirs and they're no longer free for other orders.
+- `DECLINE (driver)` [1. driverFree] stays put. The driver passes, so the order is offered to the next free driver who hasn't passed on it, with a fresh 30 seconds.
+- `DECLINE (driver)` [else] → `ready_for_pickup`. The driver passes and nobody else is free who hasn't, so the order waits for a driver.
+- `NO_ANSWER at expiresAt` [1. driverFree] stays put. The driver didn't answer in time, which counts as passing, so the order is offered to the next free driver with a fresh 30 seconds.
+- `NO_ANSWER at expiresAt` [else] → `ready_for_pickup`. The driver didn't answer in time and nobody else is free who hasn't passed, so the order waits for a driver.
+
+From `assigned`:
+
+- `PICK_UP(lat, lng) (driver)` → `picked_up`. The driver collects the order from the shop, and their position starts being tracked.
+
+From `picked_up`:
+
+- `DELIVER (driver)` → `delivered`. The driver hands the order over at the door; they're free again, so the oldest waiting order they haven't passed on is offered.
+- `FAIL(reason) (driver)` → `failed_delivery`. The driver couldn't deliver the order, and says why.
+
+From `failed_delivery`:
+
+- `RETURN (driver)` → `returned`. The driver brings the order back to the shop; they're free again, so the oldest waiting order they haven't passed on is offered.

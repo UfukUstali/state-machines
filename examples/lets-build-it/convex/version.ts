@@ -24,6 +24,7 @@ export const version = defineMachine(
   {
     name: "version",
     table: "versions",
+    description: "One attempt to build a kid's game from their prompt: it tries the models in turn, and ends once, giving the credits back if no game came of it.",
     events: {
       // The generation pipeline reporting back, from an internalMutation
       // (projects.report). A kid can't say a build worked.
@@ -33,23 +34,24 @@ export const version = defineMachine(
     },
     guards: { hasFallbackModel: "There's no other model left to try." },
     states: {
-      start: { on: { BUILD: { to: "building", effect: "firstModel" } } },
+      start: { on: { BUILD: { to: "building", effect: "firstModel", description: "Its project starts a build, for a new game, a retry or an edit; it begins with the first model." } } },
       building: {
-        timers: { TIMED_OUT: { after: BUILD_TIMEOUT_MS } },
+        description: "A model is generating this version; it has 20 seconds before the watchdog gives up.",
+        timers: { TIMED_OUT: { after: BUILD_TIMEOUT_MS, description: "The watchdog: 20 seconds have passed since the build began, with no finished game." } },
         on: {
-          SUCCEEDED: { to: "ready", effect: "finish", sends: [{ machine: "project", event: "BUILD_SUCCEEDED", onRefused: "ignore" }] },
-          FAILED: { to: "failed", effect: "refundFailure", sends: [{ machine: "project", event: "BUILD_FAILED", onRefused: "ignore" }] },
-          TIMED_OUT: { to: "timedOut", effect: "refundTimeout", sends: [{ machine: "project", event: "BUILD_FAILED", onRefused: "ignore" }] },
+          SUCCEEDED: { to: "ready", effect: "finish", sends: [{ machine: "project", event: "BUILD_SUCCEEDED", onRefused: "ignore" }], description: "The generation pipeline reports a finished game; the project switches to it." },
+          FAILED: { to: "failed", effect: "refundFailure", sends: [{ machine: "project", event: "BUILD_FAILED", onRefused: "ignore" }], description: "The pipeline reports an error it can't recover from; the credits go back, and the project hears the build failed." },
+          TIMED_OUT: { to: "timedOut", effect: "refundTimeout", sends: [{ machine: "project", event: "BUILD_FAILED", onRefused: "ignore" }], description: "The watchdog gives up on the build; the credits go back, and the project hears it failed." },
           // No `to`: stays building, with the same deadline.
-          TRY_FALLBACK: { guard: "hasFallbackModel", effect: "tryNextModel" },
+          TRY_FALLBACK: { guard: "hasFallbackModel", effect: "tryNextModel", description: "The current model couldn't make the game, so the pipeline moves on to the next one; the build carries on within the same 20 seconds." },
           // The project asked, so nothing is sent back to it.
-          CANCEL: { to: "cancelled", effect: "refundCancel" },
+          CANCEL: { to: "cancelled", effect: "refundCancel", description: "Its project was deleted mid-build; the build stops and the credits go back." },
         },
       },
-      ready: {},
-      failed: {},
-      timedOut: {},
-      cancelled: {},
+      ready: { description: "The build worked: this version is a playable game." },
+      failed: { description: "The pipeline gave up with an error, and the credits came back. Nothing more happens." },
+      timedOut: { description: "No game arrived within 20 seconds, and the credits came back. Nothing more happens." },
+      cancelled: { description: "Its project was deleted while it was building, and the credits came back." },
     },
   },
   {

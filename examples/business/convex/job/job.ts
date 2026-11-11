@@ -24,13 +24,14 @@ const MAX_RUNS = BACKOFF_MS.length + 1;
 const STALLED = "The worker stopped sending heartbeats.";
 
 // Queued, running and retrying jobs can be cancelled.
-const cancellable = { CANCEL: { to: "cancelled", effect: "cancel" } } as const;
+const cancellable = { CANCEL: { to: "cancelled", effect: "cancel", description: "The user cancels the job before it finishes; it won't run again." } } as const;
 
 export const job = defineMachine(
   schema,
   {
     name: "job",
     table: "jobs",
+    description: "A user's AI generation job, run by outside workers: queued, claimed by a worker, retried with a growing wait if it fails or goes quiet, and given up after four runs.",
     // No job-history reader, and a row per heartbeat: record nothing. A
     // refused timer goes to the logs instead.
     history: false,
@@ -53,35 +54,37 @@ export const job = defineMachine(
     },
 
     states: {
-      start: { on: { ENQUEUE: { to: "queued", effect: "enqueue" } } },
+      start: { on: { ENQUEUE: { to: "queued", effect: "enqueue", description: "The user asks for a generation; the job joins the queue for its first run." } } },
       queued: {
-        on: { START: { to: "running", guard: "underLimit", effect: "claim" }, ...cancellable },
+        description: "The job is waiting for a worker to pick it up; a user can have at most 3 jobs running at once.",
+        on: { START: { to: "running", guard: "underLimit", effect: "claim", description: "A worker claims the job, allowed only while fewer than 3 of the user's jobs are running." }, ...cancellable },
       },
       running: {
-        timers: { STALLED: { at: "deadline" } },
+        description: "A worker is running the job and must check in at least every 30 seconds to show it is still alive.",
+        timers: { STALLED: { at: "deadline", description: "30 seconds have passed without a heartbeat from the worker." } },
         on: {
           // Stays running, with a later deadline: the timer moves with it.
-          HEARTBEAT: { guard: "currentRun", effect: "beat" },
-          SUCCEEDED: { to: "succeeded", guard: "currentRun", effect: "succeed" },
+          HEARTBEAT: { guard: "currentRun", effect: "beat", description: "The worker checks in to say it is still working, which gives it another 30 seconds." },
+          SUCCEEDED: { to: "succeeded", guard: "currentRun", effect: "succeed", description: "The worker reports the job finished, with its output." },
           FAILED: [
-            { to: "retrying", guard: ["currentRun", "retriesLeft"], effect: "backOff" },
-            { to: "failed", guard: "currentRun", effect: "giveUp" },
+            { to: "retrying", guard: ["currentRun", "retriesLeft"], effect: "backOff", description: "The worker reports an error and the job has runs left, so it will be retried after a short wait." },
+            { to: "failed", guard: "currentRun", effect: "giveUp", description: "The worker reports an error on the fourth and last run, so the job gives up." },
           ],
-          // No heartbeat: retried as if it had failed.
           STALLED: [
-            { to: "retrying", guard: "retriesLeft", effect: "backOff" },
-            { to: "failed", effect: "giveUp" },
+            { to: "retrying", guard: "retriesLeft", effect: "backOff", description: "The worker went quiet, so the job is treated as failed and retried after a short wait." },
+            { to: "failed", effect: "giveUp", description: "The worker went quiet on the fourth and last run, so the job gives up." },
           ],
           ...cancellable,
         },
       },
       retrying: {
-        timers: { RETRY_DUE: { at: "retryAt" } },
-        on: { RETRY_DUE: { to: "queued", effect: "requeue" }, ...cancellable },
+        description: "The last run failed or went quiet; the job waits before its next run, 1, 4, then 16 seconds.",
+        timers: { RETRY_DUE: { at: "retryAt", description: "The wait before the next run is over." } },
+        on: { RETRY_DUE: { to: "queued", effect: "requeue", description: "The wait is over, so the job goes back in the queue for its next run." }, ...cancellable },
       },
-      succeeded: {},
-      failed: {},
-      cancelled: {},
+      succeeded: { description: "The job finished and its output is ready." },
+      failed: { description: "Every run failed or went quiet, four in all, so the job has given up." },
+      cancelled: { description: "The user cancelled the job." },
     },
   },
   {

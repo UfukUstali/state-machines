@@ -3,10 +3,10 @@
 // all from the manifests via the library's lib/mermaid.ts.
 //
 //   npx tsx scripts/diagrams.ts           rewrite it
-//   npx tsx scripts/diagrams.ts --check   fail if it's out of date, or the links don't line up
+//   npx tsx scripts/diagrams.ts --check   fail if it's out of date, the links don't line up, or anything has no description
 import { readFileSync, writeFileSync } from "node:fs";
 import type { Manifest } from "@convex-dev/state-machines";
-import { linkedDiagram, stateDiagram } from "@convex-dev/state-machines";
+import { explainTransitions, linkedDiagram, missingDescriptions, stateDiagram } from "@convex-dev/state-machines";
 import { machines as catalog } from "../convex/machines";
 
 const sets = [
@@ -42,9 +42,13 @@ const markdown = [
       lines.push(
         `### \`${machine.name}\`, on \`${machine.table}.${machine.field}\``,
         "",
-        "Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so.",
+        // What it's for, in the rules' own words, before how it works.
+        ...(machine.description ? [machine.description, ""] : []),
+        "Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.",
         "",
         fence(stateDiagram(machine)),
+        "",
+        explainTransitions(machine),
         "",
       );
     }
@@ -54,6 +58,12 @@ const markdown = [
 
 const diagramsPath = new URL("../docs/diagrams.md", import.meta.url);
 if (process.argv.includes("--check")) {
+  // A rule with no description draws, but can't say what it means: the check wants every one.
+  const missing = missingDescriptions(all);
+  if (missing.length) {
+    console.error(`These have no description yet:\n- ${missing.join("\n- ")}`);
+    process.exit(1);
+  }
   if (readFileSync(diagramsPath, "utf8") !== markdown) {
     console.error("docs/diagrams.md is out of date. Run `npx tsx scripts/diagrams.ts`.");
     process.exit(1);

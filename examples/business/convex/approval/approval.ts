@@ -20,11 +20,10 @@ export const MAX_APPROVERS = 20;
 
 // While nobody has decided, pending or escalated.
 const undecided = {
-  APPROVE: { to: "approved", effect: "approve", sends: [{ machine: "review", event: "APPROVED", onRefused: "rollback" }] },
-  REJECT: { to: "rejected", effect: "reject", sends: [{ machine: "review", event: "REJECTED", onRefused: "rollback" }] },
-  // Back to pending, for someone else, with a fresh 48 hours.
-  REASSIGN: { guard: "notOnRound", effect: "reassign" },
-  ROUND_CLOSED: { to: "cancelled", effect: "close" },
+  APPROVE: { to: "approved", effect: "approve", sends: [{ machine: "review", event: "APPROVED", onRefused: "rollback" }], description: "The approver approves the document, and the review counts it towards the round." },
+  REJECT: { to: "rejected", effect: "reject", sends: [{ machine: "review", event: "REJECTED", onRefused: "rollback" }], description: "The approver rejects the document with a reason, which rejects the whole round." },
+  REASSIGN: { guard: "notOnRound", effect: "reassign", description: "The document's owner or an admin hands this decision to someone else, who is told and gets a fresh 48 hours." },
+  ROUND_CLOSED: { to: "cancelled", effect: "close", description: "Another approver rejected the document, so this decision is no longer needed." },
 } as const;
 
 export const approval = defineMachine(
@@ -32,6 +31,7 @@ export const approval = defineMachine(
   {
     name: "approval",
     table: "approvals",
+    description: "One approver's decision on one round of a document's review; if they take more than 48 hours, the document's owner is told.",
     callers: {
       approver: "Only the assigned approver can decide.",
       manager: "Only the document's owner or an admin can reassign an approval.",
@@ -44,16 +44,17 @@ export const approval = defineMachine(
     guards: { notOnRound: "They're already an approver in this round." },
 
     states: {
-      start: { on: { REQUEST: { to: "pending", effect: "request" } } },
+      start: { on: { REQUEST: { to: "pending", effect: "request", description: "The document is submitted for review with this person as one of its approvers." } } },
       pending: {
+        description: "Waiting for the approver to decide; they have 48 hours before it's escalated.",
         // Moving the deadline restarts the wait without re-entering.
-        timers: { OVERDUE: { at: "overdueAt" } },
-        on: { ...undecided, OVERDUE: { to: "escalated", effect: "escalate" } },
+        timers: { OVERDUE: { at: "overdueAt", description: "48 hours have passed since the approver was asked, with no decision." } },
+        on: { ...undecided, OVERDUE: { to: "escalated", effect: "escalate", description: "The approver is taking too long, so the document's owner is told." } },
       },
-      escalated: { on: { ...undecided, REASSIGN: { ...undecided.REASSIGN, to: "pending" } } },
-      approved: {},
-      rejected: {},
-      cancelled: {},
+      escalated: { description: "The approver is overdue and the owner has been told; they can still decide, or the owner or an admin can hand it to someone else.", on: { ...undecided, REASSIGN: { ...undecided.REASSIGN, to: "pending" } } },
+      approved: { description: "This approver approved the document." },
+      rejected: { description: "This approver rejected the document, giving a reason." },
+      cancelled: { description: "The round ended before this approver decided, because someone else rejected the document." },
     },
   },
   {
