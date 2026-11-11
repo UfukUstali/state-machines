@@ -153,14 +153,37 @@ stateDiagram-v2
   direction LR
   state "building" as building
   building : model
+  note right of building
+A model is generating this version; it
+has 20 seconds before the watchdog gives
+up.
+  end note
   state "ready" as ready
   ready : model, builtAt
+  note right of ready
+The build worked: this version is a
+playable game.
+  end note
   state "failed" as failed
   failed : model, error, refunded
+  note right of failed
+The pipeline gave up with an error, and
+the credits came back. Nothing more
+happens.
+  end note
   state "timedOut" as timedOut
   timedOut : model, refunded
+  note right of timedOut
+No game arrived within 20 seconds, and
+the credits came back. Nothing more
+happens.
+  end note
   state "cancelled" as cancelled
   cancelled : refunded
+  note right of cancelled
+Its project was deleted while it was
+building, and the credits came back.
+  end note
   [*] --> building : BUILD from project / firstModel
   building --> ready : SUCCEEDED (server) / finish, sends BUILD_SUCCEEDED to project (ignore)
   building --> failed : FAILED(error) (server) / refundFailure, sends BUILD_FAILED to project (ignore)
@@ -172,6 +195,34 @@ stateDiagram-v2
   timedOut --> [*]
   cancelled --> [*]
 ```
+
+### 6. What it all means
+
+The diagram shows what can happen. Descriptions say what it means: a plain sentence on the machine, each state, each transition and each timer, written for someone learning the system rather than reading its code. Without them the meaning lives in code comments, which never reach the diagram. With them, the diagram explains the app's architecture, not just where each row is right now. An agent writes them as it writes the rules, while it knows why each one is there.
+
+```ts
+export const version = defineMachine(schema, {
+  name: "version",
+  table: "versions",
+  description: "One attempt to build a kid's game from their prompt: it tries the models in turn, and ends once, giving the credits back if no game came of it.",
+  // ...
+  states: {
+    start: { on: { BUILD: { to: "building", effect: "firstModel", description: "Its project starts a build; it begins with the first model." } } },
+    building: {
+      description: "A model is generating this version; it has 20 seconds before the watchdog gives up.",
+      timers: { TIMED_OUT: { after: BUILD_TIMEOUT_MS, description: "The watchdog: 20 seconds have passed since the build began, with no finished game." } },
+      on: {
+        SUCCEEDED: { to: "ready", effect: "finish", sends: [/* ... */], description: "The generation pipeline reports a finished game; the project switches to it." },
+        // ...
+      },
+    },
+    ready: { description: "The build worked: this version is a playable game." },
+    // ...
+  },
+}, { /* ... */ });
+```
+
+They're optional, and the manifest carries them, so a page that draws the machines can show them. `stateDiagram` puts each state's beside it as a note, and `explainTransitions(manifest)` writes the transitions out in words, as Markdown for under the diagram. `missingDescriptions(machines.manifests)` lists whatever has none, and each example's `diagrams:check` fails on it, so a new rule arrives with its meaning. Events have none: their objects are payloads, where `description` would be a field. A guard's "why not" and a role's refusal stay as they are, as they answer a caller, not a reader.
 
 ## Using it in an existing app
 
@@ -225,11 +276,11 @@ Those fields are then the app's, as before: the catalog's builders insert, patch
 ## API
 
 ```ts
-// rules:      { name, table, field?, history?: false, callers?: { [role]: whyNot }, guards?: { [name]: whyNot },
-//               events: { [role | "server" | machine]: { [EVENT]: payload } }, states: { start: { on }, [kind]: { timers?, on? } } }
-// a timer:    { [EVENT]: { after: ms } | { at: "requiredNumberField" } }
+// rules:      { name, table, field?, description?, history?: false, callers?: { [role]: whyNot }, guards?: { [name]: whyNot },
+//               events: { [role | "server" | machine]: { [EVENT]: payload } }, states: { start: { on }, [kind]: { description?, timers?, on? } } }
+// a timer:    { [EVENT]: { after: ms, description? } | { at: "requiredNumberField", description? } }
 // on:         { [EVENT]: transition | transition[] }, a list tried in order, never empty
-// transition: { to?, guard?, effect?, sends?: [{ machine, event, onRefused: "rollback" | "ignore" }], creates?: { machine, event } }
+// transition: { to?, guard?, effect?, sends?: [{ machine, event, onRefused: "rollback" | "ignore" }], creates?: { machine, event }, description? }
 // code:       callers: { [role]: (ctx, { id, row }) => boolean },  guards: { [name]: (ctx, { id, row, state, event, from }) => boolean },
 //             effects: { [name]: async (ctx, { id, row, state, event, from, to, create }) => nextState },
 //             links: { "machine.EVENT": ({ db, id, row, state, next, event }) => id | id[] }
@@ -245,6 +296,8 @@ project.results.send                         // validators for its `returns`: cr
 defineMachines(schema, machines, { mutation, internalMutation, internalQuery, deliver?, component?, notMachines?: ["table.field"] })
 machines.failedTimers(ctx, { limit? })       // internal ctx only, a query's too: timers whose delivery threw, newest first
 machines.rearmTimer(ctx, { machine, id, event }), machines.pruneHistory(ctx, { before }) // internal ctx only
+missingDescriptions(machines.manifests)      // ["version: state building", ...]: what has no description yet
+stateDiagram(manifest, all?), linkedDiagram(manifests), explainTransitions(manifest) // Mermaid, and the transitions in words
 // Refusals: NOT_ALLOWED, NOT_ACCEPTED, GUARD_BLOCKED. Thrown: ConvexError({ code, message }). A wiring mistake throws when the app loads.
 ```
 
