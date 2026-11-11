@@ -5,8 +5,8 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { color, guest, HEARTBEAT_MS, job, kit, KIT_MS, machines, MAX_RUN_MS, part, ping, poll, power, probe, room, tester, TICK_MS } from "./fixtures/machines.fixture.js";
 import schema from "./fixtures/schema.fixture.js";
-import { defineMachine, defineMachines, deliveryArgs, machineTimers, type AppCtx } from "./machine.js";
-import { duration, linkedDiagram, stateDiagram } from "./mermaid.js";
+import { defineMachine, defineMachines, deliveryArgs, machineTimers, missingDescriptions, type AppCtx } from "./machine.js";
+import { duration, explainMachine, linkedDiagram, stateDiagram } from "./mermaid.js";
 import { advance, asInternal, components, historyOf, initFixtureTest, modules } from "./setup.test.js";
 
 // The library's features, on the fixture machines (fixtures/machines.fixture.ts).
@@ -1293,6 +1293,110 @@ describe("state fields that aren't machines yet", () => {
       db.insert("things", { state: { kind: "here" }, stateTimers: [] }),
     ];
     expect(check).toBeTypeOf("function");
+  });
+});
+
+describe("descriptions", () => {
+  // A light that dims itself: a description on the machine, its states, a
+  // timer, and its transitions, the first of a list left bare.
+  const lights = defineSchema({
+    lights: defineTable({ state: v.union(v.object({ kind: v.literal("off") }), v.object({ kind: v.literal("on") })), stateTimers: machineTimers }),
+  });
+  const light = defineMachine(
+    lights,
+    {
+      name: "light",
+      table: "lights",
+      description: "A hallway light that switches itself off.",
+      callers: { anyone: "Anyone can." },
+      guards: { daylight: "It's dark out." },
+      events: { anyone: { FIT: {}, SWITCH: {} } },
+      states: {
+        start: { on: { FIT: { to: "off", description: "An electrician fits it, switched off." } } },
+        off: { description: "Dark, until someone switches it on.", on: { SWITCH: [{ guard: "daylight" }, { to: "on", description: "After dark, someone wants to see the hallway." }] } },
+        on: {
+          description: "Lit; it goes off by itself after an hour.",
+          timers: { DIM: { after: 3_600_000, description: "An hour has passed since it came on." } },
+          on: { DIM: { to: "off", description: "Nobody needed it that long: it saves power." }, SWITCH: { to: "off", description: "  " } },
+        },
+      },
+    },
+    { callers: { anyone: () => true }, guards: { daylight: () => true } },
+  );
+
+  test("the manifest carries each one, and leaves them out where the rules have none", () => {
+    const { manifest } = light;
+    expect(manifest.description).toBe("A hallway light that switches itself off.");
+    expect(manifest.states).toEqual([
+      { kind: "off", description: "Dark, until someone switches it on.", data: [], final: false, timers: [] },
+      {
+        ...{ kind: "on", description: "Lit; it goes off by itself after an hour.", data: [], final: false },
+        timers: [{ event: "DIM", after: 3_600_000, description: "An hour has passed since it came on." }],
+      },
+    ]);
+    expect(manifest.transitions.map(({ from, event, description }) => [from, event, description])).toEqual([
+      ["start", "FIT", "An electrician fits it, switched off."],
+      ["off", "SWITCH", undefined],
+      ["off", "SWITCH", "After dark, someone wants to see the hallway."],
+      ["on", "DIM", "Nobody needed it that long: it saves power."],
+      ["on", "SWITCH", "  "],
+    ]);
+    // A machine without them has the manifest it always had: no `description` keys at all.
+    expect(JSON.stringify(room.manifest)).not.toContain("description");
+    expect(thrown(() => ((light.manifest.states[0] as { description?: string }).description = "lit"))).toMatch(/read.only/);
+  });
+
+  test("missingDescriptions lists every machine, state, timer and transition with none, and a blank one counts as none", () => {
+    expect(missingDescriptions([light.manifest])).toEqual(["light: off on SWITCH (1 of 2)", "light: on on SWITCH"]);
+    expect(missingDescriptions([poll.manifest, light.manifest])).toEqual([
+      ...["poll: the machine", "poll: state watching", "poll: watching's timer TICK", "poll: state stopped"],
+      ...["poll: start on WATCH", "poll: watching on TICK", "poll: watching on STOP"],
+      ...["light: off on SWITCH (1 of 2)", "light: on on SWITCH"],
+    ]);
+    expect(missingDescriptions([])).toEqual([]);
+  });
+
+  test("start isn't a state, so it has none, and a description is a string", () => {
+    const off = { off: {}, on: {} };
+    const define = (rules: object) => thrown(() => defineMachine(lights, { name: "lamp", table: "lights", events: { server: { FIT: {} } }, ...rules } as never, {} as never));
+    expect(define({ states: { start: { description: "Born.", on: { FIT: { to: "off" } } }, ...off } })).toContain("`start` isn't a state, so it has no description");
+    expect(define({ description: 3, states: { start: { on: { FIT: { to: "off" } } }, ...off } })).toContain("A description is 3: write it as a sentence, a string.");
+    expect(define({ states: { start: { on: { FIT: { to: "off", description: ["no"] } } }, ...off } })).toContain('A description is ["no"]');
+    expect(() =>
+      defineMachine(
+        lights,
+        // @ts-expect-error start isn't a state: describe its transitions instead
+        { name: "lamp", table: "lights", events: { server: { FIT: {} } }, states: { start: { description: "Born.", on: { FIT: { to: "off" } } }, off: {}, on: {} } },
+        {},
+      ),
+    ).toThrow();
+  });
+
+  test("a state's description is a note beside it, and the transitions' are in words under the diagram", () => {
+    const diagram = stateDiagram(light.manifest);
+    // A block note keeps the `;` that a one-line note or a label would cut at.
+    expect(diagram).toContain(["  note right of on", "Lit; it goes off by itself after an", "hour.", "  end note"].join("\n"));
+    expect(diagram).toContain("  on --> off : DIM after 1 hour\n");
+    expect(diagram).not.toContain("Nobody needed it");
+    expect(stateDiagram(room.manifest)).not.toContain("note");
+    expect(explainMachine(light.manifest).split("\n")).toEqual([
+      "A hallway light that switches itself off.",
+      "",
+      "How a row is born:",
+      "",
+      "- `FIT (anyone)` → `off`: An electrician fits it, switched off.",
+      "",
+      "From `off`:",
+      "",
+      "- `SWITCH (anyone)` [1. daylight] stays",
+      "- `SWITCH (anyone)` [else] → `on`: After dark, someone wants to see the hallway.",
+      "",
+      "From `on`:",
+      "",
+      "- The clock sends `DIM` after 1 hour: An hour has passed since it came on.",
+      "- `DIM after 1 hour` → `off`: Nobody needed it that long: it saves power.",
+      "- `SWITCH (anyone)` → `off`",
+    ]);
   });
 });
 

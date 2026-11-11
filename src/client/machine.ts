@@ -59,6 +59,7 @@ type Transition = {
   effect?: string; // does the step's work, and returns the whole next state
   sends?: readonly LinkRule[]; // links the library sends once the step is saved (`links` finds their rows)
   creates?: CreateRule | readonly CreateRule[]; // rows its effect creates, one or more of each, with the `create` it's given
+  description?: string; // why it happens, and what it means, in plain words (see `Described`)
 };
 /**
  * A link, and what its receiver refusing it does. "rollback": the receiver
@@ -74,8 +75,16 @@ type LinkRule = { machine: string; event: string; onRefused: "rollback" | "ignor
 type CreateRule = { machine: string; event: string };
 type OnRules = Record<string, Transition | readonly Transition[]>;
 /** Sends the state its event `after` ms in it (and again after each firing while it stays), or `at` a time in its data. */
-type TimerRule = { after: number } | { at: string };
-type Rules = {
+type TimerRule = ({ after: number } | { at: string }) & Described;
+/**
+ * What a machine, a state, a transition or a timer means, in a plain
+ * sentence for someone learning the system, not its code: the diagrams and
+ * the viewer show it, so they explain the app as well as draw it. Optional,
+ * and `missingDescriptions` lists what has none. Events have none: their
+ * objects are payloads, where `description` would be a field.
+ */
+type Described = { description?: string };
+type Rules = Described & {
   name: string;
   table: string;
   field?: string; // `state` (the default), or `<name>State` when a row holds several machines
@@ -83,7 +92,7 @@ type Rules = {
   callers?: Record<string, string>; // the roles callers send events as, each with the sentence a refused caller gets
   events: Record<string, Record<string, PropertyValidators>>; // by who sends them: a role, `server`, or another machine (no payload)
   guards?: Record<string, string>; // each guard's "why not"
-  states: Record<string, { timers?: Record<string, TimerRule>; on?: OnRules }>; // `start`, and every state. `{}` is final
+  states: Record<string, Described & { timers?: Record<string, TimerRule>; on?: OnRules }>; // `start`, and every state. `{}` is final. `start` isn't a state, so its transitions carry the descriptions
 };
 
 // ------------------------------------------------- The internal ctx's brand
@@ -307,7 +316,7 @@ type Validate<DM extends DM0, C> = {
   table: Is<TableOf<C>, TableNamesInDataModel<DM>, "not a table in the schema">;
   field?: Is<FieldOf<C>, StateFieldsOf<DM, TableOf<C>>, "not `state` or `<name>State` holding a union tagged with `kind`">;
   // `start`, every state in the union, and nothing else.
-  states: { start: { on: OnCheck<DM, C, OnOf<StartOf<C>>, never, "start"> } } & {
+  states: { start: { on: OnCheck<DM, C, OnOf<StartOf<C>>, never, "start">; description?: { problem: "start isn't a state: describe its transitions instead" } } } & {
     [K in KindOf<DM, C>]: StateCheck<DM, C, K, K extends keyof StatesOf<C> ? StatesOf<C>[K] : Empty>;
   } & { [K in Exclude<keyof StatesOf<C>, KindOf<DM, C> | "start">]: "not a state in the schema's union" };
 };
@@ -442,10 +451,11 @@ export type Machine<DM extends DM0, C> = {
 /** Read straight off the rules and the schema's validator, then frozen: the diagrams draw it, and the runtime runs it. */
 export type Manifest = {
   name: string;
+  description?: string; // what it's for. Each `description` is the rules' own, and left out where they have none
   table: string;
   field: string;
   history: boolean;
-  states: { kind: string; data: string[]; final: boolean; timers: { event: string; after?: number; at?: string }[] }[];
+  states: { kind: string; description?: string; data: string[]; final: boolean; timers: { event: string; after?: number; at?: string; description?: string }[] }[];
   events: { type: string; from: string; fields: string[] }[]; // `from`: a role, "server", or a machine. `fields`: its payload's, "name?" if optional
   callers: Record<string, string>;
   guards: Record<string, string>;
@@ -458,6 +468,7 @@ export type Manifest = {
     sends: { machine: string; event: string; onRefused: "rollback" | "ignore" }[];
     creates: CreateRule[];
     order?: { index: number; of: number }; // its place in a list, which is tried in order (from 1)
+    description?: string;
   }[];
 };
 
@@ -1356,16 +1367,20 @@ export type Machines<Schema extends AnySchema, Free extends StatePaths<DataModel
 
 // --------------------------------------------------- Checks and manifest
 
+// A description, carried only where the rules have one, so a manifest without them is as it was.
+const described = (rule: Described | undefined) => (rule?.description === undefined ? {} : { description: rule.description });
+
 function buildManifest(rules: Rules, field: string, members: Map<string, AnyValidator>): Manifest {
   return {
     name: rules.name,
+    ...described(rules),
     table: rules.table,
     field,
     history: rules.history !== false,
     states: [...members].map(([kind, member]) => {
-      const timers = Object.entries(rules.states[kind]?.timers ?? {}).map(([event, timer]) => ({ event, ...timer }));
+      const timers = Object.entries(rules.states[kind]?.timers ?? {}).map(([event, timer]) => ({ event, ...("at" in timer ? { at: timer.at } : { after: timer.after }), ...described(timer) }));
       const data = Object.entries(member.fields!).flatMap(([key, value]) => (key === "kind" ? [] : [value.isOptional === "optional" ? `${key}?` : key]));
-      return { kind, data, final: !rules.states[kind]?.on && !timers.length, timers };
+      return { kind, ...described(rules.states[kind]), data, final: !rules.states[kind]?.on && !timers.length, timers };
     }),
     events: Object.entries(rules.events).flatMap(([from, events]) =>
       Object.entries(events).map(([type, payload]) => ({ type, from, fields: Object.entries(payload).map(([key, value]) => (value.isOptional === "optional" ? `${key}?` : key)) })),
@@ -1380,6 +1395,7 @@ function buildManifest(rules: Rules, field: string, members: Map<string, AnyVali
           sends: list(item.sends).map((send) => ({ machine: send.machine, event: send.event, onRefused: send.onRefused })),
           creates: list(item.creates).map((rule) => ({ machine: rule?.machine, event: rule?.event })),
           ...(Array.isArray(entry) && items.length > 1 ? { order: { index: index + 1, of: items.length } } : {}),
+          ...described(item),
         })),
       ),
     ),
@@ -1411,6 +1427,11 @@ function check(rules: Rules, union: AnyValidator, members: Map<string, AnyValida
     if (!code.callers?.[role]) problems.push(`Role "${role}" has no code in \`callers\`.`);
   }
   if (!rules.states.start?.on) problems.push(`It needs \`states.start\`: the events a row is born by.`);
+  if (rules.states.start && "description" in rules.states.start) problems.push(`\`start\` isn't a state, so it has no description: describe its transitions instead.`);
+  const rulesOf = Object.values(rules.states);
+  const explained: (Described | undefined)[] = [rules, ...rulesOf, ...rulesOf.flatMap((rule) => [...Object.values(rule.timers ?? {}), ...Object.values(rule.on ?? {}).flatMap((entry) => list<Transition>(entry))])];
+  for (const rule of explained)
+    if (rule?.description !== undefined && typeof rule.description !== "string") problems.push(`A description is ${JSON.stringify(rule.description)}: write it as a sentence, a string.`);
   for (const kind of kinds) if (!rules.states[kind]) problems.push(`State "${kind}" (from the schema) has no rules.`);
   for (const [kind, rule] of Object.entries(rules.states)) {
     if (kind !== "start" && !kinds.has(kind)) problems.push(`"${kind}" isn't a state in the schema's union.`);
@@ -1481,4 +1502,22 @@ function linkProblems(machines: Manifest[]): string[] {
     }
   }
   return problems;
+}
+
+/**
+ * What has no description yet, across the catalog's manifests: each
+ * machine, state, timer and transition, as one line, `version: state
+ * building`. An app's diagrams check fails on any, so a rule and what it
+ * means get written together. A blank description counts as none.
+ */
+export function missingDescriptions(machines: readonly Manifest[]): string[] {
+  const missing = (rule: { description?: string }) => !rule.description?.trim();
+  return machines.flatMap(({ name, ...machine }) => [
+    ...(missing(machine) ? [`${name}: the machine`] : []),
+    ...machine.states.flatMap((state) => [
+      ...(missing(state) ? [`${name}: state ${state.kind}`] : []),
+      ...state.timers.filter(missing).map((timer) => `${name}: ${state.kind}'s timer ${timer.event}`),
+    ]),
+    ...machine.transitions.filter(missing).map((item) => `${name}: ${item.from} on ${item.event}${item.order ? ` (${item.order.index} of ${item.order.of})` : ""}`),
+  ]);
 }

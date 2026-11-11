@@ -4,10 +4,13 @@ import type { Manifest } from "./machine.js";
 // machine runs, read off its definition and its schema validator. One to one
 // with the declared transitions: every arrow is a transition or a link in
 // the definition, and nothing else is drawn. A self-loop always means the
-// row stays in its state.
+// row stays in its state. The rules' descriptions say what it all means:
+// each state's is a note beside it, and the transitions' are in words under
+// the diagram, as a sentence on every arrow would make it unreadable.
 //
 //   stateDiagram(manifest, all?)  one machine: how a row is born (with the row's other machines), its states and transitions
 //   linkedDiagram(manifests)      an overview: every machine as a box, and the links and creates between them
+//   explainMachine(manifest)      one machine in words, as Markdown for under its diagram: what it's for, and why each transition happens
 
 type Transition = Manifest["transitions"][number];
 
@@ -33,18 +36,22 @@ function guardText(item: Transition) {
   return item.guards.length ? ` [${item.guards.join(", ")}]` : "";
 }
 
+const timerOf = (machine: Manifest, item: Transition) => machine.states.find((state) => state.kind === item.from)?.timers.find((candidate) => candidate.event === item.event);
+const when = (timer: Manifest["states"][number]["timers"][number]) => (timer.at ? `at ${timer.at}` : `after ${duration(timer.after!)}`);
+
 // Who sends it: a role or the server, with the payload's fields (`EDIT(prompt) (owner)`), a machine's link, or a timer.
-// A birth names the row's other machines, born by the same event.
-function transitionText(machine: Manifest, item: Transition, siblings: string[]) {
-  const timer = machine.states.find((state) => state.kind === item.from)?.timers.find((candidate) => candidate.event === item.event);
+function eventText(machine: Manifest, item: Transition) {
+  const timer = timerOf(machine, item);
   const event = machine.events.find((candidate) => candidate.type === item.event);
   const from = event?.from ?? "";
-  let text = timer
-    ? `${item.event} ${timer.at ? `at ${timer.at}` : `after ${duration(timer.after!)}`}`
-    : from === "server" || from in machine.callers
-      ? `${item.event}${event?.fields.length ? `(${event.fields.join(", ")})` : ""} (${from})`
-      : `${item.event} from ${from}`;
-  text += guardText(item);
+  if (timer) return `${item.event} ${when(timer)}`;
+  if (from === "server" || from in machine.callers) return `${item.event}${event?.fields.length ? `(${event.fields.join(", ")})` : ""} (${from})`;
+  return `${item.event} from ${from}`;
+}
+
+// A birth names the row's other machines, born by the same event.
+function transitionText(machine: Manifest, item: Transition, siblings: string[]) {
+  let text = eventText(machine, item) + guardText(item);
   if (item.effect) text += ` / ${item.effect}`;
   const links = [
     ...(item.from === "start" && siblings.length ? [`born with ${siblings.join(" and ")}`] : []),
@@ -54,11 +61,29 @@ function transitionText(machine: Manifest, item: Transition, siblings: string[])
   return clean([text, ...links].join(", "));
 }
 
-/** One machine, as a Mermaid stateDiagram-v2. Each state is named, with its own data fields under it (`?` if optional). Pass every manifest to mark a shared row's births. */
+// A note's lines, wrapped so a sentence doesn't stretch the diagram. A note
+// is written as a block, where Mermaid keeps `;` and `:`, which a one-line
+// note or a label would cut at. Only a line reading "end note" would end it early.
+function note(kind: string, text: string, width = 40) {
+  const lines: string[] = [];
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const last = lines.length - 1;
+    if (last >= 0 && lines[last].length + word.length < width) lines[last] += ` ${word}`;
+    else lines.push(word);
+  }
+  return [`  note right of ${kind}`, ...lines.map((line) => (/^end\s*note$/i.test(line) ? `${line}.` : line)), "  end note"];
+}
+
+/**
+ * One machine, as a Mermaid stateDiagram-v2. Each state is named, with its
+ * own data fields under it (`?` if optional), and its description as a note
+ * beside it. Pass every manifest to mark a shared row's births.
+ */
 export function stateDiagram(machine: Manifest, all: Manifest[] = []): string {
   const siblings = all.filter((other) => other.table === machine.table && other.name !== machine.name).map((other) => other.name);
   const lines = ["stateDiagram-v2", "  direction LR"];
-  for (const { kind, data } of machine.states) lines.push(`  state "${kind}" as ${kind}`, ...(data.length ? [`  ${kind} : ${clean(data.join(", "))}`] : []));
+  for (const { kind, data, description } of machine.states)
+    lines.push(`  state "${kind}" as ${kind}`, ...(data.length ? [`  ${kind} : ${clean(data.join(", "))}`] : []), ...(description?.trim() ? note(kind, description) : []));
   for (const item of machine.transitions) lines.push(`  ${item.from === "start" ? "[*]" : item.from} --> ${item.to ?? item.from} : ${transitionText(machine, item, siblings)}`);
   for (const state of machine.states) if (state.final) lines.push(`  ${state.kind} --> [*]`);
   return lines.join("\n");
@@ -84,4 +109,32 @@ export function linkedDiagram(machines: Manifest[]): string {
       for (const send of item.sends) arrow(`  ${machine.name} -.->|"${clean(`${send.event} (${send.onRefused})`)}"| ${send.machine}`);
     }
   return lines.join("\n");
+}
+
+/**
+ * One machine in words, as Markdown for under its diagram: its description,
+ * then how a row is born and each state's way out, every transition with
+ * who sends it and why it happens, and each timer with what it waits for.
+ * A part with no description is listed bare, so nothing the diagram draws
+ * goes missing here.
+ */
+export function explainMachine(machine: Manifest): string {
+  const sentence = (text: string | undefined) => (text?.trim() ? `: ${text.trim().replace(/\s+/g, " ")}` : "");
+  const bullet = (item: Transition) => {
+    const to = item.to === null ? "stays" : `→ \`${item.to}\``;
+    const order = item.order ? (item.guards.length ? ` [${item.order.index}. ${item.guards.join(", ")}]` : " [else]") : item.guards.length ? ` [${item.guards.join(", ")}]` : "";
+    return `- \`${eventText(machine, item)}\`${order} ${to}${sentence(item.description)}`;
+  };
+  const section = (title: string, from: string, timers: Manifest["states"][number]["timers"]) => {
+    const items = machine.transitions.filter((item) => item.from === from);
+    if (!items.length) return [];
+    return [title, "", ...timers.map((timer) => `- The clock sends \`${timer.event}\` ${when(timer)}${sentence(timer.description)}`), ...items.map(bullet), ""];
+  };
+  return [
+    ...(machine.description?.trim() ? [machine.description.trim(), ""] : []),
+    ...section("How a row is born:", "start", []),
+    ...machine.states.flatMap((state) => section(`From \`${state.kind}\`:`, state.kind, state.timers)),
+  ]
+    .join("\n")
+    .trimEnd();
 }
