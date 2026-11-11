@@ -74,8 +74,22 @@ export type ViewerFunctions = {
   create?: FunctionReference<"mutation">;
 };
 
-/** Optional. With none, names are the tables' own, a row is named by its `name`-like field, and every table is an ordinary entity. */
+/**
+ * Optional. With none, names are the tables' own, a row is named by its `name`-like field, every table
+ * is an ordinary entity, and each machine's happy path is guessed from its state names.
+ *
+ *   config={{
+ *     tables: { projects: { name: "Games", label: "name" } },
+ *     machines: { project: { path: ["noApp", "building", "ready"] } },
+ *   }}
+ */
 export type ViewerConfig = {
+  /**
+   * By machine name. `path`: the happy path, as state kinds in order, drawn left to right along the
+   * middle. Without it the layout guesses: the longest run from the first state through states whose
+   * names don't read as going wrong ("failed", "cancelled", "suspended"...). Kinds it doesn't know are skipped.
+   */
+  machines?: Record<string, { path?: string[] }>;
   tables?: Record<
     string,
     {

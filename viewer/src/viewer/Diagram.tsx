@@ -7,12 +7,12 @@
 // the token's state or the state under the pointer. An event's name appears
 // once: on its door, or on its arrow when another state is hovered. Raw
 // identifiers only appear in cards.
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Info, Ring, Spinner, timerLeft, useDismiss, useNow, useWidth } from "./bits";
 import { Icon } from "./icons";
 import { DOOR_H, H, along, layout, placeDoors, type Box, type Edge, type Pt } from "./layout";
 import type { Counts, Details, Field, HistoryEntry, Manifest, SendResult, Survey, SurveyedEvent, Timer, Transition } from "./types";
-import { ago, duration, fullTime, human, span } from "./words";
+import { ago, brief, duration, fullTime, human, isTime, span } from "./words";
 
 export type Sender = "role" | "server" | "timer" | "link";
 /** Who sends an event from a state: the state's own timer, the server, a role, or another machine. */
@@ -52,11 +52,41 @@ export type DiagramProps = {
 };
 
 type Hover = { on: "state"; kind: string } | { on: "door"; event: string } | { on: "edge"; id: string } | null;
-type Door = { key: string; event: SurveyedEvent; edge: Edge; to: string | null; sender: Sender; label: string; timer?: Timer; total?: number; w: number; at: Pt; shut: boolean; can: boolean; href?: string };
+type Door = { key: string; event: SurveyedEvent; edge: Edge; to: string | null; sender: Sender; label: string; asks: boolean; timer?: Timer; total?: number; w: number; at: Pt; shut: boolean; can: boolean; href?: string };
 
-const textWidth = (text: string, size = 12) => text.length * size * 0.52;
+// Text is measured, not guessed, so a pill or a label is always as wide as its words: nothing is cut off.
+let pen: CanvasRenderingContext2D | null | undefined;
+export const textWidth = (text: string, size = 12, weight = 500) => {
+  pen ??= typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
+  if (!pen) return text.length * size * 0.56;
+  pen.font = `${weight} ${size}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif`;
+  return pen.measureText(text).width;
+};
+/** Text cut to fit a width, with an ellipsis: for a value that can't have the room it wants. */
+const fit = (text: string, size: number, width: number, weight = 500) => {
+  if (textWidth(text, size, weight) <= width) return text;
+  let [lo, hi] = [0, text.length];
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (textWidth(`${text.slice(0, mid)}…`, size, weight) <= width) lo = mid;
+    else hi = mid - 1;
+  }
+  return `${text.slice(0, lo).trimEnd()}…`;
+};
+/** A rectangle by its edges, in the drawing's units or the page's. */
+type Rect = { l: number; t: number; r: number; b: number };
+const overlap = (p: Rect, q: Rect) => Math.max(0, Math.min(p.r, q.r) - Math.max(p.l, q.l)) * Math.max(0, Math.min(p.b, q.b) - Math.max(p.t, q.t));
+const around = (at: Pt, w: number, h: number): Rect => ({ l: at.x - w / 2, t: at.y - h / 2, r: at.x + w / 2, b: at.y + h / 2 });
+const boxRect = (box: Box, pad = 0): Rect => ({ l: box.x - pad, t: box.y - pad, r: box.x + box.w + pad, b: box.y + box.h + pad });
+const LABEL_LINE = 13;
+/** An arrow as thin rectangles, one per run: what a name or a card shouldn't sit on. */
+const runs = (edge: Edge, pad = 2): Rect[] => edge.poly.slice(1).map((p, i) => ({ l: Math.min(p.x, edge.poly[i].x) - pad, t: Math.min(p.y, edge.poly[i].y) - pad, r: Math.max(p.x, edge.poly[i].x) + pad, b: Math.max(p.y, edge.poly[i].y) + pad }));
+/** A hovered state whose arrows carry more names than this has them stacked beside it, not strung along long lines. */
+const HUB = 5;
 const DATA_LINE = 16;
 const MAX_DATA = 4;
+/** The widest a token's box grows to fit its data. Past it, a value is cut, and whole in its tooltip. */
+const MAX_BOX = 300;
 
 export function Diagram({ manifest, all, details, path, counts, selected, onSelect, row }: DiagramProps) {
   const [frame, width] = useWidth<HTMLDivElement>();
@@ -70,12 +100,17 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   const data = useMemo(() => (row ? Object.entries(row.survey.state).filter(([field]) => field !== "kind") : []), [row]);
   const shown = data.slice(0, data.length > MAX_DATA ? MAX_DATA - 1 : MAX_DATA);
   const lines = shown.length + (data.length > shown.length ? 1 : 0);
-  const lay = useMemo(() => layout(manifest, token && lines ? { [token]: lines * DATA_LINE + 6 } : {}, path), [manifest, token, lines, path]);
-  const scale = width ? Math.min(1, width / lay.width) : 1;
-  // Drawn smaller to fit, its words stay near the size they'd be: `k` is how much bigger they're set, up to a quarter.
-  const k = Math.min(1.25, 1 / scale);
-  const px = (p: Pt) => ({ left: (p.x - lay.x) * scale, top: (p.y - lay.y) * scale });
-
+  // Drawn smaller to fit, its words stay near the size they'd be: `k` is how much bigger they're set, up to a
+  // quarter. The token's box is as wide as its data needs at that size (key, then value), up to MAX_BOX, and
+  // a wider box makes a wider drawing, so `k` is worked out twice: from the plain drawing, then from that.
+  const texts = useMemo(() => (row && token ? shown.map(([field, value]) => dataText(value, details?.ids[token]?.[field], row.ref, Date.now()).text) : []), [row, token, shown, details]);
+  const sized = (kk: number) => {
+    const dataW = shown.length ? Math.min(MAX_BOX, Math.max(...shown.map(([field], index) => textWidth(human(field), 11 * kk, 400) + 18 + textWidth(texts[index], 11 * kk))) * 1.04 + 28) : 0;
+    return layout(manifest, token && lines ? { [token]: { h: Math.ceil(lines * DATA_LINE * kk) + 6, w: Math.ceil(dataW / 8) * 8 } } : {}, path);
+  };
+  const kOf = (drawing: { width: number }) => Math.round(Math.min(1.25, 1 / (width ? Math.min(1, width / drawing.width) : 1)) * 20) / 20;
+  const k = kOf(sized(kOf(layout(manifest, {}, path))));
+  const lay = sized(k);
   // The token's next moves, one door per event the survey lists, each on the arrow to where it leads (or would).
   const doors = useMemo<Door[]>(() => {
     if (!row || !token || !lay.boxes[token]) return [];
@@ -88,11 +123,13 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
       const timer = sender === "timer" ? row.survey.timers.find((item) => item.event === event.event) : undefined;
       const label = human(event.event);
       const shut = event.allowed === false;
-      const w = Math.round(34 + textWidth(label) * k + (timer ? 28 * k : 0) + (shut ? 17 : 0) + (event.allowed === "needs_input" ? 11 * k : 0));
+      // Its whole name, measured. One that asks for something first (it opens a form) has a small pencil after it.
+      const asks = event.allowed === "needs_input" || event.fields.length > 0;
+      const w = Math.round(36 + textWidth(label, 12 * k) + (asks ? 16 : 0) + (timer ? 28 * k : 0) + (shut ? 17 : 0));
       const total = manifest.states.find((state) => state.kind === token)?.timers.find((item) => item.event === event.event)?.after;
       const can = !!row.send && (sender === "role" || sender === "server");
       const href = sender === "link" && event.via ? row.ref(row.tableOf(event.from), event.via).href : undefined;
-      return [{ key: event.event, event, edge, to, sender, label, timer, total, w, at: { x: 0, y: 0 }, shut, can, href }];
+      return [{ key: event.event, event, edge, to, sender, label, asks, timer, total, w, at: { x: 0, y: 0 }, shut, can, href }];
     });
     const at = placeDoors(lay, token, list.map(({ key, edge, w }) => ({ key, edge, w }))); // prettier-ignore
     return list.map((door) => ({ ...door, at: at[door.key] ?? door.at }));
@@ -112,6 +149,19 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
     });
     return taken;
   }, [row?.history, lay]);
+  // A row whose history holds no move (it was in its state before history was kept): the way from its birth,
+  // drawn quietly, so the start dot still joins its state. Not a claim that it went that way.
+  const before = useMemo(() => {
+    if (!row || !token || trail.length) return [];
+    const births = lay.edges.filter((edge) => edge.from === "start");
+    const direct = births.find((edge) => edge.to === token);
+    if (direct) return [direct];
+    for (const birth of births) {
+      const steps = shortest(manifest, birth.to, token);
+      if (steps.length) return [birth, ...steps.flatMap((step) => lay.byId[`${step.from}>${step.to}`] ?? [])];
+    }
+    return [];
+  }, [row, token, trail.length, lay, manifest]);
 
   const hovered = hover?.on === "state" ? hover.kind : undefined;
   // The state whose arrows in and out are drawn: the one under the pointer, or else the one picked.
@@ -123,10 +173,11 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   const hoverDoor = hover?.on === "door" ? doors.find((door) => door.key === hover.event) : undefined;
 
   // Each arrow's part in the picture, or none: hidden.
-  type Role = "spine" | "door" | "shut" | "in" | "out" | "route" | "lit";
-  const labelled = new Set<string>();
+  type Role = "faint" | "spine" | "door" | "shut" | "in" | "out" | "route" | "lit";
   const looks = lay.edges.flatMap((edge) => {
     let role: Role | undefined;
+    // At rest every state is tied in: the happy path, and one faint arrow into each state off it.
+    if (edge.stem || (row && edge.spine)) role = "faint";
     if (!row && edge.spine) role = "spine";
     const door = doors.filter((item) => item.edge === edge);
     if (door.length) role = door.every((item) => item.shut) ? "shut" : "door";
@@ -136,25 +187,106 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
     if (hoverDoor?.edge === edge || (hover?.on === "edge" && hover.id === edge.id)) role = "lit";
     return role ? [{ edge, role }] : [];
   });
-  // An arrow is named by its events. A name several arrows share (seven states all take Suspend) is written
-  // once, where they meet: by the hovered state. A name of its own sits out along its arrow, clear of the others.
+  // An arrow is named by its events, one per line. A name several arrows share (seven states all take
+  // Suspend) is written once, where they meet: by the hovered state. A name of its own sits out at the
+  // arrow's far end, and slides along its arrow until it's clear of every box, door and other name.
+  // A hub (more than HUB names) whose names would collide has them stacked in a column beside it instead.
   const named = looks.filter(({ edge, role }) => (role === "in" || role === "out" || (role === "lit" && hover?.on === "edge")) && !(edge.from === token && doorEdges.has(edge.id)));
-  const textOf = (edge: Edge) => edge.events.map(human).join(" · ");
-  const taken: { x: number; y: number; w: number }[] = [];
-  const labels = named.flatMap(({ edge, role }) => {
-    const text = textOf(edge);
-    if (labelled.has(`${role}:${text}`)) return [];
-    labelled.add(`${role}:${text}`);
-    const shared = named.filter((other) => other.role === role && textOf(other.edge) === text).length > 1;
-    const out = Math.min(edge.len * 0.42, 70);
-    const far = role === "in" ? !shared : shared;
-    const at = edge.stay ? { x: edge.poly[10].x, y: edge.poly[10].y - 9 } : along(edge.poly, role === "lit" || edge.len < 190 ? edge.len / 2 : far ? out : edge.len - Math.min(out, 46));
-    // Two names that would land on each other: the later one steps up, clear of the first.
-    const w = textWidth(text, 11.5 * k) + 10;
-    for (let tries = 0; tries < 6 && taken.some((other) => Math.abs(other.y - at.y) < 15 && Math.abs(other.x - at.x) < (other.w + w) / 2); tries++) at.y -= 16;
-    taken.push({ ...at, w });
-    return [{ edge, role, at, text }];
-  });
+  const labels = useMemo(() => {
+    const fs = 11.5 * k;
+    const line = LABEL_LINE * k;
+    const blocks: Rect[] = [...lay.kinds.map((kind) => boxRect(lay.boxes[kind], 3)), ...doors.map((door) => around(door.at, door.w + 4, DOOR_H + 4))];
+    const groups: { role: string; lines: string[]; edges: Edge[] }[] = [];
+    // Arrows into the hovered state that share their events share one name, written by it (four Deletes).
+    // Out of it, they share a name only if they leave by one run (a bus: Lift to seven states): arrows that
+    // fan out to different states on their own lines are each named, or which is which can't be told.
+    const meet = (edge: Edge) => {
+      const p = roleOf(edge) === "in" ? edge.poly[edge.poly.length - 1] : edge.poly[0];
+      return `${Math.round(p.x)},${Math.round(p.y)}`;
+    };
+    const roleOf = (edge: Edge) => named.find((item) => item.edge === edge)?.role;
+    for (const { edge, role } of named) {
+      const lines = edge.events.map(human);
+      const same = groups.find((group) => group.role === role && group.lines.join("\n") === lines.join("\n") && (role !== "out" || meet(group.edges[0]) === meet(edge)));
+      if (same) same.edges.push(edge);
+      else groups.push({ role, lines, edges: [edge] });
+    }
+    const size = (lines: string[]) => ({ w: Math.max(...lines.map((text) => textWidth(text, fs))) + 10, h: lines.length * line + 4 });
+    const touches = (group: { edges: Edge[] }) => !!focus && group.edges.some((edge) => edge.from === focus || edge.to === focus);
+    let placed: Rect[] = [];
+    let out: { key: string; role: string; lines: string[]; at: Pt; anchor: "middle" | "start" | "end"; rect: Rect }[] = [];
+    const cost = (rect: Rect, own: Edge[] = []) =>
+      [...blocks, ...placed, ...looks.filter(({ edge }) => !own.includes(edge)).flatMap(({ edge }) => runs(edge))].reduce((sum, other) => sum + overlap(rect, other), 0);
+
+    // Each name on its own arrow, off every box, door, other name and other arrow. Returns whether a name by the hovered state had nowhere clear to go.
+    const onLines = (skip: (group: (typeof groups)[number]) => boolean) => {
+      let crowded = false;
+      for (const group of groups) {
+        if (skip(group)) continue;
+        const { w, h } = size(group.lines);
+        const edge = group.edges[0];
+        const shared = group.edges.length > 1;
+        let candidates: Pt[];
+        if (edge.stay) {
+          const apex = edge.poly[10];
+          const up = edge.side === "top" ? -1 : 1;
+          candidates = [0, 1, 2, 3, 4].map((step) => ({ x: apex.x + w / 2 - 8 + step * 18, y: apex.y + up * (h / 2 + 3) }));
+        } else {
+          // Where it would like to be: by the hovered state if shared, else out at the far end; on a short or lit arrow, the middle.
+          const reach = Math.min(edge.len * 0.42, 70);
+          const nearFocus = group.role === "in" ? edge.len - Math.min(reach, 40) : Math.min(reach, 40);
+          const farEnd = group.role === "in" ? reach : edge.len - Math.min(reach, 46);
+          const want = group.role === "lit" || edge.len < 160 ? edge.len / 2 : shared ? nearFocus : farEnd;
+          const ds = [want];
+          for (let step = 14; step < edge.len; step += 14) ds.push(want - step, want + step);
+          candidates = ds.filter((d) => d > 12 && d < edge.len - 12).map((d) => along(edge.poly, d));
+          if (!candidates.length) candidates = [along(edge.poly, edge.len / 2)];
+        }
+        const clear = candidates.find((at) => cost(around(at, w, h), group.edges) === 0);
+        if (!clear && touches(group)) crowded = true;
+        const best = clear ?? candidates.reduce((p, q) => (cost(around(q, w, h), group.edges) < cost(around(p, w, h), group.edges) ? q : p));
+        placed.push(around(best, w, h));
+        out.push({ key: `${group.role}:${edge.id}`, role: group.role, lines: group.lines, at: best, anchor: "middle", rect: around(best, w, h) });
+      }
+      return crowded;
+    };
+    const crowded = onLines(() => false);
+    // A hub whose names collide along its arrows: they go in a column beside it instead, and the rest stay on their arrows.
+    if (crowded && focus && lay.boxes[focus] && groups.filter(touches).length > HUB) {
+      [placed, out] = [[], []];
+      // In first, then out, then what keeps it where it is. Where it crosses least: beside the state, else under or over it.
+      const order = (role: string) => (role === "in" ? 0 : 1);
+      // In the column a name is said once, however many arrows carry it.
+      const list = groups
+        .filter(touches)
+        .filter((group, index, all) => all.findIndex((other) => other.role === group.role && other.lines.join("\n") === group.lines.join("\n")) === index)
+        .sort((p, q) => order(p.role) - order(q.role) || Number(p.edges[0].stay) - Number(q.edges[0].stay));
+      const rows = list.flatMap((group) => group.lines.map((text, index) => ({ group, text, first: index === 0 })));
+      const w = Math.max(...rows.map((row) => textWidth(row.text, fs))) + 10;
+      const h = rows.length * line + (list.length - 1) * 5;
+      const box = lay.boxes[focus];
+      const bounds: Rect = { l: lay.x, t: lay.y, r: lay.x + lay.width, b: lay.y + lay.height };
+      const spots = [
+        { l: box.x + box.w + 16, t: box.cy - h / 2, anchor: "start" as const },
+        { l: box.x - 16 - w, t: box.cy - h / 2, anchor: "end" as const },
+        { l: box.cx - w / 2, t: box.y + box.h + 14, anchor: "middle" as const },
+        { l: box.cx - w / 2, t: box.y - 14 - h, anchor: "middle" as const },
+      ].map((spot) => ({ ...spot, rect: { l: spot.l, t: spot.t, r: spot.l + w, b: spot.t + h } }));
+      const outside = (rect: Rect) => (rect.r - rect.l) * (rect.b - rect.t) - overlap(rect, bounds);
+      const score = (rect: Rect) => cost(rect) + outside(rect) * 2;
+      const best = spots.reduce((p, q) => (score(q.rect) < score(p.rect) ? q : p));
+      let y = best.t + line / 2;
+      rows.forEach((row, index) => {
+        if (index && row.first) y += 5;
+        const x = best.anchor === "start" ? best.l + 5 : best.anchor === "end" ? best.l + w - 5 : best.l + w / 2;
+        out.push({ key: `hub:${index}`, role: row.group.role, lines: [row.text], at: { x, y }, anchor: best.anchor, rect: { l: best.l, t: y - line / 2, r: best.l + w, b: y + line / 2 } });
+        y += line;
+      });
+      placed.push(best.rect);
+      onLines(touches);
+    }
+    return out;
+  }, [looks.map(({ edge, role }) => `${role}:${edge.id}`).join(","), lay, doors, k, focus]);
 
   async function fire(event: string, payload: Record<string, unknown> = {}) {
     if (!row?.send || pending) return;
@@ -176,17 +308,41 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
     else void fire(door.key);
   };
 
+  // The drawing's bounds, grown to take in every door (four that keep it where it is, in a row over its box).
+  const view = useMemo(() => {
+    let [l, t, r, b] = [lay.x, lay.y, lay.x + lay.width, lay.y + lay.height];
+    for (const door of doors) [l, t, r, b] = [Math.min(l, door.at.x - door.w / 2 - 10), Math.min(t, door.at.y - DOOR_H / 2 - 10), Math.max(r, door.at.x + door.w / 2 + 10), Math.max(b, door.at.y + DOOR_H / 2 + 10)];
+    return { x: l, y: t, width: r - l, height: b - t };
+  }, [lay, doors]);
+  const scale = width ? Math.min(1, width / view.width) : 1;
+
   const neighbours = new Set(focus ? lay.edges.filter((edge) => edge.from === focus || edge.to === focus).flatMap((edge) => [edge.from, edge.to]) : []);
   const leadsTo = new Set(doors.filter((door) => !door.shut && door.to).map((door) => door.to!));
   const formDoor = doors.find((door) => door.key === form);
   const refusedDoor = doors.find((door) => door.key === refusal?.event);
   const tokenBox = token ? lay.boxes[token] : undefined;
+  // What a floating card mustn't cover, in the page's pixels: the doors and the token most, then states and names.
+  const toPx = (rect: Rect): Rect => ({ l: (rect.l - view.x) * scale, t: (rect.t - view.y) * scale, r: (rect.r - view.x) * scale, b: (rect.b - view.y) * scale });
+  const doorRect = (door: Door) => toPx(around(door.at, door.w, DOOR_H));
+  const avoid = [
+    ...doors.map((door) => ({ rect: doorRect(door), weight: 8 })),
+    ...(tokenBox ? [{ rect: toPx(boxRect(tokenBox)), weight: 8 }] : []),
+    ...lay.kinds.map((kind) => ({ rect: toPx(boxRect(lay.boxes[kind])), weight: 1.5 })),
+    ...labels.map((label) => ({ rect: toPx(label.rect), weight: 14 })),
+    ...looks.flatMap(({ edge }) => runs(edge).map((rect) => ({ rect: toPx(rect), weight: 3 }))),
+  ];
+  const bounds = { w: view.width * scale, h: view.height * scale };
 
   return (
     <div className="mv-diagram" ref={frame}>
-      <svg className="mv-map" width={lay.width * scale} height={lay.height * scale} viewBox={`${lay.x} ${lay.y} ${lay.width} ${lay.height}`} style={{ "--k": k } as CSSProperties}>
+      <svg className="mv-map" width={view.width * scale} height={view.height * scale} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} style={{ "--k": k } as CSSProperties}>
         {/* History under everything: the arrows this row took, warm. */}
         <g className="mv-trails">
+          {before.map((edge) => (
+            <path key={`before:${edge.id}`} className="mv-trail before" d={edge.d}>
+              <title>Already in this state when its history begins</title>
+            </path>
+          ))}
           {trail.map(({ edge, times, last }, index) => (
             <path key={`${edge.id}:${times}`} className={`mv-trail ${last ? "last" : ""}`} d={edge.d} pathLength={1} style={{ animationDelay: `${Math.min(index * 90, 900)}ms` }} />
           ))}
@@ -221,10 +377,10 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
               </text>
               {kind === token &&
                 shown.map(([field, value], index) => (
-                  <DataLine key={field} box={box} index={index} field={field} value={value} table={details?.ids[kind]?.[field]} refOf={row!.ref} />
+                  <DataLine key={field} box={box} index={index} k={k} field={field} value={value} table={details?.ids[kind]?.[field]} refOf={row!.ref} />
                 ))}
               {kind === token && data.length > shown.length && (
-                <text className="mv-data-key" x={box.x + 13} y={box.cy + H / 2 + 8 + shown.length * DATA_LINE}>
+                <text className="mv-data-key" x={box.x + 13} y={box.cy + H / 2 + 8 + shown.length * DATA_LINE * k}>
                   +{data.length - shown.length}
                 </text>
               )}
@@ -233,9 +389,15 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
           );
         })}
         <g className="mv-labels">
-          {labels.map(({ edge, role, at, text }) => (
-            <text key={edge.id} className={`mv-label ${role}`} x={at.x} y={at.y + 4}>
-              {text}
+          {/* A name of two lines or more sits on a card of the panel's colour, so no line runs between its lines. */}
+          {labels.map(({ key, lines, rect }) => lines.length > 1 && <rect key={`bg:${key}`} className="mv-label-bg" x={rect.l} y={rect.t} width={rect.r - rect.l} height={rect.b - rect.t} rx={4} />)}
+          {labels.map(({ key, role, at, lines, anchor }) => (
+            <text key={key} className={`mv-label ${role}`} x={at.x} y={at.y + 4 - ((lines.length - 1) * LABEL_LINE * k) / 2} style={{ textAnchor: anchor }}>
+              {lines.map((text, index) => (
+                <tspan key={index} x={at.x} dy={index ? LABEL_LINE * k : 0}>
+                  {text}
+                </tspan>
+              ))}
             </text>
           ))}
         </g>
@@ -261,8 +423,8 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
                 {busy ? <SvgSpinner cx={14} cy={12} /> : door.timer ? <DoorRing timer={door.timer} total={door.total} since={row?.since} /> : <Icon name={door.sender} x={7} y={5} size={14} />}
                 <text className="mv-door-name" x={25} y={16}>
                   {door.label}
-                  {door.event.allowed === "needs_input" && <tspan className="mv-door-more"> …</tspan>}
                 </text>
+                {door.asks && <Icon name="input" x={25 + textWidth(door.label, 12 * k) + 3} y={6} size={12} className="mv-door-asks" />}
                 {door.timer && <DoorLeft timer={door.timer} x={door.w - 10} />}
                 {door.shut && <Icon name="lock" x={door.w - 21} y={5.5} size={13} className="mv-door-lock" />}
               </Tag>
@@ -271,28 +433,29 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
         </g>
       </svg>
 
-      {hover?.on === "door" && hoverDoor && !form && (
-        <Floating at={px({ x: hoverDoor.edge.side === "right" ? hoverDoor.at.x - hoverDoor.w / 2 : hoverDoor.at.x, y: hoverDoor.at.y })} below start={hoverDoor.edge.side === "right"} gap={(DOOR_H / 2 + 8) * scale}>
+      {/* A door's card waits while its refusal is up: the refusal says the same, and the two would stack. */}
+      {hover?.on === "door" && hoverDoor && !form && refusal?.event !== hoverDoor.key && (
+        <Floating key={`door:${hoverDoor.key}`} anchor={doorRect(hoverDoor)} avoid={avoid} bounds={bounds}>
           <TransitionCard manifest={manifest} all={all} from={token!} events={[hoverDoor.key]} surveyed={hoverDoor.event} via={hoverDoor.event.via ? row!.ref(row!.tableOf(hoverDoor.event.from), hoverDoor.event.via).label : undefined} />
         </Floating>
       )}
       {hover?.on === "edge" && lay.byId[hover.id] && lay.byId[hover.id].from !== "start" && !(lay.byId[hover.id].from === token && doorEdges.has(hover.id)) && (
-        <Floating at={px(along(lay.byId[hover.id].poly, lay.byId[hover.id].len / 2))} below gap={16}>
+        <Floating key={`edge:${hover.id}`} anchor={toPx(around(along(lay.byId[hover.id].poly, lay.byId[hover.id].len / 2), 12, 12))} avoid={avoid} bounds={bounds}>
           <TransitionCard manifest={manifest} all={all} from={lay.byId[hover.id].from} events={lay.byId[hover.id].events} to={lay.byId[hover.id].stay ? null : lay.byId[hover.id].to} />
         </Floating>
       )}
       {hovered && hovered !== token && lay.boxes[hovered] && (
-        <Floating at={px({ x: lay.boxes[hovered].cx, y: lay.boxes[hovered].lane > 0 ? lay.boxes[hovered].y + lay.boxes[hovered].h : lay.boxes[hovered].y })} below={lay.boxes[hovered].lane > 0} gap={lay.boxes[hovered].lane > 0 ? 10 : 46 * scale}>
+        <Floating key={`state:${hovered}`} anchor={toPx(boxRect(lay.boxes[hovered]))} avoid={avoid} bounds={bounds}>
           <StateCard manifest={manifest} all={all} kind={hovered} route={route} />
         </Floating>
       )}
       {formDoor && (
-        <Floating at={px(formDoor.at)} below gap={DOOR_H / 2 + 8} solid>
+        <Floating key={`form:${formDoor.key}`} anchor={doorRect(formDoor)} avoid={avoid} bounds={bounds} solid>
           <PayloadForm fields={details?.payloads[formDoor.key] ?? formDoor.event.fields.map((name) => ({ name: name.replace(/\?$/, ""), type: "string" as const, optional: name.endsWith("?") }))} busy={!!pending} onSend={(payload) => void fire(formDoor.key, payload)} onClose={() => setForm(null)} />
         </Floating>
       )}
       {refusal && (
-        <Floating at={px(refusedDoor?.at ?? { x: tokenBox?.cx ?? 0, y: tokenBox?.cy ?? 0 })} below gap={DOOR_H / 2 + 8} solid>
+        <Floating key="refusal" anchor={refusedDoor ? doorRect(refusedDoor) : tokenBox ? toPx(boxRect(tokenBox)) : { l: 0, t: 0, r: 0, b: 0 }} avoid={avoid} bounds={bounds} solid>
           <button className="mv-refusal" onClick={() => setRefusal(null)}>
             <Icon name="lock" size={13} />
             <span>{refusal.reasons.join(" ") || "Refused."}</span>
@@ -336,33 +499,39 @@ export function shortest(m: Manifest, from: string, to: string): Transition[] {
   return steps;
 }
 
-/** A value from a state's data, as a few characters: a time as how long ago, a row as its name. */
-function show(field: string, value: unknown, now: number): { text: string; title?: string } {
-  if (typeof value === "number" && value > 1e11 && value < 1e13) return { text: value > now ? `in ${span(value - now)}` : `${ago(value, now)}${now - value < 5_000 ? "" : " ago"}`, title: fullTime(value) };
-  if (typeof value === "number") return { text: String(Math.round(value * 100) / 100) };
-  if (typeof value === "string") return { text: value.length > 22 ? `${value.slice(0, 21)}…` : value, title: value };
-  if (typeof value === "boolean") return { text: value ? "yes" : "no" };
-  if (value === null || value === undefined) return { text: "none" };
-  return { text: Array.isArray(value) ? `${value.length} items` : "{…}", title: JSON.stringify(value) };
+/** A value from a state's data, as a few words: a time as how long ago, a row as its name, an object in brief. */
+function dataText(value: unknown, table: string | undefined, refOf: RowOnDiagram["ref"], now: number): { text: string; title?: string; href?: string } {
+  if (table && typeof value === "string") {
+    const ref = refOf(table, value);
+    return { text: ref.label, href: ref.href };
+  }
+  if (isTime(value)) return { text: value > now ? `in ${span(value - now)}` : `${ago(value, now)}${now - value < 5_000 ? "" : " ago"}`, title: fullTime(value) };
+  if (typeof value === "string") return { text: value, title: value };
+  const text = brief(value);
+  return { text, title: typeof value === "object" && value !== null ? JSON.stringify(value, null, 1) : undefined };
 }
 
-function DataLine({ box, index, field, value, table, refOf }: { box: Box; index: number; field: string; value: unknown; table?: string; refOf: RowOnDiagram["ref"] }) {
+// One line of the token's data: the key on the left, the value on the right, the value cut (never the two
+// overlapping) when the box can't grow any more.
+function DataLine({ box, index, k, field, value, table, refOf }: { box: Box; index: number; k: number; field: string; value: unknown; table?: string; refOf: RowOnDiagram["ref"] }) {
   const now = useNow();
-  const y = box.cy + H / 2 + 8 + index * DATA_LINE;
-  const ref = table && typeof value === "string" ? refOf(table, value) : undefined;
-  const { text, title } = ref ? { text: ref.label, title: undefined } : show(field, value, now);
+  const y = box.cy + H / 2 + 8 + index * DATA_LINE * k;
+  const { text, title, href } = dataText(value, table, refOf, now);
+  const inner = box.w - 26;
+  const keyText = fit(human(field), 11 * k, inner * 0.55, 400);
+  const room = inner - textWidth(keyText, 11 * k, 400) - 10;
   const body = (
-    <text className={`mv-data-value ${ref?.href ? "ref" : ""}`} x={box.x + box.w - 13} y={y}>
-      {title && <title>{title}</title>}
-      {text}
+    <text className={`mv-data-value ${href ? "ref" : ""}`} x={box.x + box.w - 13} y={y}>
+      {(title || text !== fit(text, 11 * k, room)) && <title>{title ?? text}</title>}
+      {fit(text, 11 * k, room)}
     </text>
   );
   return (
     <>
       <text className="mv-data-key" x={box.x + 13} y={y}>
-        {human(field)}
+        {keyText}
       </text>
-      {ref?.href ? <a href={ref.href}>{body}</a> : body}
+      {href ? <a href={href}>{body}</a> : body}
     </>
   );
 }
@@ -385,13 +554,59 @@ const SvgSpinner = ({ cx, cy }: { cx: number; cy: number }) => (
   </path>
 );
 
-/** Something floating over the drawing: centred on a point, above or below it. `solid` takes the pointer (a form). */
-function Floating({ at, below, start, gap, solid, children }: { at: { left: number; top: number }; below?: boolean; start?: boolean; gap: number; solid?: boolean; children: ReactNode }) {
+/**
+ * Something floating over the drawing (a card, a form), beside what it's about. It measures itself, then
+ * takes the spot next to its anchor that covers the least of what matters: doors and the token most,
+ * then states and names. Below first, then above, right, left; kept inside the panel. `solid` takes the
+ * pointer (a form).
+ */
+function Floating({ anchor, avoid, bounds, solid, children }: { anchor: Rect; avoid: { rect: Rect; weight: number }[]; bounds: { w: number; h: number }; solid?: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const next = spot(anchor, { w: el.offsetWidth, h: el.offsetHeight }, avoid, bounds);
+    if (!at || Math.abs(at.left - next.left) > 0.5 || Math.abs(at.top - next.top) > 0.5) setAt(next);
+  });
   return (
-    <div className={`mv-float ${below ? "below" : "above"} ${start ? "start" : ""} ${solid ? "solid" : ""}`} style={{ left: at.left, top: at.top + (below ? gap : -gap) }}>
+    <div ref={ref} className={`mv-float ${solid ? "solid" : ""}`} style={at ? { left: at.left, top: at.top } : { left: 0, top: 0, visibility: "hidden" }}>
       {children}
     </div>
   );
+}
+
+function spot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weight: number }[], bounds: { w: number; h: number }) {
+  const [gap, pad] = [8, 12];
+  const inX = (x: number) => Math.max(-pad, Math.min(bounds.w + pad - size.w, x));
+  const xs = [(a.l + a.r) / 2 - size.w / 2, a.l, a.r - size.w, ...avoid.flatMap(({ rect }) => [rect.r + 8, rect.l - size.w - 8])].map(inX);
+  const ys = [(a.t + a.b) / 2 - size.h / 2, a.t, a.b - size.h, ...avoid.flatMap(({ rect }) => [rect.b + 8, rect.t - size.h - 8])];
+  // Next to the anchor, not drifted off along the drawing.
+  const nearX = (x: number) => x < a.r + 24 && x + size.w > a.l - 24;
+  const nearY = (y: number) => y < a.b + 24 && y + size.h > a.t - 24;
+  // Below or above, it may also slide a little further off, past a name or a door in the way.
+  const downs = [a.b + gap, ...avoid.flatMap(({ rect }) => (rect.b > a.b && rect.b < a.b + 110 ? [rect.b + 6] : []))];
+  const ups = [a.t - gap - size.h, ...avoid.flatMap(({ rect }) => (rect.t < a.t && rect.t > a.t - 110 ? [rect.t - 6 - size.h] : []))];
+  const sides = [
+    ...xs.filter(nearX).flatMap((x) => downs.map((y) => ({ x, y, side: 0 }))),
+    ...xs.filter(nearX).flatMap((x) => ups.map((y) => ({ x, y, side: 1 }))),
+    ...ys.filter(nearY).map((y) => ({ x: a.r + gap, y, side: 2 })),
+    ...ys.filter(nearY).map((y) => ({ x: a.l - gap - size.w, y, side: 3 })),
+  ];
+  const frame: Rect = { l: -pad, t: -pad, r: bounds.w + pad, b: bounds.h + pad };
+  const score = ({ x, y, side }: { x: number; y: number; side: number }) => {
+    const rect = { l: x, t: y, r: x + size.w, b: y + size.h };
+    // Covering any of a door, the token or a name at all costs a lot, not just by how much: a name cut by
+    // a card's edge reads as a different word.
+    const covered = avoid.reduce((sum, { rect: other, weight }) => {
+      const area = overlap(rect, other);
+      return sum + area * weight + (area > 0 && weight >= 8 ? 3000 : 0);
+    }, 0) + overlap(rect, a) * 50;
+    const outside = size.w * size.h - overlap(rect, frame);
+    return covered + outside * 6 + side * 40 + Math.hypot(x + size.w / 2 - (a.l + a.r) / 2, y + size.h / 2 - (a.t + a.b) / 2) * 0.5;
+  };
+  const best = sides.reduce((p, q) => (score(q) < score(p) ? q : p), sides[0] ?? { x: a.l, y: a.b + gap, side: 0 });
+  return { left: best.x, top: best.y };
 }
 
 const WHO: Record<Sender, (name: string) => string> = { role: (name) => human(name), server: () => "Server", timer: () => "Timer", link: (name) => human(name) };
@@ -514,8 +729,9 @@ function StateCard({ manifest, all, kind, route }: { manifest: Manifest; all: Ma
         </p>
       )}
       {state.data.length > 0 && (
-        <p className="mv-card-line">
-          <Icon name="payload" size={13} title="This state's data" />
+        // What a row in this state holds. Said in a word: {} already means an event's payload.
+        <p className="mv-card-line holds">
+          <span className="mv-card-key">Holds</span>
           <code>{state.data.join(", ")}</code>
         </p>
       )}

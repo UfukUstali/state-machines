@@ -42,6 +42,8 @@ const paths: Record<string, ReactNode> = {
   effect: <path d="M9 1.8 3.8 9h3.7L7 14.2 12.2 7H8.5z" />,
   create: <path d="M8 3.2v9.6M3.2 8h9.6" />,
   send: <path d="M2.6 8h9.8M8.8 4.2 12.6 8l-3.8 3.8" />,
+  // An event that asks for something before it's sent: its door opens a form.
+  input: <path d="M3.2 12.8h2.4l6.8-6.8-2.4-2.4-6.8 6.8zM9 4.6l2.4 2.4" />,
   payload: <path d="M5.8 2.4c-1.7 0-1.9 1-1.9 2.2 0 1.5.1 2.7-1.5 3.4 1.6.7 1.5 1.9 1.5 3.4 0 1.2.2 2.2 1.9 2.2M10.2 2.4c1.7 0 1.9 1 1.9 2.2 0 1.5-.1 2.7 1.5 3.4-1.6.7-1.5 1.9-1.5 3.4 0 1.2-.2 2.2-1.9 2.2" />,
   // The page's own.
   home: <path d="M2.6 7.4 8 2.8l5.4 4.6M4.2 6.4v6.4h7.6V6.4" />,

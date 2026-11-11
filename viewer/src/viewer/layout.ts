@@ -18,6 +18,8 @@ export type Edge = {
   /** The events that keep the row in its state: a small loop on the box. */
   stay: boolean;
   spine: boolean;
+  /** The one arrow that ties a state off the happy path to the drawing: drawn faintly when nothing else is. */
+  stem: boolean;
   /** The side of its source it leaves by. */
   side: Side;
   /** Its shape: along a lane, an arc over states, or a turn between lanes (into a side, or along the gap and in from above or below). */
@@ -117,8 +119,10 @@ export function plan(m: Manifest, path?: string[]) {
 const widthOf = (m: Manifest) => Math.min(190, Math.max(100, ...m.states.map((state) => human(state.kind).length * 7.4 + 42)));
 
 const cache = new WeakMap<Manifest, Map<string, Layout>>();
-/** The machine's drawing. `extra`: more height for a state's box (the token's, which shows its data). */
-export function layout(m: Manifest, extra: Record<string, number> = {}, path?: string[]): Layout {
+/** More room for a state's box: the token's, which shows its data under its name. */
+export type Extra = Record<string, { h?: number; w?: number }>;
+/** The machine's drawing. `extra`: a bigger box for a state; a wider one widens its whole column. */
+export function layout(m: Manifest, extra: Extra = {}, path?: string[]): Layout {
   const key = JSON.stringify([extra, path]);
   const hit = cache.get(m)?.get(key);
   if (hit) return hit;
@@ -130,17 +134,31 @@ export function layout(m: Manifest, extra: Record<string, number> = {}, path?: s
 
 type Raw = { id: string; from: string; to: string; events: string[]; s: Side; t: Side; how: "straight" | "arc" | "elbow" | "channel"; back: boolean };
 
-function compute(m: Manifest, extra: Record<string, number>, path?: string[]): Layout {
+function compute(m: Manifest, extra: Extra, path?: string[]): Layout {
   const { kinds, final, spine, col, lane, starts } = plan(m, path);
   const w = widthOf(m);
+  // Every box in a column is as wide as the widest, and the columns after it move over to make room.
+  const cols = Math.max(0, ...kinds.map((kind) => col[kind])) + 1;
+  const colW = Array.from({ length: cols }, (_, c) => Math.max(w, ...kinds.filter((kind) => col[kind] === c).map((kind) => extra[kind]?.w ?? 0)));
+  const colX = colW.map((_, c) => colW.slice(0, c).reduce((sum, each) => sum + each + GAP, 0));
+  // A box made taller (the token's, with its data) pushes the lanes under it down by as much, so it
+  // never grows into the state below it, or the arrows that turn between them.
+  const lanes = kinds.map((kind) => lane[kind]);
+  const grow = (l: number) => Math.max(0, ...kinds.filter((kind) => lane[kind] === l).map((kind) => extra[kind]?.h ?? 0));
+  const laneY = (l: number) => {
+    let y = l * LANE;
+    for (let above = Math.min(0, ...lanes); above < l; above++) y += grow(above);
+    return y;
+  };
   const boxes: Record<string, Box> = {};
   for (const kind of kinds) {
-    const cy = lane[kind] * LANE;
-    const x = col[kind] * (w + GAP);
-    boxes[kind] = { kind, col: col[kind], lane: lane[kind], x, y: cy - H / 2, w, h: H + (extra[kind] ?? 0), cx: x + w / 2, cy, final: final.has(kind), spine: spine.includes(kind) };
+    const cy = laneY(lane[kind]);
+    const x = colX[col[kind]];
+    const bw = colW[col[kind]];
+    boxes[kind] = { kind, col: col[kind], lane: lane[kind], x, y: cy - H / 2, w: bw, h: H + (extra[kind]?.h ?? 0), cx: x + bw / 2, cy, final: final.has(kind), spine: spine.includes(kind) };
   }
   const at = (c: number, l: number) => kinds.some((kind) => col[kind] === c && lane[kind] === l);
-  const start: Pt = { x: -START, y: 0 };
+  const start: Pt = { x: -START, y: laneY(0) };
 
   // One arrow per pair of states, with every event that takes it.
   const pairs = new Map<string, Raw>();
@@ -181,11 +199,44 @@ function compute(m: Manifest, extra: Record<string, number>, path?: string[]): L
     return { s, t: dl > 0 ? "top" : "bottom", how: "channel", back: dc < 0 };
   }
 
-  // Where each arrow meets a box: spread along the side, in the order of where they come from, so they don't cross.
-  const ends: Record<string, { raw: Raw; other: Box; end: "s" | "t" }[]> = {};
+  // Arrows that turn through the gap above a lane run as buses: every arrow into one lower state from
+  // above (Delete, from four states), or out of it upward (Lift, to seven), shares one trunk and one port
+  // on that state, and meets the trunk like a junction. So two arrows never run along the same line
+  // looking like one, and a hub's dozen arrows read as two. Buses in the same gap run a few px apart.
+  const busOf = new Map<string, string>();
+  const buses = new Map<string, { lower: Box; xs: number[] }>();
   for (const raw of pairs.values()) {
-    (ends[`${raw.from}|${raw.s}`] ??= []).push({ raw, other: boxes[raw.to], end: "s" });
-    (ends[`${raw.to}|${raw.t}`] ??= []).push({ raw, other: boxes[raw.from], end: "t" });
+    if (raw.how !== "channel") continue;
+    const down = boxes[raw.to].lane > boxes[raw.from].lane;
+    const lower = boxes[down ? raw.to : raw.from];
+    const key = `${lower.kind}|${down ? "in" : "out"}|${raw.back}`;
+    busOf.set(raw.id, key);
+    const bus = buses.get(key) ?? { lower, xs: [lower.cx] };
+    bus.xs.push(boxes[down ? raw.from : raw.to].cx);
+    buses.set(key, bus);
+  }
+  const trunk = new Map<string, number>();
+  const gaps = new Map<number, string[]>();
+  for (const [key, bus] of buses) gaps.set(bus.lower.lane, [...(gaps.get(bus.lower.lane) ?? []), key]);
+  for (const [lane, keys] of gaps) {
+    // The shortest bus runs nearest its lane, so short hops stay tight and long runs pass over them.
+    const wide = (key: string) => Math.max(...buses.get(key)!.xs) - Math.min(...buses.get(key)!.xs);
+    keys.sort((p, q) => wide(p) - wide(q));
+    const step = Math.min(7, 36 / Math.max(1, keys.length - 1));
+    keys.forEach((key, index) => trunk.set(key, laneY(lane) - H / 2 - CHANNEL - index * step));
+  }
+
+  // Where each arrow meets a box: spread along the side, in the order of where they come from, so they don't cross.
+  type End = { raw: Raw; other: Box; end: "s" | "t"; bus?: string };
+  const ends: Record<string, End[]> = {};
+  for (const raw of pairs.values()) {
+    const bus = busOf.get(raw.id);
+    const down = boxes[raw.to].lane > boxes[raw.from].lane;
+    // Arrows that turn into the same side of a state from the same way (Suspend, from three states
+    // above) end on one run along its lane: they join it, and share its port.
+    const joins = raw.how === "elbow" ? `${raw.to}|${raw.t}|${Math.sign(boxes[raw.from].cy - boxes[raw.to].cy)}` : undefined;
+    (ends[`${raw.from}|${raw.s}`] ??= []).push({ raw, other: boxes[raw.to], end: "s", bus: bus && !down ? bus : undefined });
+    (ends[`${raw.to}|${raw.t}`] ??= []).push({ raw, other: boxes[raw.from], end: "t", bus: bus && down ? bus : joins });
   }
   const offset = new Map<string, number>();
   for (const [key, list] of Object.entries(ends)) {
@@ -195,16 +246,30 @@ function compute(m: Manifest, extra: Record<string, number>, path?: string[]): L
       // An arrow along the lane stays on its centre line. The others step away from it, toward where they come from.
       for (const sign of [-1, 1]) {
         const group = list.filter((item) => Math.sign(item.other.cy - box.cy) === sign).sort((p, q) => Math.abs(p.other.cy - box.cy) - Math.abs(q.other.cy - box.cy));
-        const step = Math.min(9, (H * 0.36) / Math.max(1, group.length));
-        group.forEach((item, index) => offset.set(`${item.raw.id}|${item.end}`, sign * (index + 1) * step));
+        const slots: End[][] = [];
+        for (const item of group) {
+          const slot = item.bus ? slots.find((other) => other[0].bus === item.bus) : undefined;
+          if (slot) slot.push(item);
+          else slots.push([item]);
+        }
+        const step = Math.min(9, (H * 0.36) / Math.max(1, slots.length));
+        slots.forEach((slot, index) => slot.forEach((item) => offset.set(`${item.raw.id}|${item.end}`, sign * (index + 1) * step)));
       }
       continue;
     }
     // Along a top or bottom: left to right by where the other end is. Of two that go the same way, the deeper turns first.
-    const depth = (item: (typeof list)[number]) => Math.abs(item.other.lane - box.lane) * Math.sign(item.other.cx - box.cx || 1);
-    list.sort((p, q) => p.other.cx - q.other.cx || depth(q) - depth(p));
-    const step = Math.min(18, (box.w * 0.7) / list.length);
-    list.forEach((item, index) => offset.set(`${item.raw.id}|${item.end}`, (index - (list.length - 1) / 2) * step));
+    // A bus takes one place, where its nearest member would.
+    const depth = (item: End) => Math.abs(item.other.lane - box.lane) * Math.sign(item.other.cx - box.cx || 1);
+    const slots: End[][] = [];
+    for (const item of list) {
+      const slot = item.bus ? slots.find((other) => other[0].bus === item.bus) : undefined;
+      if (slot) slot.push(item);
+      else slots.push([item]);
+    }
+    const lead = (slot: End[]) => slot.reduce((best, item) => (Math.abs(item.other.cx - box.cx) < Math.abs(best.other.cx - box.cx) ? item : best));
+    slots.sort((p, q) => lead(p).other.cx - lead(q).other.cx || depth(lead(q)) - depth(lead(p)));
+    const step = Math.min(18, (box.w * 0.7) / slots.length);
+    slots.forEach((slot, index) => slot.forEach((item) => offset.set(`${item.raw.id}|${item.end}`, (index - (slots.length - 1) / 2) * step)));
   }
   const port = (box: Box, side: Side, off: number): Pt =>
     side === "left" ? { x: box.x, y: box.cy + off } : side === "right" ? { x: box.x + box.w, y: box.cy + off } : side === "top" ? { x: box.cx + off, y: box.y } : { x: box.cx + off, y: box.y + box.h };
@@ -213,7 +278,7 @@ function compute(m: Manifest, extra: Record<string, number>, path?: string[]): L
   const add = (id: string, from: string, to: string, events: string[], side: Side, shape: { d: string; poly: Pt[] }, how: Edge["how"] = "straight") => {
     const stay = how === "loop";
     const onSpine = !stay && (from === "start" ? to === spine[0] : spine.indexOf(to) === spine.indexOf(from) + 1 && spine.includes(from));
-    edges.push({ id, from, to, events, stay, spine: onSpine, side, how, ...shape, len: length(shape.poly), head: head(shape.poly) });
+    edges.push({ id, from, to, events, stay, spine: onSpine, stem: false, side, how, ...shape, len: length(shape.poly), head: head(shape.poly) });
   };
   for (const raw of pairs.values()) {
     const [a, b] = [boxes[raw.from], boxes[raw.to]];
@@ -225,18 +290,35 @@ function compute(m: Manifest, extra: Record<string, number>, path?: string[]): L
       add(raw.id, raw.from, raw.to, raw.events, raw.s, cubic(p0, { x: p0.x, y: p0.y + lift }, { x: p1.x, y: p1.y + lift }, p1), "arc");
     } else if (raw.how === "elbow") add(raw.id, raw.from, raw.to, raw.events, raw.s, lines([p0, { x: p0.x, y: p1.y }, p1]), "elbow");
     else if (raw.how === "channel") {
-      // Forward and back arrows run a little apart, so a pair between two states doesn't draw as one line.
-      const y = (b.lane > a.lane ? b.y : a.y) - CHANNEL + (raw.back ? -7 : 0);
-      if (Math.abs(p0.x - p1.x) < 14) add(raw.id, raw.from, raw.to, raw.events, raw.s, lines([p0, { x: p0.x, y: p1.y }]));
-      else add(raw.id, raw.from, raw.to, raw.events, raw.s, lines([p0, { x: p0.x, y }, { x: p1.x, y }, p1]), "channel");
+      const down = b.lane > a.lane;
+      const [upper, lower] = down ? [a, b] : [b, a];
+      const [pu, pl] = down ? [p0, p1] : [p1, p0];
+      const y = trunk.get(busOf.get(raw.id)!)!;
+      // The long run down (or up) is in the upper state's column. With a state in the way there, it
+      // steps into the gap beside that column instead of passing behind the state's box.
+      let blocked = false;
+      for (let l = Math.min(a.lane, b.lane) + 1; l < Math.max(a.lane, b.lane); l++) blocked ||= at(upper.col, l);
+      let pts: Pt[];
+      if (!blocked) pts = Math.abs(pu.x - pl.x) < 14 ? [pu, { x: pu.x, y: pl.y }] : [pu, { x: pu.x, y }, { x: pl.x, y }, pl];
+      else {
+        const toward = Math.sign(lower.col - upper.col) || 1;
+        // An arrow back up runs a little inside one going down, so the two don't share a line.
+        const inside = down ? 0 : 7;
+        const gx = (toward > 0 ? upper.x + upper.w + GAP / 2 : upper.x - GAP / 2) - toward * inside;
+        const below = Math.max(...Object.values(boxes).filter((box) => box.lane === upper.lane).map((box) => box.y + box.h)) + CHANNEL + inside;
+        pts = [pu, { x: pu.x, y: below }, { x: gx, y: below }, { x: gx, y }, { x: pl.x, y }, pl];
+      }
+      add(raw.id, raw.from, raw.to, raw.events, raw.s, lines(down ? pts : pts.reverse()), "channel");
     } else if (raw.s === "right") add(raw.id, raw.from, raw.to, raw.events, raw.s, lines([{ x: p0.x, y: a.cy }, { x: p1.x, y: b.cy }]));
     else add(raw.id, raw.from, raw.to, raw.events, raw.s, lines([p0, { x: p0.x, y: p1.y }]));
   }
-  // The events that keep a row where it is: one small loop at the box's top left corner.
+  // The events that keep a row where it is: one small loop at the box's left corner, on the side away
+  // from the happy path (below it, the bottom), where the buses don't run.
   for (const [kind, events] of stays) {
     const box = boxes[kind];
-    const [x, y] = [box.x + 14, box.y];
-    add(`${kind}>${kind}`, kind, kind, events, "top", cubic({ x, y }, { x: x - 13, y: y - 25 }, { x: x + 27, y: y - 25 }, { x: x + 14, y }), "loop");
+    const under = box.lane > 0;
+    const [x, y, up] = [box.x + 14, under ? box.y + box.h : box.y, under ? 1 : -1];
+    add(`${kind}>${kind}`, kind, kind, events, under ? "bottom" : "top", cubic({ x, y }, { x: x - 13, y: y + up * 25 }, { x: x + 27, y: y + up * 25 }, { x: x + 14, y }), "loop");
   }
   // How a row is born: from the start dot to each state a start event picks.
   for (const kind of starts) {
@@ -244,7 +326,17 @@ function compute(m: Manifest, extra: Record<string, number>, path?: string[]): L
     if (!box) continue;
     const events = unique(m.transitions.filter((item) => item.from === "start" && item.to === kind).map((item) => item.event));
     const to = { x: box.x, y: box.cy };
-    add(`start>${kind}`, "start", kind, events, "right", box.lane === 0 && box.col === 0 ? lines([{ x: start.x + 5, y: 0 }, to]) : lines([{ x: start.x, y: 5 * Math.sign(box.cy) }, { x: start.x, y: box.cy }, to]));
+    add(`start>${kind}`, "start", kind, events, "right", box.lane === 0 && box.col === 0 ? lines([{ x: start.x + 5, y: start.y }, to]) : lines([{ x: start.x, y: start.y + 5 * Math.sign(box.cy - start.y) }, { x: start.x, y: box.cy }, to]));
+  }
+
+  // Each state off the happy path keeps one arrow in, drawn faintly when nothing else is, so no state floats
+  // loose: from the last state on the path that leads to it (the shortest), else from the nearest state, else its birth.
+  for (const kind of kinds) {
+    if (spine.includes(kind)) continue;
+    const into = edges.filter((edge) => edge.to === kind && !edge.stay);
+    const pick = (list: Edge[]) => list.sort((p, q) => p.len - q.len)[0];
+    const stem = pick(into.filter((edge) => edge.from !== "start" && spine.includes(edge.from))) ?? pick(into.filter((edge) => edge.from !== "start")) ?? into[0];
+    if (stem) stem.stem = true;
   }
 
   const xs = [start.x, ...Object.values(boxes).flatMap((box) => [box.x, box.x + box.w]), ...edges.flatMap((edge) => edge.poly.map((p) => p.x))];
@@ -324,14 +416,22 @@ export function placeDoors(lay: Layout, kind: string, specs: DoorSpec[]): Record
   const hits = (at: Pt, w: number) => rects.some((other) => Math.abs(other.y - at.y) < DOOR_H + 4 && Math.abs(other.x - at.x) < (other.w + w) / 2 + 6);
   // Several events on one arrow line up along it, in the order the rules declare them.
   const seen = new Map<Edge, number>();
+  let stayAt: Pt | undefined;
   for (const spec of specs) {
     const { edge, w } = spec;
     const nth = seen.get(edge) ?? 0;
     seen.set(edge, nth + 1);
     let at: Pt;
     if (edge.stay) {
-      at = { x: box.x + 21, y: box.y - 40 };
-      while (hits(at, w)) at = { x: at.x, y: at.y - DOOR_H - 5 };
+      // What keeps it where it is: a row of pills over (or under) its loop, left to right, wrapping when
+      // the row gets long, so four of them don't climb a tower out of the drawing.
+      const up = edge.side === "top" ? -1 : 1;
+      const wrap = box.x + Math.max(box.w * 2.4, 340);
+      stayAt ??= { x: box.x + 2, y: up < 0 ? box.y - 40 : box.y + box.h + 40 };
+      if (stayAt.x + w > wrap && stayAt.x > box.x + 2) stayAt = { x: box.x + 2, y: stayAt.y + up * (DOOR_H + 6) };
+      at = { x: stayAt.x + w / 2, y: stayAt.y };
+      for (let tries = 0; tries < 6 && hits(at, w); tries++) at = { x: at.x, y: at.y + up * (DOOR_H + 6) };
+      stayAt = { x: at.x + w / 2 + 6, y: at.y };
     } else {
       const poly = edge.poly;
       const first = Math.hypot(poly[1].x - poly[0].x, poly[1].y - poly[0].y);
