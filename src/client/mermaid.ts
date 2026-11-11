@@ -10,7 +10,7 @@ import type { Manifest } from "./machine.js";
 //
 //   stateDiagram(manifest, all?)  one machine: how a row is born (with the row's other machines), its states and transitions
 //   linkedDiagram(manifests)      an overview: every machine as a box, and the links and creates between them
-//   explainMachine(manifest)      one machine in words, as Markdown for under its diagram: what it's for, and why each transition happens
+//   explainTransitions(manifest)  one machine's transitions in words, as Markdown for under its diagram: why each one happens
 
 type Transition = Manifest["transitions"][number];
 
@@ -112,29 +112,23 @@ export function linkedDiagram(machines: Manifest[]): string {
 }
 
 /**
- * One machine in words, as Markdown for under its diagram: its description,
- * then how a row is born and each state's way out, every transition with
- * who sends it and why it happens, and each timer with what it waits for.
- * A part with no description is listed bare, so nothing the diagram draws
- * goes missing here.
+ * One machine's transitions in words, as Markdown for under its diagram:
+ * how a row is born and each state's ways out, every transition with who
+ * sends it and why it happens, and each timer with what it waits for. One
+ * with no description is listed bare, so nothing the diagram draws goes
+ * missing here. The machine's own description is the caller's to place,
+ * under its heading.
  */
-export function explainMachine(machine: Manifest): string {
-  const sentence = (text: string | undefined) => (text?.trim() ? `: ${text.trim().replace(/\s+/g, " ")}` : "");
+export function explainTransitions(machine: Manifest): string {
+  const sentence = (text: string | undefined) => (text?.trim() ? `. ${text.trim().replace(/\s+/g, " ")}` : "");
   const bullet = (item: Transition) => {
-    const to = item.to === null ? "stays" : `→ \`${item.to}\``;
-    const order = item.order ? (item.guards.length ? ` [${item.order.index}. ${item.guards.join(", ")}]` : " [else]") : item.guards.length ? ` [${item.guards.join(", ")}]` : "";
-    return `- \`${eventText(machine, item)}\`${order} ${to}${sentence(item.description)}`;
+    const to = item.to === null ? "stays put" : `→ \`${item.to}\``;
+    return `- \`${eventText(machine, item)}\`${guardText(item)} ${to}${sentence(item.description)}`;
   };
   const section = (title: string, from: string, timers: Manifest["states"][number]["timers"]) => {
     const items = machine.transitions.filter((item) => item.from === from);
     if (!items.length) return [];
     return [title, "", ...timers.map((timer) => `- The clock sends \`${timer.event}\` ${when(timer)}${sentence(timer.description)}`), ...items.map(bullet), ""];
   };
-  return [
-    ...(machine.description?.trim() ? [machine.description.trim(), ""] : []),
-    ...section("How a row is born:", "start", []),
-    ...machine.states.flatMap((state) => section(`From \`${state.kind}\`:`, state.kind, state.timers)),
-  ]
-    .join("\n")
-    .trimEnd();
+  return [...section("How a row is born:", "start", []), ...machine.states.flatMap((state) => section(`From \`${state.kind}\`:`, state.kind, state.timers))].join("\n").trimEnd();
 }

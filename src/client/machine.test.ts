@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { color, guest, HEARTBEAT_MS, job, kit, KIT_MS, machines, MAX_RUN_MS, part, ping, poll, power, probe, room, tester, TICK_MS } from "./fixtures/machines.fixture.js";
 import schema from "./fixtures/schema.fixture.js";
 import { defineMachine, defineMachines, deliveryArgs, machineTimers, missingDescriptions, type AppCtx } from "./machine.js";
-import { duration, explainMachine, linkedDiagram, stateDiagram } from "./mermaid.js";
+import { duration, explainTransitions, linkedDiagram, stateDiagram } from "./mermaid.js";
 import { advance, asInternal, components, historyOf, initFixtureTest, modules } from "./setup.test.js";
 
 // The library's features, on the fixture machines (fixtures/machines.fixture.ts).
@@ -1379,22 +1379,20 @@ describe("descriptions", () => {
     expect(diagram).toContain("  on --> off : DIM after 1 hour\n");
     expect(diagram).not.toContain("Nobody needed it");
     expect(stateDiagram(room.manifest)).not.toContain("note");
-    expect(explainMachine(light.manifest).split("\n")).toEqual([
-      "A hallway light that switches itself off.",
-      "",
+    expect(explainTransitions(light.manifest).split("\n")).toEqual([
       "How a row is born:",
       "",
-      "- `FIT (anyone)` → `off`: An electrician fits it, switched off.",
+      "- `FIT (anyone)` → `off`. An electrician fits it, switched off.",
       "",
       "From `off`:",
       "",
-      "- `SWITCH (anyone)` [1. daylight] stays",
-      "- `SWITCH (anyone)` [else] → `on`: After dark, someone wants to see the hallway.",
+      "- `SWITCH (anyone)` [1. daylight] stays put",
+      "- `SWITCH (anyone)` [else] → `on`. After dark, someone wants to see the hallway.",
       "",
       "From `on`:",
       "",
-      "- The clock sends `DIM` after 1 hour: An hour has passed since it came on.",
-      "- `DIM after 1 hour` → `off`: Nobody needed it that long: it saves power.",
+      "- The clock sends `DIM` after 1 hour. An hour has passed since it came on.",
+      "- `DIM after 1 hour` → `off`. Nobody needed it that long: it saves power.",
       "- `SWITCH (anyone)` → `off`",
     ]);
   });
