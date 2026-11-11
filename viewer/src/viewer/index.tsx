@@ -26,6 +26,7 @@
 // - Its theme is its own setting ("system" by default). An app with one fixed theme passes it as
 //   `config.settings.theme`, so the viewer starts in it; a person's own pick still wins.
 import { ConvexProvider, useMutation, useQueries, useQuery } from "convex/react";
+import { getFunctionName } from "convex/server";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Countdown, Info, Spinner, useNow } from "./bits";
 import { Diagram, FieldInput, Legend, PayloadForm, type RowOnDiagram } from "./Diagram";
@@ -67,7 +68,8 @@ function useRoute() {
 
 type Ctx = { overview: Overview; functions: ViewerFunctions; config?: ViewerConfig; canSend: boolean };
 
-export function MachinesViewer({ client, functions, config }: ViewerProps) {
+export function MachinesViewer({ client, functions: given, config }: ViewerProps) {
+  const functions = useStable(given);
   const pages = (
     <WithSettings defaults={config?.settings}>
       <Pages functions={functions} config={config} />
@@ -75,6 +77,18 @@ export function MachinesViewer({ client, functions, config }: ViewerProps) {
   );
   // Without a client, the app's own provider (and its signed-in auth) answers the queries.
   return client ? <ConvexProvider client={client}>{pages}</ConvexProvider> : pages;
+}
+
+/**
+ * The functions, as the same objects from render to render. An app's generated `api` is a proxy that
+ * makes a new reference on every property access (`api.viewer.rows !== api.viewer.rows`), and the
+ * pages key `useQueries` and memos on them, so without this they'd subscribe again on every render,
+ * forever. Pinned by name: a new set of functions is only a change when one names another function.
+ */
+function useStable(functions: ViewerFunctions): ViewerFunctions {
+  const { overview, counts, rows, row, send, create } = functions;
+  const key = [overview, counts, rows, row, send, create].map((ref) => (ref ? getFunctionName(ref) : "")).join("|");
+  return useMemo(() => ({ overview, counts, rows, row, send, create }), [key]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 function Pages({ functions, config }: Omit<ViewerProps, "client">) {
