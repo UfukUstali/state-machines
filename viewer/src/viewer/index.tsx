@@ -162,6 +162,7 @@ export function MachineRules({ manifests, config }: { manifests: Manifest[]; con
               <Legend />
               <SettingsMenu />
             </header>
+            <About text={manifest.description} />
             <Diagram manifest={manifest} all={manifests} path={pathOf(config, manifest.name)} />
           </section>
         ))}
@@ -169,6 +170,9 @@ export function MachineRules({ manifests, config }: { manifests: Manifest[]; con
     </WithSettings>
   );
 }
+
+/** What a machine is for, in the rules' own words: quiet, under its name, wrapped and never cut. Nothing if it has none. */
+const About = ({ text }: { text?: string }) => (text?.trim() ? <p className="mv-about">{text.trim()}</p> : null);
 
 const Waiting = () => (
   <div className="mv-empty">
@@ -293,13 +297,18 @@ function Home({ ctx }: { ctx: Ctx }) {
 
 function TypeCard({ ctx, table, nested }: { ctx: Ctx; table: TableInfo; nested?: boolean }) {
   const children = ctx.overview.tables.filter((other) => other.parent?.table === table.table);
+  // One machine: what it's for goes under the type's name. Several: under each machine's own.
+  const only = table.machines.length === 1 ? ctx.overview.machines.find((item) => item.name === table.machines[0]) : undefined;
   return (
     <section className={nested ? "mv-type nested" : "mv-panel mv-type"}>
-      <a className="mv-type-head" href={link.type(table.table)}>
-        <h2>{typeName(table.table, ctx.config)}</h2>
-        <Total ctx={ctx} table={table} />
-        <Icon name="chevron" size={12} className="mv-type-go" />
-      </a>
+      <div className="mv-type-side">
+        <a className="mv-type-head" href={link.type(table.table)}>
+          <h2>{typeName(table.table, ctx.config)}</h2>
+          <Total ctx={ctx} table={table} />
+          <Icon name="chevron" size={12} className="mv-type-go" />
+        </a>
+        <About text={only?.description} />
+      </div>
       {table.machines.map((name) => (
         <Thumb key={name} ctx={ctx} table={table} machine={name} />
       ))}
@@ -322,6 +331,7 @@ function Thumb({ ctx, table, machine }: { ctx: Ctx; table: TableInfo; machine: s
   return (
     <div className="mv-thumb">
       {table.machines.length > 1 && <h3>{human(machine)}</h3>}
+      {table.machines.length > 1 && <About text={manifest.description} />}
       <Mini manifest={manifest} path={pathOf(ctx.config, machine)} counts={counts} names hrefOf={(kind) => link.type(table.table, { machine, kind })} />
     </div>
   );
@@ -372,6 +382,7 @@ function TypeMachine({ ctx, table, machine, picked }: { ctx: Ctx; table: TableIn
           <h2>{human(machine)}</h2>
         </header>
       )}
+      <About text={manifest.description} />
       <Diagram
         manifest={manifest}
         all={ctx.overview.machines}

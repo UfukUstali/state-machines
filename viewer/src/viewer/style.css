@@ -94,6 +94,10 @@
 .mv-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px 16px; min-width: 0; }
 .mv-panel-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .mv-panel-head h2 { flex: 1; font-size: 14px; font-weight: 600; color: var(--ink); }
+/* What a machine is for: one quiet sentence under its name, wrapped, never cut. */
+.mv-about { max-width: 72ch; color: var(--muted); font-size: 12.5px; line-height: 1.45; text-wrap: pretty; }
+.mv-panel > .mv-about { margin: 0 0 4px; }
+.mv-thumb .mv-about { margin: 2px 0 0; }
 .mv-children .mv-panel-head h2 { flex: none; }
 .mv-total { color: var(--muted); font-variant-numeric: tabular-nums; }
 .mv-empty { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 60vh; color: var(--muted); }
@@ -110,15 +114,16 @@
 .mv-type.mv-panel { padding: 22px 28px 24px; }
 /* A type is a row: its name on the left, its machines on the right. The types that belong to it follow, set in a step. */
 .mv-type { display: grid; grid-template-columns: 200px minmax(0, 1fr); align-items: start; column-gap: 12px; }
-.mv-type > .mv-type-head { grid-column: 1; margin-top: 16px; justify-self: start; }
+.mv-type > .mv-type-side { grid-column: 1; margin-top: 16px; min-width: 0; }
+.mv-type-side .mv-about { margin-top: 6px; padding-right: 8px; }
 .mv-type > .mv-thumb { grid-column: 2; overflow-x: auto; }
 .mv-type > .mv-type.nested { grid-column: 1 / -1; }
-.mv-type.nested > .mv-type-head { margin-left: 18px; }
+.mv-type.nested > .mv-type-side { margin-left: 18px; }
 .mv-types.system { padding-bottom: 20px; border-bottom: 1px solid var(--line); }
 .mv-type.nested { margin-top: 16px; padding-top: 18px; border-top: 1px solid var(--line); }
 .mv-type-head { display: inline-flex; align-items: baseline; gap: 8px; }
 .mv-type-head h2 { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
-.mv-type.nested > .mv-type-head h2 { font-size: 15px; }
+.mv-type.nested .mv-type-head h2 { font-size: 15px; }
 .mv-type-go { color: var(--faint); align-self: center; transition: transform 0.15s; }
 .mv-type-head:hover .mv-type-go { color: var(--ink); transform: translateX(2px); }
 .mv-thumb h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 6px 0 0; }
@@ -176,6 +181,8 @@
 .mv-detail-timer text { font-weight: 500; fill: var(--muted); text-anchor: start; font-variant-numeric: tabular-nums; }
 .mv-state.lit .mv-detail text, .mv-state.token .mv-detail text, .mv-state.picked .mv-detail text { fill: var(--muted); }
 .mv-detail-data { pointer-events: auto; }
+.mv-detail text.mv-detail-about { fill: var(--muted); }
+.mv-state.lit .mv-detail text.mv-detail-about, .mv-state.token .mv-detail text.mv-detail-about, .mv-state.picked .mv-detail text.mv-detail-about { fill: var(--text); }
 
 .mv-token { fill: var(--ink); transition: transform 0.75s cubic-bezier(0.3, 0.75, 0.25, 1); pointer-events: none; }
 
@@ -245,12 +252,19 @@
 .mv-card-line.failed, .mv-card-line.failed small, .mv-card-line.failed .mv-icon { color: var(--no); }
 .mv-card-line.failed { white-space: normal; }
 .mv-card.state { min-width: 0; }
+.mv-card.state.about { max-width: 280px; }
+/* What it means, in the rules' own words: first in a card, plain prose, the rest under it. */
+.mv-card .mv-card-about { margin: 0 0 8px; color: var(--ink); font-size: 12.5px; line-height: 1.45; white-space: normal; }
+.mv-card .mv-card-about:last-child { margin-bottom: 0; }
+.mv-card .mv-card-about.way { margin: 2px 0 4px; font-size: 12px; color: var(--text); }
+.mv-card-about + .mv-route, .mv-card-about + .mv-card-line { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
 .mv-route { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 0; margin-bottom: 2px; }
 .mv-route-step { display: inline-flex; align-items: center; }
 .mv-route-then { color: var(--faint); margin: 0 3px; }
 .mv-route + .mv-card-line { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
 .mv-card-key { color: var(--muted); min-width: 0; }
-.mv-card-line.holds { align-items: baseline; }
+.mv-card-line.holds { align-items: baseline; white-space: normal; }
+.mv-card-line.holds .mv-card-key { flex: none; }
 .mv-refusal { display: flex; align-items: flex-start; gap: 7px; max-width: 280px; padding: 8px 11px; text-align: left; font-size: 12px; line-height: 1.4; color: var(--ink); background: color-mix(in srgb, var(--no) 13%, var(--raised)); border: 1px solid color-mix(in srgb, var(--no) 50%, var(--line2)); border-radius: 10px; box-shadow: var(--shadow); cursor: pointer; }
 .mv-refusal .mv-icon { color: var(--no); margin-top: 2px; }
 

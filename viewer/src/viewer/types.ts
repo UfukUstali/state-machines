@@ -6,10 +6,12 @@ import type { FunctionReference } from "convex/server";
 
 export type Manifest = {
   name: string;
+  /** What it's for, in plain words. Each `description` is the rules' own, and left out where they have none. */
+  description?: string;
   table: string;
   field: string;
   history: boolean;
-  states: { kind: string; data: string[]; final: boolean; timers: { event: string; after?: number; at?: string }[] }[];
+  states: { kind: string; description?: string; data: string[]; final: boolean; timers: { event: string; after?: number; at?: string; description?: string }[] }[];
   events: { type: string; from: string; fields: string[] }[];
   callers: Record<string, string>;
   guards: Record<string, string>;
@@ -24,6 +26,7 @@ export type Transition = {
   sends: { machine: string; event: string; onRefused: "rollback" | "ignore" }[];
   creates: { machine: string; event: string }[];
   order?: { index: number; of: number };
+  description?: string;
 };
 
 export type SurveyedEvent = {

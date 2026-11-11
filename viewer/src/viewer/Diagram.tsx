@@ -102,11 +102,34 @@ const outward = (side: Side): [number, number] => (side === "top" ? [0, -1] : si
 /** A label line's width: a guard's has its shield and is set a little smaller. */
 const lineWidth = (text: string, fs: number) => (text.startsWith(GUARD) ? 13 + textWidth(text.slice(1), fs * 0.9) : textWidth(text, fs));
 
-/** Detailed: what a state says under its name, besides the token's own data: its timers, then its data's names, wrapped. */
+/** A described state's box, in Detailed: wide enough that its description reads as a few lines, not a column of words. */
+const ABOUT_W = 196;
+const MAX_ABOUT = 4;
+/**
+ * Words wrapped to a width, at most `max` lines. Past that the last line ends in an ellipsis (`cut`): the
+ * whole sentence is in the state's card.
+ */
+function wrap(text: string, fs: number, width: number, max: number) {
+  const lines: string[] = [];
+  for (const word of text.trim().split(/\s+/)) {
+    const last = lines.length - 1;
+    if (last >= 0 && textWidth(`${lines[last]} ${word}`, fs, 400) <= width) lines[last] += ` ${word}`;
+    else lines.push(word);
+  }
+  const cut = lines.length > max;
+  const kept = lines.slice(0, max);
+  if (cut) kept[max - 1] = fit(`${kept[max - 1]} ${lines[max]}`, fs, width, 400);
+  return { lines: kept, cut };
+}
+
+/** Detailed: what a state says under its name, besides the token's own data: its description, its timers, then its data's names, wrapped. */
 function detailOf(state: Manifest["states"][number], kk: number, inner: number) {
+  const about = state.description?.trim() ? wrap(state.description, 10.5 * kk, Math.max(inner, ABOUT_W - 26), MAX_ABOUT) : { lines: [], cut: false };
   const timer = state.timers.map((item) => (item.after !== undefined ? duration(item.after) : item.at ? human(item.at) : "")).filter(Boolean).join(" · ");
   const fs = 10.5 * kk;
-  const fits = (words: string[]) => textWidth(words.join(" · "), fs, 400) <= inner;
+  // A described state's box is wider (ABOUT_W): its data's names use the room too.
+  const room = about.lines.length ? Math.max(inner, ABOUT_W - 26) : inner;
+  const fits = (words: string[]) => textWidth(words.join(" · "), fs, 400) <= room;
   // Packed into lines as wide as the box, then the first MAX_DETAIL kept: the last says how many more.
   const packed: string[][] = [];
   // An optional field ("requestedBy?") is named as any other: the "?" is the rules' shorthand, not a word.
@@ -123,7 +146,7 @@ function detailOf(state: Manifest["states"][number], kk: number, inner: number) 
     last.push(`+${rest()}`);
   }
   const lines = kept.map((words) => words.join(" · "));
-  return { timer, lines, count: lines.length + (timer ? 1 : 0) };
+  return { about: about.lines, cut: about.cut, timer, lines, count: about.lines.length + lines.length + (timer ? 1 : 0) };
 }
 
 export function Diagram({ manifest, all, details, path, counts, selected, onSelect, row }: DiagramProps) {
@@ -148,15 +171,30 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   // Detailed: every other state's timer and data names, under its name. Its box grows to hold them.
   const inner = widthOf(manifest) - 28;
   const detailsAt = (kk: number) => Object.fromEntries(detailed ? manifest.states.filter((state) => state.kind !== token).map((state) => [state.kind, detailOf(state, kk, inner)]) : []);
-  const grown = (kk: number): Extra => Object.fromEntries(Object.entries(detailsAt(kk)).flatMap(([kind, said]) => (said.count ? [[kind, { h: Math.ceil(said.count * DETAIL_LINE * kk) + 6 }]] : [])));
+  const grown = (kk: number): Extra => Object.fromEntries(Object.entries(detailsAt(kk)).flatMap(([kind, said]) => (said.count ? [[kind, { h: Math.ceil(said.count * DETAIL_LINE * kk) + 6, ...(said.about.length ? { w: ABOUT_W } : {}) }]] : [])));
+  // The token's description, under its name: Detailed, as for any state. Quiet, only if it fits in two lines
+  // of the box its data makes; else it's in the card when the token is hovered.
+  const tokenAbout = (kk: number, dataW: number) => {
+    const text = token ? manifest.states.find((state) => state.kind === token)?.description?.trim() : undefined;
+    if (!text) return { lines: [] as string[], cut: false };
+    const room = Math.max(widthOf(manifest), dataW, detailed ? ABOUT_W : 0) - 26;
+    const said = wrap(text, 10.5 * kk, room, detailed ? MAX_ABOUT : 2);
+    return !detailed && said.cut ? { lines: [] as string[], cut: true } : said;
+  };
+  const dataWOf = (kk: number) => (shown.length ? Math.min(MAX_BOX, Math.max(...shown.map(([field], index) => textWidth(human(field), 11 * kk, 400) + 18 + textWidth(texts[index], 11 * kk))) * 1.04 + 28) : 0);
   const sized = (kk: number) => {
-    const dataW = shown.length ? Math.min(MAX_BOX, Math.max(...shown.map(([field], index) => textWidth(human(field), 11 * kk, 400) + 18 + textWidth(texts[index], 11 * kk))) * 1.04 + 28) : 0;
-    return layout(manifest, { ...grown(kk), ...(token && lines ? { [token]: { h: Math.ceil(lines * DATA_LINE * kk) + 6, w: Math.ceil(dataW / 8) * 8 } } : {}) }, path, dir);
+    const dataW = dataWOf(kk);
+    const about = tokenAbout(kk, dataW).lines.length;
+    const w = Math.max(dataW, about && detailed ? ABOUT_W : 0);
+    return layout(manifest, { ...grown(kk), ...(token && (lines || about) ? { [token]: { h: Math.ceil(lines * DATA_LINE * kk + about * DETAIL_LINE * kk) + 6, w: Math.ceil(w / 8) * 8 } } : {}) }, path, dir);
   };
   const kOf = (drawing: { width: number }) => Math.round(Math.min(1.25, 1 / (width ? Math.min(1, width / drawing.width) : 1)) * 20) / 20;
   const k = kOf(sized(kOf(layout(manifest, grown(1), path, dir))));
   const lay = sized(k);
   const said = useMemo(() => detailsAt(k), [manifest, token, detailed, k]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ownAbout = tokenAbout(k, dataWOf(k));
+  // Where the token's data starts: under its description, if that's shown.
+  const dataTop = ownAbout.lines.length * DETAIL_LINE * k;
   // The token's next moves, one door per event the survey lists, each on the arrow to where it leads (or would).
   const doors = useMemo<Door[]>(() => {
     if (!row || !token || !lay.boxes[token]) return [];
@@ -459,7 +497,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
           <circle className="mv-start" cx={lay.start.x} cy={lay.start.y} r={4} />
           <g className="mv-edges">
             {looks.map(({ edge, role }) => (
-              <g key={edge.id} className={`mv-edge ${role}`} onMouseEnter={() => setHover({ on: "edge", id: edge.id })} onMouseLeave={() => setHover(null)}>
+              <g key={edge.id} className={`mv-edge ${role}`} data-edge={edge.id} onMouseEnter={() => setHover({ on: "edge", id: edge.id })} onMouseLeave={() => setHover(null)}>
                 <path className="mv-edge-hit" d={edge.d} />
                 <path className="mv-edge-line" d={edge.d} />
                 <path className="mv-edge-head" d={edge.head} />
@@ -484,12 +522,21 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
                 <text className="mv-state-name" x={box.cx} y={box.cy + 4.5}>
                   {human(kind)}
                 </text>
+                {kind === token && ownAbout.lines.length > 0 && (
+                  <g className="mv-detail">
+                    {ownAbout.lines.map((text, index) => (
+                      <text key={index} className="mv-detail-about" x={box.cx} y={box.cy + H / 2 + 6 + index * DETAIL_LINE * k}>
+                        {text}
+                      </text>
+                    ))}
+                  </g>
+                )}
                 {kind === token &&
                   shown.map(([field, value], index) => (
-                    <DataLine key={field} box={box} index={index} k={k} field={field} value={value} table={details?.ids[kind]?.[field]} refOf={row!.ref} />
+                    <DataLine key={field} box={box} index={index} top={dataTop} k={k} field={field} value={value} table={details?.ids[kind]?.[field]} refOf={row!.ref} />
                   ))}
                 {kind === token && data.length > shown.length && (
-                  <text className="mv-data-key" x={box.x + 13} y={box.cy + H / 2 + 8 + shown.length * DATA_LINE * k}>
+                  <text className="mv-data-key" x={box.x + 13} y={box.cy + H / 2 + 8 + dataTop + shown.length * DATA_LINE * k}>
                     +{data.length - shown.length}
                   </text>
                 )}
@@ -569,9 +616,10 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
             <TransitionCard manifest={manifest} all={all} from={lay.byId[hover.id].from} events={lay.byId[hover.id].events} to={lay.byId[hover.id].stay ? null : lay.byId[hover.id].to} />
           </Floating>
         )}
-        {hovered && hovered !== token && lay.boxes[hovered] && (
+        {hovered && (hovered !== token || ownAbout.cut) && lay.boxes[hovered] && (
+          // The token's own card is only for a description its box had no room for.
           <Floating key={`state:${hovered}`} anchor={toPx(boxRect(lay.boxes[hovered]))} avoid={avoid} bounds={bounds}>
-            <StateCard manifest={manifest} all={all} kind={hovered} route={route} />
+            <StateCard manifest={manifest} all={all} kind={hovered} route={route} about={hovered === token ? true : !said[hovered]?.about.length || said[hovered].cut} only={hovered === token} />
           </Floating>
         )}
         {formDoor && (
@@ -639,9 +687,9 @@ function dataText(value: unknown, table: string | undefined, refOf: RowOnDiagram
 
 // One line of the token's data: the key on the left, the value on the right, the value cut (never the two
 // overlapping) when the box can't grow any more.
-function DataLine({ box, index, k, field, value, table, refOf }: { box: Box; index: number; k: number; field: string; value: unknown; table?: string; refOf: RowOnDiagram["ref"] }) {
+function DataLine({ box, index, top = 0, k, field, value, table, refOf }: { box: Box; index: number; top?: number; k: number; field: string; value: unknown; table?: string; refOf: RowOnDiagram["ref"] }) {
   const now = useNow();
-  const y = box.cy + H / 2 + 8 + index * DATA_LINE * k;
+  const y = box.cy + H / 2 + 8 + top + index * DATA_LINE * k;
   const { text, title, href } = dataText(value, table, refOf, now);
   const inner = box.w - 26;
   const keyText = fit(human(field), 11 * k, inner * 0.55, 400);
@@ -667,18 +715,26 @@ function StateDetail({ box, k, said, names }: { box: Box; k: number; said: Retur
   const top = box.cy + H / 2 + 6;
   const fs = 10.5 * k;
   const timerW = said.timer ? 14 * k + textWidth(said.timer, fs, 500) : 0;
+  // Its description first, then its timer, then its data's names.
+  const timerY = top + said.about.length * DETAIL_LINE * k;
+  const dataY = timerY + (said.timer ? DETAIL_LINE * k : 0);
   return (
     <g className="mv-detail">
+      {said.about.map((text, index) => (
+        <text key={`a${index}`} className="mv-detail-about" x={box.cx} y={top + index * DETAIL_LINE * k}>
+          {text}
+        </text>
+      ))}
       {said.timer && (
         <g className="mv-detail-timer">
-          <Icon name="timer" x={box.cx - timerW / 2} y={top - 9.5 * k} size={11 * k} />
-          <text x={box.cx - timerW / 2 + 14 * k} y={top}>
+          <Icon name="timer" x={box.cx - timerW / 2} y={timerY - 9.5 * k} size={11 * k} />
+          <text x={box.cx - timerW / 2 + 14 * k} y={timerY}>
             {said.timer}
           </text>
         </g>
       )}
       {said.lines.map((text, index) => (
-        <text key={index} className="mv-detail-data" x={box.cx} y={top + (index + (said.timer ? 1 : 0)) * DETAIL_LINE * k}>
+        <text key={index} className="mv-detail-data" x={box.cx} y={dataY + index * DETAIL_LINE * k}>
           {index === 0 && <title>{names.join(", ")}</title>}
           {text}
         </text>
@@ -774,8 +830,17 @@ function TransitionCard({ manifest, all, from, events, to, surveyed, via }: { ma
         // A reason the survey gave that no guard below explains (the state itself refusing) is said on its own.
         const explained = new Set(items.flatMap((item) => item.guards.filter((guard) => surveyed?.guards.some((ran) => ran.guard === guard && !ran.passed)).map((guard) => manifest.guards[guard])));
         const other = (surveyed?.reasons ?? []).filter((reason) => !explained.has(reason));
+        // What it means, first, in the rules' own words: a timer's why, then the step's. A list whose ways
+        // say different things has each said with its way.
+        const abouts = [...new Set(items.flatMap((item) => (item.description?.trim() ? [item.description.trim()] : [])))];
+        const lead = [...new Set([timer?.description?.trim(), ...(abouts.length === 1 ? abouts : [])].filter((text): text is string => !!text))];
         return (
           <section key={event}>
+            {lead.map((text) => (
+              <p className="mv-card-about" key={text}>
+                {text}
+              </p>
+            ))}
             <header>
               <code>{event}</code>
               <span className="mv-card-who">
@@ -795,6 +860,7 @@ function TransitionCard({ manifest, all, from, events, to, surveyed, via }: { ma
             )}
             {items.map((item, index) => (
               <div className="mv-card-way" key={index}>
+                {abouts.length > 1 && item.description?.trim() && <p className="mv-card-about way">{item.description.trim()}</p>}
                 <p className="mv-card-to">
                   {item.order && <span className="mv-card-order">{item.order.index}</span>}
                   <Icon name={item.to === null ? "loop" : "send"} size={13} title={item.to === null ? "Stays" : "Goes to"} />
@@ -855,13 +921,19 @@ function TransitionCard({ manifest, all, from, events, to, surveyed, via }: { ma
   );
 }
 
-/** A hovered state's card: the way there from the token as a row of doors, across machines where a link is needed, then its data fields and timers. */
-function StateCard({ manifest, all, kind, route }: { manifest: Manifest; all: Manifest[]; kind: string; route: Transition[] }) {
+/**
+ * A hovered state's card: what it means (unless its box already says it whole), the way there from the token
+ * as a row of doors, across machines where a link is needed, then its data fields and timers. `only`: just
+ * what it means (the token's own, when its box had no room).
+ */
+function StateCard({ manifest, all, kind, route, about, only }: { manifest: Manifest; all: Manifest[]; kind: string; route: Transition[]; about?: boolean; only?: boolean }) {
   const state = manifest.states.find((item) => item.kind === kind);
-  if (!state || (!route.length && !state.data.length && !state.timers.length)) return null;
+  const meaning = about ? state?.description?.trim() : undefined;
+  if (!state || (only && !meaning) || (!meaning && !route.length && !state.data.length && !state.timers.length)) return null;
   return (
-    <div className="mv-card state">
-      {route.length > 0 && (
+    <div className={`mv-card state ${meaning ? "about" : ""}`}>
+      {meaning && <p className="mv-card-about">{meaning}</p>}
+      {!only && route.length > 0 && (
         <p className="mv-route">
           {route.map((step, index) => {
             const { sender, name } = senderOf(manifest, step.from, step.event);
@@ -879,21 +951,22 @@ function StateCard({ manifest, all, kind, route }: { manifest: Manifest; all: Ma
           })}
         </p>
       )}
-      {state.data.length > 0 && (
+      {!only && state.data.length > 0 && (
         // What a row in this state holds. Said in a word: {} already means an event's payload.
         <p className="mv-card-line holds">
           <span className="mv-card-key">Holds</span>
           <code>{state.data.join(", ")}</code>
         </p>
       )}
-      {state.timers.map((timer) => (
-        <p className="mv-card-line" key={timer.event}>
-          <Icon name="timer" size={13} title="Timer" />
-          <span>
-            {human(timer.event)} <em>{timer.after !== undefined ? `after ${duration(timer.after)}` : `at ${timer.at}`}</em>
-          </span>
-        </p>
-      ))}
+      {!only &&
+        state.timers.map((timer) => (
+          <p className="mv-card-line" key={timer.event}>
+            <Icon name="timer" size={13} title="Timer" />
+            <span>
+              {human(timer.event)} <em>{timer.after !== undefined ? `after ${duration(timer.after)}` : `at ${timer.at}`}</em>
+            </span>
+          </p>
+        ))}
     </div>
   );
 }
