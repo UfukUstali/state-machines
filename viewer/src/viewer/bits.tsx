@@ -94,6 +94,25 @@ export function Info({ children, side = "left" }: { children: ReactNode; side?: 
   );
 }
 
+/**
+ * How much of the window is left below a box's top, as the window resizes: the height a
+ * drawing can grow into before the page has to scroll. Never less than `min`.
+ */
+export function useRoomBelow(ref: { current: HTMLElement | null }, min = 360, gap = 40) {
+  const [room, setRoom] = useState(min);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = ref.current;
+      if (!el) return;
+      setRoom(Math.max(min, window.innerHeight - (el.getBoundingClientRect().top + window.scrollY) - gap));
+    };
+    measure();
+    addEventListener("resize", measure);
+    return () => removeEventListener("resize", measure);
+  }, [ref, min, gap]);
+  return room;
+}
+
 /** A box's width, as it changes. */
 export function useWidth<T extends HTMLElement>() {
   const ref = useRef<T>(null);

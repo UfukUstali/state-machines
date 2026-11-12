@@ -13,7 +13,10 @@
 // state's timer and the names of its data, and every count, zeros too. Names
 // that can't find a clear spot are left off, the longest arrows' first.
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Info, Ring, Spinner, timerLeft, useDismiss, useNow, useWidth } from "./bits";
+import { Info, Ring, Spinner, timerLeft, useDismiss, useNow, useRoomBelow, useWidth } from "./bits";
+
+// The most a small drawing is scaled up to fill its room: about 18px words at most.
+const MAX_GROW = 1.45;
 import { Icon } from "./icons";
 import { DOOR_H, H, along, layout, placeDoors, widthOf, type Box, type Edge, type Extra, type Pt, type Side } from "./layout";
 import { useSettings } from "./settings";
@@ -154,6 +157,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   const detailed = settings.detail === "detailed";
   const dir = settings.direction;
   const [frame, width] = useWidth<HTMLDivElement>();
+  const room = useRoomBelow(frame);
   const [hover, setHover] = useState<Hover>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [form, setForm] = useState<string | null>(null);
@@ -459,7 +463,12 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
     for (const { rect } of resting) [l, t, r, b] = [Math.min(l, rect.l - 6), Math.min(t, rect.t - 6), Math.max(r, rect.r + 6), Math.max(b, rect.b + 6)];
     return { x: l, y: t, width: r - l, height: b - t };
   }, [lay, doors, resting]);
-  const scale = width ? Math.min(1, width / view.width) : 1;
+  // A big drawing shrinks to the width it has. A small one grows to fill the room it has (the card's
+  // width and the window's height below it) up to MAX_GROW, so its words stay readable rather than
+  // huge: a machine is the point of the page, and shouldn't sit in a thin strip on a big screen.
+  const fitWidth = width ? width / view.width : 1;
+  const grow = Math.min(fitWidth, room / view.height, MAX_GROW);
+  const scale = width ? (grow > 1 ? grow : Math.min(1, fitWidth)) : 1;
 
   const neighbours = new Set(focus ? lay.edges.filter((edge) => edge.from === focus || edge.to === focus).flatMap((edge) => [edge.from, edge.to]) : []);
   const leadsTo = new Set(doors.filter((door) => !door.shut && door.to).map((door) => door.to!));
