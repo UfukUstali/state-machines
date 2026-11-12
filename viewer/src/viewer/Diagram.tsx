@@ -943,7 +943,9 @@ function StateCard({ manifest, all, kind, route, about, only }: { manifest: Mani
     <div className={`mv-card state ${meaning ? "about" : ""}`}>
       {meaning && <p className="mv-card-about">{meaning}</p>}
       {!only && route.length > 0 && (
+        // The doors that would bring the row from where it is now to this state, in order.
         <p className="mv-route">
+          <span className="mv-card-key">To get here</span>
           {route.map((step, index) => {
             const { sender, name } = senderOf(manifest, step.from, step.event);
             const cause = sender === "link" ? causesOf(all, manifest, name, step.event)[0] : undefined;
@@ -961,10 +963,10 @@ function StateCard({ manifest, all, kind, route, about, only }: { manifest: Mani
         </p>
       )}
       {!only && state.data.length > 0 && (
-        // What a row in this state holds. Said in a word: {} already means an event's payload.
+        // The data a row carries while it's in this state, read off the schema: a `?` field is optional.
         <p className="mv-card-line holds">
-          <span className="mv-card-key">Holds</span>
-          <code>{state.data.join(", ")}</code>
+          <span className="mv-card-key">Its data</span>
+          <span>{state.data.map((field) => (field.endsWith("?") ? `${human(field.slice(0, -1))} (optional)` : human(field))).join(", ")}</span>
         </p>
       )}
       {!only &&
