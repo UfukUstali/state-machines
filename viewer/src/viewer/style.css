@@ -228,6 +228,7 @@
 .mv-doors.back .mv-door:not(.hover) { opacity: 0.4; }
 .mv-door { animation: mv-fade 0.35s 0.25s both; transition: opacity 0.2s; color: var(--muted); }
 .mv-door-bg { fill: var(--raised); stroke: var(--line2); stroke-width: 1; transition: stroke 0.15s, fill 0.15s; }
+.mv-stays-caption { font: 400 calc(11px * var(--k, 1)) var(--sans); fill: var(--muted); }
 .mv-door-name { font: 500 calc(12px * var(--k, 1)) var(--sans); fill: var(--ink); }
 .mv-door-left { font: 500 calc(11px * var(--k, 1)) var(--sans); fill: var(--muted); text-anchor: end; font-variant-numeric: tabular-nums; }
 .mv-door.hover .mv-door-bg { stroke: var(--muted); }

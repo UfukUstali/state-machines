@@ -16,6 +16,8 @@ import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Re
 import { Info, Ring, Spinner, timerLeft, useDismiss, useNow, useRoomBelow, useWidth } from "./bits";
 
 // The most a small drawing is scaled up to fill its room: about 18px words at most.
+// What each door's little mark means, for its tooltip.
+const SENT_BY: Record<string, string> = { role: "A person sends this", server: "The server sends this", link: "Another machine sends this", timer: "A timer sends this" };
 const MAX_GROW = 1.45;
 import { Icon } from "./icons";
 import { DOOR_H, H, along, layout, placeDoors, widthOf, type Box, type Edge, type Extra, type Pt, type Side } from "./layout";
@@ -459,7 +461,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   // would jump.
   const view = useMemo(() => {
     let [l, t, r, b] = [lay.x, lay.y, lay.x + lay.width, lay.y + lay.height];
-    for (const door of doors) [l, t, r, b] = [Math.min(l, door.at.x - door.w / 2 - 10), Math.min(t, door.at.y - DOOR_H / 2 - 10), Math.max(r, door.at.x + door.w / 2 + 10), Math.max(b, door.at.y + DOOR_H / 2 + 10)];
+    for (const door of doors) [l, t, r, b] = [Math.min(l, door.at.x - door.w / 2 - 10), Math.min(t, door.at.y - DOOR_H / 2 - (door.edge.stay ? 26 : 10)), Math.max(r, door.at.x + door.w / 2 + 10), Math.max(b, door.at.y + DOOR_H / 2 + 10)];
     for (const { rect } of resting) [l, t, r, b] = [Math.min(l, rect.l - 6), Math.min(t, rect.t - 6), Math.max(r, rect.r + 6), Math.max(b, rect.b + 6)];
     return { x: l, y: t, width: r - l, height: b - t };
   }, [lay, doors, resting]);
@@ -585,6 +587,19 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
           {/* The token: one mark, on the row's state. It moves when the row does. */}
           {tokenBox && <circle className="mv-token" r={4.5} style={{ transform: `translate(${tokenBox.x + 14}px, ${tokenBox.cy}px)` }} />}
           <g className={`mv-doors ${hover && hover.on !== "door" ? "back" : ""}`}>
+            {/* Doors that keep the row where it is (a rename, a new number) sit in a row by its loop. Without a
+                word they read as stray buttons, so the row says what they share: it stays in this state. */}
+            {(() => {
+              const stays = doors.filter((door) => door.edge.stay);
+              if (!stays.length || !token) return null;
+              const left = Math.min(...stays.map((door) => door.at.x - door.w / 2));
+              const top = Math.min(...stays.map((door) => door.at.y - DOOR_H / 2));
+              return (
+                <text className="mv-stays-caption" x={left + 4} y={top - 6}>
+                  {`Without leaving ${human(token)}`}
+                </text>
+              );
+            })()}
             {doors.map((door) => {
               const busy = pending === door.key;
               const Tag = door.href ? "a" : "g";
@@ -601,11 +616,11 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
                   aria-disabled={door.can && !!pending}
                 >
                   <rect className="mv-door-bg" width={door.w} height={DOOR_H} rx={DOOR_H / 2} />
-                  {busy ? <SvgSpinner cx={14} cy={12} /> : door.timer ? <DoorRing timer={door.timer} total={door.total} since={row?.since} /> : <Icon name={door.sender} x={7} y={5} size={14} />}
+                  {busy ? <SvgSpinner cx={14} cy={12} /> : door.timer ? <DoorRing timer={door.timer} total={door.total} since={row?.since} /> : <Icon name={door.sender} x={7} y={5} size={14} title={SENT_BY[door.sender]} />}
                   <text className="mv-door-name" x={25} y={16}>
                     {door.label}
                   </text>
-                  {door.asks && <Icon name="input" x={25 + textWidth(door.label, 12 * k) + 3} y={6} size={12} className="mv-door-asks" />}
+                  {door.asks && <Icon name="input" x={25 + textWidth(door.label, 12 * k) + 3} y={6} size={12} className="mv-door-asks" title="Asks for details first" />}
                   {door.timer && <DoorLeft timer={door.timer} x={door.w - 10} />}
                   {door.shut && <Icon name="lock" x={door.w - 21} y={5.5} size={13} className="mv-door-lock" />}
                 </Tag>
