@@ -89,6 +89,15 @@
 .mv-page.split { grid-template-columns: minmax(0, 1fr) 12px var(--side, 288px); column-gap: 3px; align-items: start; }
 /* The divider: a thin line on hover, focus or while dragging, and a resize cursor. Sticky, so it's there wherever the page is scrolled. */
 .mv-divider { position: sticky; top: calc(var(--mv-top, 0px) + 72px); align-self: start; height: calc(var(--mv-height, 100vh) - var(--mv-top, 0px) - 96px); cursor: col-resize; touch-action: none; outline: none; }
+/* When the viewer is narrow (a laptop window, with an app's sidebar beside it), the list
+   beside the diagram would squeeze the machine to under half its size. So below 1180px of
+   viewer width the list drops under the diagram, full width, and the divider goes. */
+.mv { container-type: inline-size; }
+@container (max-width: 1180px) {
+  .mv-page.split { grid-template-columns: minmax(0, 1fr); }
+  .mv-page.split > .mv-divider { display: none; }
+  .mv-page.split .mv-side, .mv-page.split .mv-sides { position: static; max-height: none; }
+}
 .mv-divider::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; transform: translateX(-50%); background: var(--line2); border-radius: 1px; opacity: 0; transition: opacity 0.15s, width 0.15s; }
 .mv-divider:hover::after, .mv-divider:focus-visible::after, .mv-divider.on::after { opacity: 1; }
 .mv-divider:focus-visible::after, .mv-divider.on::after { width: 2px; background: var(--muted); }
