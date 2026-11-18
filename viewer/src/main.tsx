@@ -5,12 +5,17 @@
 //
 //   http://localhost:5191/            the example, live
 //   http://localhost:5191/#/static/kyc   rules only, no backend: a big machine from the coordination example
+//   http://localhost:5191/#/fixture/postEmail?s=sent   a fixture's machine (src/viewer/fixtures), a state picked by clicking it
 import { ConvexReactClient } from "convex/react";
 import { anyApi } from "convex/server";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import coordination from "../../prototypes/machine-viz/data/coordination.manifests.json";
+import blog from "./viewer/fixtures/blog.manifests.json";
 import { MachineRules, MachinesViewer } from "./viewer";
+import { Diagram, Legend } from "./viewer/Diagram";
+import { SettingsMenu, WithSettings } from "./viewer/settings";
+import { human } from "./viewer/words";
 import type { Manifest } from "./viewer/types";
 
 const client = new ConvexReactClient((import.meta.env.VITE_CONVEX_URL as string | undefined) ?? "http://127.0.0.1:3300");
@@ -25,6 +30,24 @@ function App() {
   }, []);
   // #/static shows every machine in the saved manifests, #/static/<name> one of them.
   const fixed = hash.match(/^#\/static(?:\/(\w+))?/);
+  // #/fixture/<name>?s=<kind>: a fixture's machine as a type's page draws it, picking a state as that does.
+  const fixture = hash.match(/^#\/fixture\/(\w+)(?:\?s=(\w+))?/);
+  const manifest = fixture && (blog as unknown as Manifest[]).find((item) => item.name === fixture[1]);
+  if (fixture && manifest)
+    return (
+      <WithSettings>
+        <div className="mv-page">
+          <section className="mv-panel">
+            <header className="mv-panel-head">
+              <h2>{human(manifest.name)}</h2>
+              <Legend />
+              <SettingsMenu />
+            </header>
+            <Diagram manifest={manifest} all={[manifest]} selected={fixture[2] ?? null} onSelect={(kind) => (window.location.hash = `#/fixture/${manifest.name}${fixture[2] === kind ? "" : `?s=${kind}`}`)} />
+          </section>
+        </div>
+      </WithSettings>
+    );
   if (fixed) return <MachineRules manifests={(coordination as unknown as Manifest[]).filter((manifest) => !fixed[1] || manifest.name === fixed[1])} />;
   return <MachinesViewer client={client} functions={{ overview, counts, rows, row, send, create }} />;
 }

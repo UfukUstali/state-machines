@@ -358,5 +358,23 @@
    "unnamed": 0,
    "doorHits": 0
   }
+ },
+ "blog/postEmail": {
+  "horizontal": {
+   "crossings": 15,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 1,
+   "unnamed": 1,
+   "doorHits": 11
+  },
+  "vertical": {
+   "crossings": 15,
+   "throughBoxes": 0,
+   "overlaps": 0,
+   "tight": 0,
+   "unnamed": 1,
+   "doorHits": 19
+  }
  }
 }

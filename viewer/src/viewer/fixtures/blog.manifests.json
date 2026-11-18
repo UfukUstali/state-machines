@@ -1,0 +1,663 @@
+[
+ {
+  "name": "postEmail",
+  "description": "The email to subscribers about a new post: it waits until the post's page is live, then creates, fills and sends one Mailchimp campaign, and ends once, sent or not.",
+  "table": "postEmailCampaigns",
+  "field": "state",
+  "history": true,
+  "states": [
+   {
+    "kind": "queued",
+    "description": "Waiting to send at `sendAt`. A retry may carry the Mailchimp campaign it resumes, and may skip the live check or allow an earlier email.",
+    "data": [
+     "sendAt",
+     "liveChecks",
+     "skipLiveCheck",
+     "allowEarlierEmail",
+     "mailchimpCampaignId?"
+    ],
+    "final": false,
+    "timers": [
+     {
+      "event": "SEND_DUE",
+      "at": "sendAt",
+      "description": "It's time to send: the send action starts."
+     }
+    ]
+   },
+   {
+    "kind": "checkingLive",
+    "description": "The send action is checking the post's page returns 200, and that the live site no longer serves any earlier email's slug that may be this post's.",
+    "data": [
+     "liveChecks",
+     "skipLiveCheck",
+     "allowEarlierEmail",
+     "mailchimpCampaignId?"
+    ],
+    "final": false,
+    "timers": [
+     {
+      "event": "STUCK",
+      "after": 3600000,
+      "description": "An hour has passed checking the post is live: the action that runs it crashed or timed out."
+     }
+    ]
+   },
+   {
+    "kind": "creatingCampaign",
+    "description": "Claimed: the action is creating the Mailchimp campaign, or resuming the one it has after checking Mailchimp hasn't already sent it, and setting its content.",
+    "data": [
+     "mailchimpCampaignId?"
+    ],
+    "final": false,
+    "timers": [
+     {
+      "event": "STUCK",
+      "after": 3600000,
+      "description": "An hour has passed creating the Mailchimp campaign: the action that runs it crashed or timed out."
+     }
+    ]
+   },
+   {
+    "kind": "contentSet",
+    "description": "The campaign is ready in Mailchimp; the action is about to send it.",
+    "data": [
+     "mailchimpCampaignId"
+    ],
+    "final": false,
+    "timers": [
+     {
+      "event": "STUCK",
+      "after": 3600000,
+      "description": "An hour has passed with the campaign ready to send: the action that runs it crashed or timed out."
+     }
+    ]
+   },
+   {
+    "kind": "sending",
+    "description": "The action has asked Mailchimp to send the campaign. From here it can't be cancelled.",
+    "data": [
+     "mailchimpCampaignId"
+    ],
+    "final": false,
+    "timers": [
+     {
+      "event": "STUCK",
+      "after": 3600000,
+      "description": "An hour has passed since the send was asked for, with no answer: the action that runs it crashed or timed out."
+     }
+    ]
+   },
+   {
+    "kind": "checkingDelivery",
+    "description": "Not known whether the send went out: the delivery check is asking Mailchimp for the campaign's status. `error` is what went wrong.",
+    "data": [
+     "mailchimpCampaignId",
+     "error"
+    ],
+    "final": false,
+    "timers": [
+     {
+      "event": "STUCK",
+      "after": 3600000,
+      "description": "An hour has passed and Mailchimp couldn't be asked."
+     }
+    ]
+   },
+   {
+    "kind": "sent",
+    "description": "Mailchimp sent the email to subscribers. Nothing more happens.",
+    "data": [
+     "sentAt",
+     "mailchimpCampaignId?"
+    ],
+    "final": true,
+    "timers": []
+   },
+   {
+    "kind": "failed",
+    "description": "It didn't go out, with why. Reported at every deploy until it's retried; a retry asks Mailchimp before sending, so it never sends twice.",
+    "data": [
+     "error",
+     "mailchimpCampaignId?"
+    ],
+    "final": false,
+    "timers": []
+   },
+   {
+    "kind": "skipped",
+    "description": "Deliberately not sent (a bulk import, or no Mailchimp key), and reported at deploy. An admin retry sends it.",
+    "data": [
+     "reason"
+    ],
+    "final": false,
+    "timers": []
+   },
+   {
+    "kind": "cancelled",
+    "description": "The post was removed before its email went out. A retry would send it anyway.",
+    "data": [
+     "reason",
+     "mailchimpCampaignId?"
+    ],
+    "final": false,
+    "timers": []
+   },
+   {
+    "kind": "alreadyEmailed",
+    "description": "Not sent: subscribers already had an email about this post under an earlier slug. If it really is a different post, a retry with allowEarlierEmail sends it.",
+    "data": [
+     "earlierCampaignId",
+     "earlierSlug"
+    ],
+    "final": false,
+    "timers": []
+   }
+  ],
+  "events": [
+   {
+    "type": "QUEUE",
+    "from": "server",
+    "fields": [
+     "sendAt"
+    ]
+   },
+   {
+    "type": "SKIP",
+    "from": "server",
+    "fields": [
+     "reason"
+    ]
+   },
+   {
+    "type": "BLOCKED",
+    "from": "server",
+    "fields": [
+     "reason"
+    ]
+   },
+   {
+    "type": "NOT_LIVE",
+    "from": "server",
+    "fields": [
+     "detail"
+    ]
+   },
+   {
+    "type": "LIVE",
+    "from": "server",
+    "fields": [
+     "goneFromSite"
+    ]
+   },
+   {
+    "type": "CAMPAIGN_CREATED",
+    "from": "server",
+    "fields": [
+     "mailchimpCampaignId"
+    ]
+   },
+   {
+    "type": "ALREADY_SENT",
+    "from": "server",
+    "fields": []
+   },
+   {
+    "type": "CONTENT_SET",
+    "from": "server",
+    "fields": [
+     "mailchimpCampaignId"
+    ]
+   },
+   {
+    "type": "SENDING",
+    "from": "server",
+    "fields": []
+   },
+   {
+    "type": "SENT",
+    "from": "server",
+    "fields": []
+   },
+   {
+    "type": "FAILED",
+    "from": "server",
+    "fields": [
+     "error"
+    ]
+   },
+   {
+    "type": "SEND_UNCONFIRMED",
+    "from": "server",
+    "fields": [
+     "error"
+    ]
+   },
+   {
+    "type": "DELIVERED",
+    "from": "server",
+    "fields": []
+   },
+   {
+    "type": "NOT_DELIVERED",
+    "from": "server",
+    "fields": [
+     "error"
+    ]
+   },
+   {
+    "type": "CANCEL",
+    "from": "server",
+    "fields": [
+     "reason"
+    ]
+   },
+   {
+    "type": "RETRY",
+    "from": "server",
+    "fields": [
+     "skipLiveCheck",
+     "allowEarlierEmail"
+    ]
+   },
+   {
+    "type": "MARK_SENT",
+    "from": "server",
+    "fields": [
+     "mailchimpCampaignId"
+    ]
+   }
+  ],
+  "callers": {},
+  "guards": {
+   "liveChecksLeft": "The post's page has been checked the most times allowed.",
+   "postRemoved": "The post is still on the blog.",
+   "noEarlierEmail": "Subscribers were already emailed about this post under an earlier slug: it looks like a rename.",
+   "sameMailchimpCampaign": "That isn't this email's Mailchimp campaign."
+  },
+  "transitions": [
+   {
+    "from": "start",
+    "event": "QUEUE",
+    "to": "queued",
+    "guards": [],
+    "effect": "queue",
+    "sends": [],
+    "creates": [],
+    "description": "A deploy uploads a new, recent, published post: its email waits 30 minutes for the site to finish deploying."
+   },
+   {
+    "from": "start",
+    "event": "SKIP",
+    "to": "skipped",
+    "guards": [],
+    "effect": "skip",
+    "sends": [],
+    "creates": [],
+    "description": "A new post that mustn't be emailed automatically: the upload run already queued too many (a bulk import), or Mailchimp has no API key."
+   },
+   {
+    "from": "queued",
+    "event": "SEND_DUE",
+    "to": "checkingLive",
+    "guards": [],
+    "effect": "startSend",
+    "sends": [],
+    "creates": [],
+    "description": "The send action starts by checking the post's page is live."
+   },
+   {
+    "from": "queued",
+    "event": "CANCEL",
+    "to": "cancelled",
+    "guards": [],
+    "effect": "cancel",
+    "sends": [],
+    "creates": [],
+    "description": "The post was removed (deleted, or renamed to a new slug) before its email went out, so it never will."
+   },
+   {
+    "from": "checkingLive",
+    "event": "LIVE",
+    "to": "cancelled",
+    "guards": [
+     "postRemoved"
+    ],
+    "effect": "postWasRemoved",
+    "sends": [],
+    "creates": [],
+    "order": {
+     "index": 1,
+     "of": 3
+    },
+    "description": "The post was removed after all (e.g. an admin retry of a renamed post's old slug, whose URL now redirects): it isn't sent, as the post's own campaign is the one that emails about it."
+   },
+   {
+    "from": "checkingLive",
+    "event": "LIVE",
+    "to": "creatingCampaign",
+    "guards": [
+     "noEarlierEmail"
+    ],
+    "effect": "claim",
+    "sends": [],
+    "creates": [],
+    "order": {
+     "index": 2,
+     "of": 3
+    },
+    "description": "The post is live and nothing like it was emailed before: the action creates (or resumes) the Mailchimp campaign."
+   },
+   {
+    "from": "checkingLive",
+    "event": "LIVE",
+    "to": "alreadyEmailed",
+    "guards": [],
+    "effect": "noteEarlierEmail",
+    "sends": [],
+    "creates": [],
+    "order": {
+     "index": 3,
+     "of": 3
+    },
+    "description": "The post is live, but subscribers were already emailed about it under a slug that's gone: a renamed post, so it isn't sent again."
+   },
+   {
+    "from": "checkingLive",
+    "event": "NOT_LIVE",
+    "to": "queued",
+    "guards": [
+     "liveChecksLeft"
+    ],
+    "effect": "checkLater",
+    "sends": [],
+    "creates": [],
+    "order": {
+     "index": 1,
+     "of": 2
+    },
+    "description": "The page isn't live yet (or the site couldn't say about an earlier slug): check again in 10 minutes."
+   },
+   {
+    "from": "checkingLive",
+    "event": "NOT_LIVE",
+    "to": "failed",
+    "guards": [],
+    "effect": "neverLive",
+    "sends": [],
+    "creates": [],
+    "order": {
+     "index": 2,
+     "of": 2
+    },
+    "description": "The page still isn't live after 12 checks over two hours."
+   },
+   {
+    "from": "checkingLive",
+    "event": "BLOCKED",
+    "to": "failed",
+    "guards": [],
+    "effect": "block",
+    "sends": [],
+    "creates": [],
+    "description": "This deployment mustn't email the real list (it isn't production), or Mailchimp has no API key."
+   },
+   {
+    "from": "checkingLive",
+    "event": "CANCEL",
+    "to": "cancelled",
+    "guards": [],
+    "effect": "cancel",
+    "sends": [],
+    "creates": [],
+    "description": "The post was removed (deleted, or renamed to a new slug) before its email went out, so it never will."
+   },
+   {
+    "from": "checkingLive",
+    "event": "STUCK",
+    "to": "failed",
+    "guards": [],
+    "effect": "giveUpStuck",
+    "sends": [],
+    "creates": [],
+    "description": "The action died before claiming it. Nothing reached Mailchimp; safe to retry."
+   },
+   {
+    "from": "creatingCampaign",
+    "event": "CAMPAIGN_CREATED",
+    "to": null,
+    "guards": [],
+    "effect": "recordCampaign",
+    "sends": [],
+    "creates": [],
+    "description": "Mailchimp created the campaign; its ID is kept so a retry resumes it rather than making another."
+   },
+   {
+    "from": "creatingCampaign",
+    "event": "CONTENT_SET",
+    "to": "contentSet",
+    "guards": [],
+    "effect": "contentSet",
+    "sends": [],
+    "creates": [],
+    "description": "The email's HTML (the post's title and link) is set on the campaign."
+   },
+   {
+    "from": "creatingCampaign",
+    "event": "ALREADY_SENT",
+    "to": "sent",
+    "guards": [],
+    "effect": "alreadySent",
+    "sends": [],
+    "creates": [],
+    "description": "Resuming a campaign that Mailchimp says already went out (an earlier run died after sending): recorded as sent, not sent again."
+   },
+   {
+    "from": "creatingCampaign",
+    "event": "FAILED",
+    "to": "failed",
+    "guards": [],
+    "effect": "fail",
+    "sends": [],
+    "creates": [],
+    "description": "Mailchimp refused or couldn't be reached before anything was sent. Safe to retry."
+   },
+   {
+    "from": "creatingCampaign",
+    "event": "CANCEL",
+    "to": "cancelled",
+    "guards": [],
+    "effect": "cancel",
+    "sends": [],
+    "creates": [],
+    "description": "The post was removed (deleted, or renamed to a new slug) before its email went out, so it never will."
+   },
+   {
+    "from": "creatingCampaign",
+    "event": "STUCK",
+    "to": "failed",
+    "guards": [],
+    "effect": "giveUpStuck",
+    "sends": [],
+    "creates": [],
+    "description": "The action died before sending. Safe to retry: it resumes the campaign, if one was made."
+   },
+   {
+    "from": "contentSet",
+    "event": "SENDING",
+    "to": "sending",
+    "guards": [],
+    "effect": "sending",
+    "sends": [],
+    "creates": [],
+    "description": "The last check before the send: the action asks Mailchimp to send it."
+   },
+   {
+    "from": "contentSet",
+    "event": "FAILED",
+    "to": "failed",
+    "guards": [],
+    "effect": "fail",
+    "sends": [],
+    "creates": [],
+    "description": "Something went wrong before the send. Safe to retry."
+   },
+   {
+    "from": "contentSet",
+    "event": "CANCEL",
+    "to": "cancelled",
+    "guards": [],
+    "effect": "cancel",
+    "sends": [],
+    "creates": [],
+    "description": "The post was removed (deleted, or renamed to a new slug) before its email went out, so it never will."
+   },
+   {
+    "from": "contentSet",
+    "event": "STUCK",
+    "to": "failed",
+    "guards": [],
+    "effect": "giveUpStuck",
+    "sends": [],
+    "creates": [],
+    "description": "The action died before sending. Safe to retry: it resumes the campaign."
+   },
+   {
+    "from": "sending",
+    "event": "SENT",
+    "to": "sent",
+    "guards": [],
+    "effect": "sent",
+    "sends": [],
+    "creates": [],
+    "description": "Mailchimp accepted the send: subscribers are getting the email."
+   },
+   {
+    "from": "sending",
+    "event": "SEND_UNCONFIRMED",
+    "to": "checkingDelivery",
+    "guards": [],
+    "effect": "checkDelivery",
+    "sends": [],
+    "creates": [],
+    "description": "The send call failed, which doesn't mean nothing went out (a timed-out response): ask Mailchimp."
+   },
+   {
+    "from": "sending",
+    "event": "STUCK",
+    "to": "checkingDelivery",
+    "guards": [],
+    "effect": "checkDeliveryWhenStuck",
+    "sends": [],
+    "creates": [],
+    "description": "The action died mid-send: ask Mailchimp whether it went out."
+   },
+   {
+    "from": "sending",
+    "event": "MARK_SENT",
+    "to": "sent",
+    "guards": [
+     "sameMailchimpCampaign"
+    ],
+    "effect": "recordSentByHand",
+    "sends": [],
+    "creates": [],
+    "description": "An admin records that this Mailchimp campaign went out (markPostEmailCampaignSent), e.g. after sending it by hand."
+   },
+   {
+    "from": "checkingDelivery",
+    "event": "DELIVERED",
+    "to": "sent",
+    "guards": [],
+    "effect": "delivered",
+    "sends": [],
+    "creates": [],
+    "description": "Mailchimp says the campaign was sent (or is sending): recorded as sent."
+   },
+   {
+    "from": "checkingDelivery",
+    "event": "NOT_DELIVERED",
+    "to": "failed",
+    "guards": [],
+    "effect": "notDelivered",
+    "sends": [],
+    "creates": [],
+    "description": "Mailchimp says the campaign hasn't gone out. Safe to retry."
+   },
+   {
+    "from": "checkingDelivery",
+    "event": "STUCK",
+    "to": "failed",
+    "guards": [],
+    "effect": "unknownDelivery",
+    "sends": [],
+    "creates": [],
+    "description": "Mailchimp couldn't say. A retry is still safe: it asks Mailchimp before sending anything."
+   },
+   {
+    "from": "checkingDelivery",
+    "event": "MARK_SENT",
+    "to": "sent",
+    "guards": [
+     "sameMailchimpCampaign"
+    ],
+    "effect": "recordSentByHand",
+    "sends": [],
+    "creates": [],
+    "description": "An admin records that this Mailchimp campaign went out (markPostEmailCampaignSent), e.g. after sending it by hand."
+   },
+   {
+    "from": "failed",
+    "event": "RETRY",
+    "to": "queued",
+    "guards": [],
+    "effect": "retry",
+    "sends": [],
+    "creates": [],
+    "description": "An admin retries it (retryFailedPostEmailCampaign): it sends straight away, once the post is live, resuming its Mailchimp campaign if it has one."
+   },
+   {
+    "from": "failed",
+    "event": "MARK_SENT",
+    "to": "sent",
+    "guards": [
+     "sameMailchimpCampaign"
+    ],
+    "effect": "recordSentByHand",
+    "sends": [],
+    "creates": [],
+    "description": "An admin records that this Mailchimp campaign went out (markPostEmailCampaignSent), e.g. after sending it by hand."
+   },
+   {
+    "from": "skipped",
+    "event": "RETRY",
+    "to": "queued",
+    "guards": [],
+    "effect": "retry",
+    "sends": [],
+    "creates": [],
+    "description": "An admin retries it (retryFailedPostEmailCampaign): it sends straight away, once the post is live, resuming its Mailchimp campaign if it has one."
+   },
+   {
+    "from": "cancelled",
+    "event": "RETRY",
+    "to": "queued",
+    "guards": [],
+    "effect": "retry",
+    "sends": [],
+    "creates": [],
+    "description": "An admin retries it (retryFailedPostEmailCampaign): it sends straight away, once the post is live, resuming its Mailchimp campaign if it has one."
+   },
+   {
+    "from": "alreadyEmailed",
+    "event": "RETRY",
+    "to": "queued",
+    "guards": [],
+    "effect": "retry",
+    "sends": [],
+    "creates": [],
+    "description": "An admin retries it (retryFailedPostEmailCampaign): it sends straight away, once the post is live, resuming its Mailchimp campaign if it has one."
+   }
+  ]
+ }
+]

@@ -295,6 +295,9 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
   // past it whose far side is open: nothing further out in its column.
   type Round = { hub: Box; out: boolean; end: 1 | -1; exit: Side; far: Side };
   const roundOf = (from: string, to: string): Round | undefined => {
+    // A hub's arrow to the state next to it in its own column (Failed's Mark sent, to Sent beside it) is a
+    // short straight hop that shares no bus: it stays one, not a trip round the whole drawing.
+    if (route(boxes[from], boxes[to]).how === "straight") return;
     for (const [kind, other, out] of [[to, from, false], [from, to, true]] as const) {
       const end = round[`${kind}|${out ? "out" : "in"}`];
       if (!end) continue;
