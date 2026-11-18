@@ -155,7 +155,12 @@
 .mv-mini a:hover .mv-mini-name { fill: var(--ink); }
 
 /* ---------- the drawing ---------- */
-.mv-diagram { min-width: 0; }
+.mv-diagram { min-width: 0; position: relative; }
+.mv-picked-ways { position: absolute; top: 4px; left: 0; z-index: 2; display: flex; align-items: center; gap: 2px; padding: 0 0 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); font-size: 12px; color: var(--muted); transition: opacity 0.15s; }
+.mv-picked-ways b { font-weight: 500; color: var(--ink); }
+.mv-picked-ways .in { color: var(--in); }
+.mv-picked-ways .mv-iconbtn { width: 24px; height: 24px; border-radius: 999px; }
+.mv-picked-ways.back { opacity: 0.35; }
 .mv-drawing { position: relative; }
 .mv-drawing.vertical { width: max-content; margin: 0 auto; }
 .mv-map { display: block; overflow: visible; user-select: none; }

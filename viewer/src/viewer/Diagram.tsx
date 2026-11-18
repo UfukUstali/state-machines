@@ -488,9 +488,29 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
     ...looks.flatMap(({ edge }) => runs(edge).map((rect) => ({ rect: toPx(rect), weight: 3 }))),
   ];
   const bounds = { w: view.width * scale, h: view.height * scale };
+  const pickedWays = (() => {
+    if (!selected || !lay.boxes[selected]) return undefined;
+    const into = lay.edges.some((edge) => edge.to === selected && !edge.stay);
+    const out = lay.edges.some((edge) => edge.from === selected && edge.to !== selected);
+    if (!into && !out) return undefined;
+    return { into, words: into && out ? "in and out of" : into ? "into" : "out of" };
+  })();
 
   return (
     <div className="mv-diagram" ref={frame}>
+      {/* A picked state keeps its arrows in and out drawn: this says whose they are, and lets it go. Faded while another state is hovered. */}
+      {pickedWays && (
+        <div className={`mv-picked-ways ${focus === selected ? "" : "back"}`} title={`Every arrow ${pickedWays.words} ${human(selected!)} is drawn, the ones in blue. Click it again, or ×, to see the whole machine.`}>
+          <span>
+            Ways <span className={pickedWays.into ? "in" : ""}>{pickedWays.words}</span> <b>{human(selected!)}</b>
+          </span>
+          {onSelect && (
+            <button className="mv-iconbtn" aria-label="Show the whole machine" title="Show the whole machine" onClick={() => onSelect(selected!)}>
+              <Icon name="cross" size={11} />
+            </button>
+          )}
+        </div>
+      )}
       {/* What floats is placed in the drawing's own pixels, so it shares this box with the drawing. Vertical, the box is centred: a tall, narrow drawing. */}
       <div className={`mv-drawing ${dir}`}>
         <svg className="mv-map" width={view.width * scale} height={view.height * scale} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} style={{ "--k": k } as CSSProperties}>
