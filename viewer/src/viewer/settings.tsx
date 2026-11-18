@@ -16,7 +16,7 @@ type Choices = { [K in keyof typeof CHOICES]: (typeof CHOICES)[K][number] };
 export type Settings = Choices & { side: number };
 /** The side panel's width, in px: one for the type and row pages. */
 export const SIDE = { min: 220, max: 640, step: 16 };
-export const DEFAULTS: Settings = { detail: "quiet", direction: "horizontal", theme: "system", side: 288 };
+export const DEFAULTS: Settings = { detail: "quiet", direction: "vertical", theme: "system", side: 288 };
 export const KEY = "machines-viewer:settings:v1";
 
 /** Only the fields that hold one of their choices: anything missing, garbled or from another version is left out. */
