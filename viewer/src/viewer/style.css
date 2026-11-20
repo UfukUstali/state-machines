@@ -270,49 +270,59 @@
 .mv-float { position: absolute; z-index: 5; width: max-content; pointer-events: none; animation: mv-fade 0.15s both; }
 .mv-float.solid { pointer-events: auto; z-index: 8; }
 .mv-card { min-width: 190px; max-width: 320px; padding: 10px 12px; background: var(--raised); border: 1px solid var(--line2); border-radius: 11px; box-shadow: var(--shadow); font-size: 12px; color: var(--text); }
-.mv-card section + section { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
-.mv-card header { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; margin-bottom: 6px; }
-.mv-card header code { font-weight: 600; }
-.mv-card-who { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); white-space: nowrap; }
-.mv-card em { font-style: normal; color: var(--muted); }
-.mv-card-who em::before { content: "· "; }
-.mv-card-to { display: flex; align-items: center; gap: 7px; color: var(--ink); font-weight: 500; margin: 3px 0; }
-.mv-card-to .mv-icon, .mv-card-line .mv-icon { color: var(--muted); margin-top: 1.5px; }
-.mv-card-order { display: inline-grid; place-items: center; min-width: 15px; height: 15px; border-radius: 8px; background: var(--line); font-size: 10px; color: var(--text); }
-.mv-card-way + .mv-card-way { margin-top: 6px; padding-top: 5px; border-top: 1px dashed var(--line); }
-.mv-card-line { display: flex; align-items: flex-start; gap: 7px; margin: 3px 0; white-space: nowrap; }
-.mv-card-line small { display: block; margin-top: 1px; font-size: 11.5px; color: var(--muted); white-space: normal; max-width: 250px; }
-.mv-card-line.failed, .mv-card-line.failed small, .mv-card-line.failed .mv-icon { color: var(--no); }
-.mv-card-line.failed { white-space: normal; }
 .mv-card.state { min-width: 0; }
-.mv-card.state.about { max-width: 280px; }
-/* What it means, in the rules' own words: first in a card, plain prose, the rest under it. */
-.mv-card .mv-card-about, .mv-state-body .mv-card-about { margin: 0 0 8px; color: var(--ink); font-size: 12.5px; line-height: 1.45; white-space: normal; }
-.mv-card .mv-card-about:last-child, .mv-state-body .mv-card-about:last-child { margin-bottom: 0; }
-.mv-card .mv-card-about.way { margin: 2px 0 4px; font-size: 12px; color: var(--text); }
-.mv-card-about + .mv-route, .mv-card-about + .mv-card-line { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
-.mv-route { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 0; margin-bottom: 2px; }
-.mv-route > .mv-card-key { margin-right: 8px; }
+.mv-card.transition { min-width: 220px; }
+/* A card is as wide as its code needs (a long type isn't cut or hidden under a scrollbar the pointer can't
+   reach), up to a limit; its prose keeps to a readable measure however wide the card is. */
+.mv-card { max-width: 460px; }
+.mv-card .mv-card-about, .mv-card .why, .mv-card-who { max-width: 300px; }
+.mv-card .mv-card-object { white-space: pre-wrap; }
+/* A card is small labelled sections, a rule between them: a state's, and an arrow's or a door's. */
+.mv-card-section { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.mv-card-section:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.mv-card-label { margin: 0 0 5px; font-size: 11px; font-weight: 500; color: var(--muted); }
+/* What it means, in the rules' own words: plain prose. */
+.mv-card .mv-card-about, .mv-state-body .mv-card-about { margin: 0; color: var(--ink); font-size: 12.5px; line-height: 1.45; white-space: normal; }
+.mv-card .mv-card-about.way { font-size: 12px; color: var(--text); }
+/* A quieter line under something: a timer's or a guard's why, who sends an event. */
+.mv-card .why, .mv-state-body .why { margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.mv-card em { font-style: normal; color: var(--muted); }
+/* An arrow with several events: a block each, set apart by a stronger rule than its sections'. */
+.mv-card-block + .mv-card-block { margin: 12px -12px 0; padding: 12px 12px 0; border-top: 1px solid var(--line2); }
+.mv-card-event-name code { font-size: 12.5px; font-weight: 600; }
+.mv-card-who { display: flex; align-items: center; gap: 6px; margin-top: 3px; color: var(--muted); }
+.mv-card-who .mv-icon { flex: none; }
+.mv-card-who code { color: var(--text); }
+/* Where it goes, in its arrow's colour: green out of the focused state, blue into it. */
+.mv-card-target { color: var(--ink); font-weight: 500; }
+.mv-card-target.out { color: var(--out); }
+.mv-card-target.in { color: var(--in); }
+.mv-card-target.stays { color: var(--text); font-weight: 400; }
+.mv-card-guard + .mv-card-guard { margin-top: 6px; }
+.mv-card-guard > p:first-child { display: flex; align-items: center; gap: 8px; }
+.mv-card-ran { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text); }
+.mv-card-guard.failed .mv-card-ran, .mv-card-guard.failed .why, .mv-card-guard.failed code { color: var(--no); }
+.mv-card-way + .mv-card-way { margin-top: 8px; }
+.mv-card-way > p:first-child { display: flex; align-items: center; gap: 7px; }
+.mv-card-way-body { display: grid; gap: 4px; margin: 3px 0 0 22px; }
+.mv-card-way-body:empty { display: none; }
+.mv-card-order { display: inline-grid; place-items: center; min-width: 15px; height: 15px; border-radius: 8px; background: var(--line); font-size: 10px; color: var(--text); }
+.mv-card-kv { display: flex; align-items: baseline; gap: 8px; }
+.mv-card-kv > span:first-child { flex: none; min-width: 42px; font-size: 11px; color: var(--muted); }
+.mv-card-section.refused .mv-card-label, .mv-card-section.refused p { color: var(--no); }
+.mv-route { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 0; }
 .mv-route-step { display: inline-flex; align-items: center; }
 .mv-route-then { color: var(--faint); margin: 0 3px; }
-.mv-route + .mv-card-line { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
-.mv-card-key { color: var(--muted); min-width: 0; }
-.mv-card-line.holds { align-items: baseline; white-space: normal; }
-/* A state's card: small labelled sections, a rule between them. */
-.mv-card-section { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
-.mv-card-section.first { margin-top: 0; padding-top: 0; border-top: 0; }
-.mv-card-label { margin: 0 0 5px; font-size: 11px; font-weight: 500; color: var(--muted); }
-/* The state as it sits on the row, as an object. */
+/* The state as it sits on the row, or a payload, as an object. */
 .mv-card-object { margin: 0; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font: 12px/1.55 var(--mono); color: var(--text); white-space: pre; overflow-x: auto; }
 .mv-card-object .key { color: var(--text); }
 .mv-card-object .lit { color: var(--trail); }
 .mv-card-object .type { color: var(--muted); }
 .mv-card-timer + .mv-card-timer { margin-top: 6px; }
 .mv-card-timer p { margin: 0; display: flex; align-items: center; gap: 6px; }
+.mv-card-timer p.why { display: block; }
 .mv-card-timer .then { color: var(--muted); }
 .mv-card-timer .out { color: var(--out); }
-.mv-card-timer .why { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
-.mv-card-line.holds .mv-card-key { flex: none; }
 .mv-refusal { display: flex; align-items: flex-start; gap: 7px; max-width: 280px; padding: 8px 11px; text-align: left; font-size: 12px; line-height: 1.4; color: var(--ink); background: color-mix(in srgb, var(--no) 13%, var(--raised)); border: 1px solid color-mix(in srgb, var(--no) 50%, var(--line2)); border-radius: 10px; box-shadow: var(--shadow); cursor: pointer; }
 .mv-refusal .mv-icon { color: var(--no); margin-top: 2px; }
 
@@ -321,10 +331,20 @@
 .mv-pop { background: var(--raised); border: 1px solid var(--line2); border-radius: 11px; box-shadow: var(--shadow); padding: 12px 14px; }
 .mv-info-pop { position: absolute; top: 36px; right: 0; z-index: 30; width: 300px; font-size: 12.5px; color: var(--text); }
 .mv-info-pop.right { right: auto; left: 0; }
-.mv-legend li + li { margin-top: 7px; }
-.mv-legend .mv-icon { color: var(--ink); }
+.mv-legend ul { display: grid; gap: 4px; }
+.mv-legend li { display: flex; align-items: center; gap: 8px; }
+.mv-legend .mv-icon { flex: none; color: var(--ink); }
+.mv-legend p + ul { margin-top: 6px; }
+.mv-legend-who { grid-template-columns: 1fr 1fr; }
+.mv-swatch { flex: none; overflow: visible; }
+.mv-swatch path { fill: none; stroke-width: 2; stroke-linecap: round; }
+.mv-swatch.in path { stroke: var(--in); }
+.mv-swatch.out path { stroke: var(--out); }
+.mv-swatch.trail path { stroke: var(--trail); stroke-width: 3; }
+.mv-swatch.no path { stroke: var(--no); stroke-dasharray: 3 3; stroke-linecap: butt; }
 /* The settings: one segmented control per setting, nothing else. */
-.mv-settings { width: auto; display: grid; gap: 8px; padding: 10px; }
+.mv-settings { width: auto; display: grid; gap: 10px; padding: 10px 10px 12px; }
+.mv-setting .mv-card-label { margin: 0 0 4px 2px; }
 .mv-segments { display: flex; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .mv-segments button { flex: 1; padding: 4px 12px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--muted); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .mv-segments button:hover { color: var(--ink); }
@@ -332,9 +352,15 @@
 .mv-form form { display: grid; gap: 9px; min-width: 210px; }
 .mv-field { display: grid; gap: 3px; }
 .mv-field > span { font-size: 11.5px; color: var(--muted); }
+.mv-field > span code { color: var(--text); }
+.mv-field > span .type { font: 11.5px var(--mono); color: var(--muted); }
 .mv-field input[type="text"], .mv-field input[type="number"], .mv-field select { width: 100%; padding: 6px 8px; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line2); border-radius: 7px; outline: none; }
 .mv-field input:focus, .mv-field select:focus { border-color: var(--muted); }
-.mv-form .go { justify-self: end; border-color: var(--line2); color: var(--ink); }
+/* A button that says what it does, with its spinner in place of its icon while it's busy. */
+.mv-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border: 1px solid var(--line2); border-radius: 8px; background: var(--raised); color: var(--ink); font-size: 12px; cursor: pointer; }
+.mv-btn:hover:not(:disabled) { border-color: var(--muted); }
+.mv-btn:disabled { cursor: default; opacity: 0.55; }
+.mv-form .go { justify-self: end; }
 .mv-form-problem { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; color: var(--no); max-width: 230px; }
 .mv-newrow { position: absolute; top: 36px; right: 0; z-index: 30; }
 

@@ -75,6 +75,7 @@ export function WithSettings({ defaults, children }: { defaults?: Partial<Settin
   );
 }
 
+const LABELS: Record<keyof Choices, string> = { detail: "Detail", direction: "Direction", theme: "Theme" };
 const WORDS: { [K in keyof Choices]: Record<Settings[K], string> } = {
   detail: { quiet: "Quiet", detailed: "Detailed" },
   direction: { horizontal: "Horizontal", vertical: "Vertical" },
@@ -98,13 +99,17 @@ export function SettingsMenu() {
       </button>
       {open && (
         <div className="mv-pop mv-info-pop mv-settings" role="dialog" aria-label="Settings">
+          {/* Each control under a small label, as a card's sections are: three bare rows of words didn't say what they set. */}
           {(Object.keys(CHOICES) as (keyof Choices)[]).map((name) => (
-            <div className="mv-segments" role="radiogroup" aria-label={name} key={name}>
-              {CHOICES[name].map((value) => (
-                <button key={value} role="radio" aria-checked={settings[name] === value} className={settings[name] === value ? "on" : ""} title={(HINTS[name] as Record<string, string>)[value]} onClick={() => set(name, value as never)}>
-                  {(WORDS[name] as Record<string, string>)[value]}
-                </button>
-              ))}
+            <div className="mv-setting" key={name}>
+              <h4 className="mv-card-label">{LABELS[name]}</h4>
+              <div className="mv-segments" role="radiogroup" aria-label={LABELS[name]}>
+                {CHOICES[name].map((value) => (
+                  <button key={value} role="radio" aria-checked={settings[name] === value} className={settings[name] === value ? "on" : ""} title={(HINTS[name] as Record<string, string>)[value]} onClick={() => set(name, value as never)}>
+                    {(WORDS[name] as Record<string, string>)[value]}
+                  </button>
+                ))}
+              </div>
             </div>
           ))}
         </div>

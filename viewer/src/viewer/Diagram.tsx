@@ -16,8 +16,6 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type C
 import { Info, Ring, Spinner, timerLeft, useDismiss, useNow, useRoomBelow, useWidth } from "./bits";
 
 // The most a small drawing is scaled up to fill its room: about 18px words at most.
-// What each door's little mark means, for its tooltip.
-const SENT_BY: Record<string, string> = { role: "A person sends this", server: "The server sends this", link: "Another machine sends this", timer: "A timer sends this" };
 const MAX_GROW = 1.45;
 import { Icon } from "./icons";
 import { DOOR_H, H, along, layout, placeDoors, widthOf, type Box, type Edge, type Extra, type Pt, type Side } from "./layout";
@@ -371,6 +369,9 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
     if (hot && role !== "in" && role !== "out") role = "lit";
     return role ? [{ edge, role, hot }] : [];
   });
+  // A hovered arrow's card says where it goes in the arrow's own colour: green out of the focused state, blue into it.
+  const hotRole = looks.find((look) => look.hot)?.role;
+  const hotTone = hotRole === "in" || hotRole === "out" ? hotRole : undefined;
   // An arrow is named by its events, one per line. A name several arrows share (seven states all take
   // Suspend) is written once, where they meet: by the hovered state. A name of its own sits in the middle
   // of its arrow's longest straight run, and slides along its straight runs (never onto a bend, where it
@@ -727,11 +728,11 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
                   aria-disabled={door.can && !!pending}
                 >
                   <rect className="mv-door-bg" width={door.w} height={DOOR_H} rx={DOOR_H / 2} />
-                  {busy ? <SvgSpinner cx={14} cy={12} /> : door.timer ? <DoorRing timer={door.timer} total={door.total} since={row?.since} /> : <Icon name={door.sender} x={7} y={5} size={14} title={SENT_BY[door.sender]} />}
+                  {busy ? <SvgSpinner cx={14} cy={12} /> : door.timer ? <DoorRing timer={door.timer} total={door.total} since={row?.since} /> : <Icon name={door.sender} x={7} y={5} size={14} />}
                   <text className="mv-door-name" x={25} y={16}>
                     {door.label}
                   </text>
-                  {door.asks && <Icon name="input" x={25 + textWidth(door.label, 12 * k) + 3} y={6} size={12} className="mv-door-asks" title="Asks for details first" />}
+                  {door.asks && <Icon name="input" x={25 + textWidth(door.label, 12 * k) + 3} y={6} size={12} className="mv-door-asks" />}
                   {door.timer && <DoorLeft timer={door.timer} x={door.w - 10} />}
                   {door.shut && <Icon name="lock" x={door.w - 21} y={5.5} size={13} className="mv-door-lock" />}
                 </Tag>
@@ -743,12 +744,12 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
         {/* A door's card waits while its refusal is up: the refusal says the same, and the two would stack. */}
         {hover?.on === "door" && hoverDoor && !form && refusal?.event !== hoverDoor.key && (
           <Floating key={`door:${hoverDoor.key}`} anchor={doorRect(hoverDoor)} avoid={avoid} bounds={bounds}>
-            <TransitionCard manifest={manifest} all={all} from={token!} events={[hoverDoor.key]} surveyed={hoverDoor.event} via={hoverDoor.event.via ? row!.ref(row!.tableOf(hoverDoor.event.from), hoverDoor.event.via).label : undefined} />
+            <TransitionCard manifest={manifest} all={all} from={token!} events={[hoverDoor.key]} surveyed={hoverDoor.event} tone="out" via={hoverDoor.event.via ? row!.ref(row!.tableOf(hoverDoor.event.from), hoverDoor.event.via).label : undefined} />
           </Floating>
         )}
         {hover?.on === "edge" && lay.byId[hover.id] && lay.byId[hover.id].from !== "start" && !(lay.byId[hover.id].from === token && doorEdges.has(hover.id)) && (
           <Floating key={`edge:${hover.id}`} anchor={toPx(around(along(lay.byId[hover.id].poly, lay.byId[hover.id].len / 2), 12, 12))} avoid={avoid} bounds={bounds}>
-            <TransitionCard manifest={manifest} all={all} from={lay.byId[hover.id].from} events={lay.byId[hover.id].events} to={lay.byId[hover.id].stay ? null : lay.byId[hover.id].to} />
+            <TransitionCard manifest={manifest} all={all} from={lay.byId[hover.id].from} events={lay.byId[hover.id].events} to={lay.byId[hover.id].stay ? null : lay.byId[hover.id].to} tone={hotTone} />
           </Floating>
         )}
         {hovered && hovered !== sel && (hovered !== token || ownAbout.cut) && lay.boxes[hovered] && (
@@ -951,108 +952,273 @@ function spot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weig
   return { left: best.x, top: best.y };
 }
 
-const WHO: Record<Sender, (name: string) => string> = { role: (name) => human(name), server: () => "Server", timer: () => "Timer", link: (name) => human(name) };
+/** A sentence from the rules, with what it puts in backticks (`sendAt`) set as code, as the card sets every real name. */
+const Prose = ({ text }: { text: string }) => (
+  <>
+    {text
+      .trim()
+      .split(/`([^`]+)`/)
+      .map((part, index) => (index % 2 ? <code key={index}>{part}</code> : part))}
+  </>
+);
+/** A section of a card: a small muted label, then what it says. A rule above every one but the first. */
+const Section = ({ label, className, children }: { label: ReactNode; className?: string; children: ReactNode }) => (
+  <section className={`mv-card-section ${className ?? ""}`}>
+    <h4 className="mv-card-label">{label}</h4>
+    {children}
+  </section>
+);
 
-/** A door's or an arrow's card: who sends it, its guards (and how they went for this row), what it does, and its raw names. */
-function TransitionCard({ manifest, all, from, events, to, surveyed, via }: { manifest: Manifest; all: Manifest[]; from: string; events: string[]; to?: string | null; surveyed?: SurveyedEvent; via?: string }) {
+/** An object as code: its tag first if it has one (`kind: "queued"`), then each field, `name?: type`. A state, or an event's payload. */
+function CodeObject({ tag, fields }: { tag?: [string, string]; fields: { name: string; optional: boolean; type?: string }[] }) {
+  const items: ReactNode[] = [
+    ...(tag
+      ? [
+          <>
+            <span className="key">{tag[0]}</span>: <span className="lit">"{tag[1]}"</span>
+          </>,
+        ]
+      : []),
+    ...fields.map((field) => (
+      <>
+        <span className="key">{field.name}</span>
+        {field.optional ? "?" : ""}
+        {field.type !== undefined && (
+          <>
+            : <span className="type">{field.type}</span>
+          </>
+        )}
+      </>
+    )),
+  ];
   return (
-    <div className="mv-card">
+    <pre className="mv-card-object">
+      {"{\n"}
+      {items.map((item, index) => (
+        <Fragment key={index}>
+          {"  "}
+          {item}
+          {index < items.length - 1 ? ",\n" : "\n"}
+        </Fragment>
+      ))}
+      {"}"}
+    </pre>
+  );
+}
+/** A name from the rules ("sendAt?") as a field: its name, and whether it's optional. Its type, if the manifest is new enough to say. */
+const asField = (name: string) => ({ name: name.replace(/\?$/, ""), optional: name.endsWith("?"), type: undefined as string | undefined });
+
+/** Who sends an event, in words: the icon alone was a glyph Mike had to decode. */
+function SentBy({ manifest, all, from, sender, name, timer, event, via }: { manifest: Manifest; all: Manifest[]; from: string; sender: Sender; name: string; timer?: Manifest["states"][number]["timers"][number]; event: string; via?: string }) {
+  const causes = sender === "link" ? [...new Set(causesOf(all, manifest, name, event).map((cause) => cause.event))] : [];
+  return (
+    <p className="mv-card-who">
+      <Icon name={sender} size={13} />
+      <span>
+        {sender === "server" && "Sent by the server"}
+        {sender === "timer" && (timer?.after !== undefined ? `Sent by a timer, ${duration(timer.after)} after entering ${human(from)}` : <>Sent by a timer, at <code>{timer?.at}</code></>)}
+        {sender === "role" && (
+          <>
+            Sent by the role <code>{name}</code>
+          </>
+        )}
+        {sender === "link" && (
+          <>
+            Sent by the <code>{name}</code> machine
+            {causes.length > 0 && (
+              <>
+                , on{" "}
+                {causes.map((cause, index) => (
+                  <Fragment key={cause}>
+                    {index > 0 && ", "}
+                    <code>{cause}</code>
+                  </Fragment>
+                ))}
+              </>
+            )}
+          </>
+        )}
+        {via && <>, from {via}</>}
+      </span>
+    </p>
+  );
+}
+
+/** A guard: its name as code, whether it passes for this row (when known), and what it says when it fails. */
+function GuardLine({ manifest, guard, surveyed }: { manifest: Manifest; guard: string; surveyed?: SurveyedEvent }) {
+  const ran = surveyed?.guards.find((each) => each.guard === guard);
+  const why = manifest.guards[guard]?.trim();
+  return (
+    <div className={`mv-card-guard ${ran ? (ran.passed ? "passed" : "failed") : ""}`}>
+      <p>
+        <code>{guard}</code>
+        {ran && (
+          <span className="mv-card-ran">
+            <Icon name={ran.passed ? "check" : "cross"} size={11} />
+            {ran.passed ? "passes" : "fails"}
+          </span>
+        )}
+      </p>
+      {why && <p className="why">If it fails: <Prose text={why} /></p>}
+    </div>
+  );
+}
+
+/** Where a way goes: the state, coloured as its arrow is (green out of the focused state, blue into it), or that it stays. */
+function Target({ manifest, from, to, tone }: { manifest: Manifest; from: string; to: string | null; tone?: "in" | "out" }) {
+  if (to === null || to === from) return <span className="mv-card-target stays">Stays in {human(from)}</span>;
+  const final = manifest.states.find((state) => state.kind === to)?.final;
+  return <span className={`mv-card-target ${tone ?? ""}`}>{human(to)}{final ? <em> (final)</em> : null}</span>;
+}
+
+/**
+ * A door's or an arrow's card, in labelled sections as a state's is: what it means, the event and who sends
+ * it, where it goes, its guards (and how they went for this row), its effect, what it creates or tells, and
+ * its payload as code. An arrow several events take has a block for each, its event first so it's clear
+ * which block is which. A list tried in order has its ways numbered, each with its own guards and effect.
+ * `tone`: the arrow's colour, if it's into or out of the focused state.
+ */
+function TransitionCard({ manifest, all, from, events, to, surveyed, via, tone }: { manifest: Manifest; all: Manifest[]; from: string; events: string[]; to?: string | null; surveyed?: SurveyedEvent; via?: string; tone?: "in" | "out" }) {
+  const many = events.length > 1;
+  // An arrow several events take goes one place: said once, at the top, not in every event's block.
+  const shared = many && to !== undefined;
+  return (
+    <div className="mv-card transition">
+      {shared && (
+        <div className="mv-card-block">
+          <Section label="Goes to">
+            <p>
+              <Target manifest={manifest} from={from} to={to} tone={tone} />
+            </p>
+          </Section>
+        </div>
+      )}
       {events.map((event) => {
-        const items = manifest.transitions.filter((item) => item.from === from && item.event === event && (to === undefined || item.to === to));
+        const items = manifest.transitions.filter((item) => item.from === from && item.event === event && (to === undefined || item.to === to || (to === null && item.to === from)));
         const { sender, name, timer } = senderOf(manifest, from, event);
-        const causes = sender === "link" ? causesOf(all, manifest, name, event) : [];
-        const fields = manifest.events.find((item) => item.type === event)?.fields ?? [];
-        // A reason the survey gave that no guard below explains (the state itself refusing) is said on its own.
+        const declared = manifest.events.find((item) => item.type === event);
+        const payload = declared?.payload ?? (declared?.fields ?? []).map(asField);
+        // A reason the survey gave that no guard explains (the state itself refusing) is said on its own.
         const explained = new Set(items.flatMap((item) => item.guards.filter((guard) => surveyed?.guards.some((ran) => ran.guard === guard && !ran.passed)).map((guard) => manifest.guards[guard])));
         const other = (surveyed?.reasons ?? []).filter((reason) => !explained.has(reason));
-        // What it means, first, in the rules' own words: a timer's why, then the step's. A list whose ways
-        // say different things has each said with its way.
+        // What it means, in the rules' own words. A list whose ways say different things has each said with its way.
         const abouts = [...new Set(items.flatMap((item) => (item.description?.trim() ? [item.description.trim()] : [])))];
-        const lead = [...new Set([timer?.description?.trim(), ...(abouts.length === 1 ? abouts : [])].filter((text): text is string => !!text))];
-        return (
-          <section key={event}>
-            {lead.map((text) => (
-              <p className="mv-card-about" key={text}>
-                {text}
-              </p>
-            ))}
-            <header>
+        const one = items.length === 1 ? items[0] : undefined;
+        const description = abouts.length === 1 && (
+          <Section label="Description" key="about">
+            <p className="mv-card-about"><Prose text={abouts[0]} /></p>
+          </Section>
+        );
+        const head = (
+          <Section label="Event" key="event">
+            <p className="mv-card-event-name">
               <code>{event}</code>
-              <span className="mv-card-who">
-                <Icon name={sender} size={13} />
-                {WHO[sender](name)}
-                {timer && <em>{timer.after !== undefined ? `after ${duration(timer.after)}` : `at ${timer.at}`}</em>}
-                {via && <em>{via}</em>}
-              </span>
-            </header>
-            {causes.length > 0 && (
-              <p className="mv-card-line">
-                <Icon name="send" size={13} title="Sent when" />
-                <span>
-                  {human(name)}: {[...new Set(causes.map((cause) => human(cause.event)))].join(", ")}
-                </span>
-              </p>
-            )}
-            {items.map((item, index) => (
-              <div className="mv-card-way" key={index}>
-                {abouts.length > 1 && item.description?.trim() && <p className="mv-card-about way">{item.description.trim()}</p>}
-                <p className="mv-card-to">
-                  {item.order && <span className="mv-card-order">{item.order.index}</span>}
-                  <Icon name={item.to === null ? "loop" : "send"} size={13} title={item.to === null ? "Stays" : "Goes to"} />
-                  {item.to === null ? "Stays" : human(item.to)}
-                </p>
-                {item.guards.map((guard) => {
-                  const ran = surveyed?.guards.find((each) => each.guard === guard);
-                  return (
-                    <p className={`mv-card-line guard ${ran ? (ran.passed ? "passed" : "failed") : ""}`} key={guard}>
-                      <Icon name={ran ? (ran.passed ? "check" : "cross") : "guard"} size={13} title={ran ? (ran.passed ? "Passes for this row" : "Fails for this row") : "Guard"} />
-                      <span>
-                        <code>{guard}</code>
-                        {(!ran || !ran.passed) && <small>{manifest.guards[guard]}</small>}
-                      </span>
-                    </p>
-                  );
-                })}
-                {item.effect && (
-                  <p className="mv-card-line">
-                    <Icon name="effect" size={13} title="Effect" />
-                    <code>{item.effect}</code>
+            </p>
+            <SentBy manifest={manifest} all={all} from={from} sender={sender} name={name} timer={timer} event={event} via={via} />
+            {timer?.description?.trim() && <p className="why"><Prose text={timer.description} /></p>}
+          </Section>
+        );
+        return (
+          <div className="mv-card-block" key={event}>
+            {many ? [head, description] : [description, head]}
+            {one ? (
+              <>
+                {!shared && (
+                <Section label="Goes to">
+                  <p>
+                    <Target manifest={manifest} from={from} to={one.to} tone={tone} />
                   </p>
+                </Section>
                 )}
-                {item.creates.map((rule) => (
-                  <p className="mv-card-line" key={`c${rule.machine}`}>
-                    <Icon name="create" size={13} title="Creates" />
-                    <span>
-                      {human(rule.machine)} <code>{rule.event}</code>
-                    </span>
-                  </p>
-                ))}
-                {item.sends.map((send) => (
-                  <p className="mv-card-line" key={`s${send.machine}${send.event}`}>
-                    <Icon name="link" size={13} title={`Tells another machine. If it refuses: ${send.onRefused}`} />
-                    <span>
-                      {human(send.machine)} <code>{send.event}</code>
-                    </span>
-                  </p>
-                ))}
-              </div>
-            ))}
-            {fields.length > 0 && (
-              <p className="mv-card-line">
-                <Icon name="payload" size={13} title="Payload" />
-                <code>{fields.join(", ")}</code>
-              </p>
+                {one.guards.length > 0 && (
+                  <Section label={one.guards.length > 1 ? "Guards" : "Guard"}>
+                    {one.guards.map((guard) => (
+                      <GuardLine key={guard} manifest={manifest} guard={guard} surveyed={surveyed} />
+                    ))}
+                  </Section>
+                )}
+                {one.effect && (
+                  <Section label="Effect">
+                    <p>
+                      <code>{one.effect}</code>
+                    </p>
+                  </Section>
+                )}
+                <Links item={one} />
+              </>
+            ) : (
+              items.length > 1 && (
+                // Tried in order: the first whose guards pass is the one taken.
+                <Section label="Goes to, the first whose guards pass">
+                  {items.map((item, index) => (
+                    <div className="mv-card-way" key={index}>
+                      <p>
+                        <span className="mv-card-order">{item.order?.index ?? index + 1}</span>
+                        <Target manifest={manifest} from={from} to={item.to} tone={tone} />
+                      </p>
+                      <div className="mv-card-way-body">
+                        {abouts.length > 1 && item.description?.trim() && <p className="mv-card-about way"><Prose text={item.description} /></p>}
+                        {item.guards.map((guard) => (
+                          <GuardLine key={guard} manifest={manifest} guard={guard} surveyed={surveyed} />
+                        ))}
+                        {!item.guards.length && index > 0 && <p className="why">Otherwise</p>}
+                        {item.effect && (
+                          <p className="mv-card-kv">
+                            <span>Effect</span>
+                            <code>{item.effect}</code>
+                          </p>
+                        )}
+                        <Links item={item} inline />
+                      </div>
+                    </div>
+                  ))}
+                </Section>
+              )
             )}
-            {other.map((reason) => (
-              <p className="mv-card-line failed" key={reason}>
-                <Icon name="lock" size={13} />
-                <span>{reason}</span>
-              </p>
-            ))}
-          </section>
+            {payload.length > 0 && (
+              <Section label="Payload">
+                <CodeObject fields={payload} />
+              </Section>
+            )}
+            {other.length > 0 && (
+              <Section label="Refused" className="refused">
+                {other.map((reason) => (
+                  <p key={reason}>{reason}</p>
+                ))}
+              </Section>
+            )}
+          </div>
         );
       })}
     </div>
+  );
+}
+
+/** What a step does to other machines: rows it creates, and machines it tells, with what happens if one refuses. */
+function Links({ item, inline }: { item: Transition; inline?: boolean }) {
+  const creates = item.creates.map((rule) => (
+    <p key={`c${rule.machine}${rule.event}`}>
+      A new <code>{rule.machine}</code> by <code>{rule.event}</code>
+    </p>
+  ));
+  const tells = item.sends.map((send) => (
+    <p key={`s${send.machine}${send.event}`}>
+      <code>{send.machine}</code> <code>{send.event}</code>
+      <em>{send.onRefused === "rollback" ? ", undone if it refuses" : ", kept if it refuses"}</em>
+    </p>
+  ));
+  if (inline)
+    return (
+      <>
+        {creates.length > 0 && <div className="mv-card-kv"><span>Creates</span><div>{creates}</div></div>}
+        {tells.length > 0 && <div className="mv-card-kv"><span>Tells</span><div>{tells}</div></div>}
+      </>
+    ); // prettier-ignore
+  return (
+    <>
+      {creates.length > 0 && <Section label="Creates">{creates}</Section>}
+      {tells.length > 0 && <Section label="Tells">{tells}</Section>}
+    </>
   );
 }
 
@@ -1069,24 +1235,21 @@ function StateCard({ manifest, all, kind, route, about, only }: { manifest: Mani
     <div className={`mv-card state ${meaning ? "about" : ""}`}>
       <StateSections manifest={manifest} kind={kind} about={about} only={only}>
         {!only && route.length > 0 && (
-          // The doors that would bring the row from where it is now to this state, in order.
-          <p className="mv-route">
-            <span className="mv-card-key">To get here</span>
-            {route.map((step, index) => {
-              const { sender, name } = senderOf(manifest, step.from, step.event);
-              const cause = sender === "link" ? causesOf(all, manifest, name, step.event)[0] : undefined;
-              const shown = cause ? senderOf(cause.machine, cause.from, cause.event).sender : sender;
-              return (
-                <span key={index} className="mv-route-step">
-                  {index > 0 && <Icon name="chevron" size={11} className="mv-route-then" />}
-                  <span className="mv-chip">
-                    <Icon name={shown} size={12} />
-                    {cause ? `${lowerFirst(human(cause.machine.name))} ${human(cause.event)}` : human(step.event)}
+          // The doors that would bring the row from where it is now to this state, in order, named as the doors are.
+          <Section label="To get here">
+            <p className="mv-route">
+              {route.map((step, index) => {
+                const { sender, name } = senderOf(manifest, step.from, step.event);
+                const cause = sender === "link" ? causesOf(all, manifest, name, step.event)[0] : undefined;
+                return (
+                  <span key={index} className="mv-route-step">
+                    {index > 0 && <Icon name="chevron" size={11} className="mv-route-then" />}
+                    <span className="mv-chip">{cause ? `${human(cause.machine.name)}: ${lower(cause.event)}` : human(step.event)}</span>
                   </span>
-                </span>
-              );
-            })}
-          </p>
+                );
+              })}
+            </p>
+          </Section>
         )}
       </StateSections>
     </div>
@@ -1105,10 +1268,9 @@ function StateSections({ manifest, kind, about, only, whole, children }: { manif
   return (
     <>
       {meaning && (
-        <section className="mv-card-section first">
-          <h4 className="mv-card-label">Description</h4>
-          <p className="mv-card-about">{meaning}</p>
-        </section>
+        <Section label="Description">
+          <p className="mv-card-about"><Prose text={meaning} /></p>
+        </Section>
       )}
       {children}
       {!only && (whole || (state.fields ?? state.data).length > 0) && (
@@ -1116,23 +1278,7 @@ function StateSections({ manifest, kind, about, only, whole, children }: { manif
         // code writes them. Mike picked this over labelled columns, a table, or code comments (review, 20 Nov).
         <section className="mv-card-section">
           <h4 className="mv-card-label">State</h4>
-          <pre className="mv-card-object">
-            {"{\n  "}
-            <span className="key">kind</span>: <span className="lit">"{kind}"</span>
-            {(state.fields ?? state.data.map((name) => ({ name: name.replace(/\?$/, ""), optional: name.endsWith("?"), type: undefined as string | undefined }))).map((field) => (
-              <Fragment key={field.name}>
-                {",\n  "}
-                <span className="key">{field.name}</span>
-                {field.optional ? "?" : ""}
-                {field.type !== undefined && (
-                  <>
-                    : <span className="type">{field.type}</span>
-                  </>
-                )}
-              </Fragment>
-            ))}
-            {"\n}"}
-          </pre>
+          <CodeObject tag={["kind", kind]} fields={state.fields ?? state.data.map(asField)} />
         </section>
       )}
       {!only && state.timers.length > 0 && (
@@ -1145,7 +1291,7 @@ function StateSections({ manifest, kind, about, only, whole, children }: { manif
               <div className="mv-card-timer" key={timer.event}>
                 <p>
                   <Icon name="timer" size={13} title="Timer" />
-                  <span>{timer.after !== undefined ? duration(timer.after) : `At ${timer.at}`}</span>
+                  <span>{timer.after !== undefined ? duration(timer.after) : <>At <code>{timer.at}</code></>}</span>
                   {tos.length > 0 && (
                     <>
                       <span className="then">→</span>
@@ -1153,7 +1299,7 @@ function StateSections({ manifest, kind, about, only, whole, children }: { manif
                     </>
                   )}
                 </p>
-                {timer.description?.trim() && <p className="why">{timer.description.trim()}</p>}
+                {timer.description?.trim() && <p className="why"><Prose text={timer.description} /></p>}
               </div>
             );
           })}
@@ -1162,7 +1308,6 @@ function StateSections({ manifest, kind, about, only, whole, children }: { manif
     </>
   );
 }
-const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
 /** An event's payload, as a small form. Text unless the app's validator says otherwise. */
 export function PayloadForm({ fields, busy, onSend, onClose, children }: { fields: Field[]; busy: boolean; onSend: (payload: Record<string, unknown>) => void; onClose: () => void; children?: ReactNode }) {
@@ -1198,8 +1343,9 @@ export function PayloadForm({ fields, busy, onSend, onClose, children }: { field
         {fields.map((field, index) => (
           <FieldInput key={field.name} field={field} value={values[field.name] ?? ""} focus={index === 0} onChange={(value) => setValues({ ...values, [field.name]: value })} />
         ))}
-        <button className="mv-iconbtn go" type="submit" disabled={!ready || busy} aria-label="Send">
-          {busy ? <Spinner /> : <Icon name="send" size={15} />}
+        <button className="mv-btn go" type="submit" disabled={!ready || busy}>
+          {busy ? <Spinner size={13} /> : <Icon name="send" size={13} />}
+          Send
         </button>
       </form>
     </div>
@@ -1210,7 +1356,12 @@ export function FieldInput({ field, value, focus, onChange, options }: { field: 
   const choices = options ?? field.options?.map((option) => ({ value: option, label: human(option) }));
   return (
     <label className="mv-field">
-      <span>{human(field.name)}</span>
+      {/* Its name as the code writes it, and its type: it's the event's payload, or the row's own fields. */}
+      <span>
+        <code>{field.name}</code>
+        {field.optional ? "?" : ""}
+        <span className="type">: {field.type === "id" && field.table ? `Id<"${field.table}">` : field.type === "choice" && field.options ? field.options.map((option) => JSON.stringify(option)).join(" | ") : field.type === "json" ? "object" : field.type}</span>
+      </span>
       {choices ? (
         <select value={value} onChange={(event) => onChange(event.target.value)} autoFocus={focus}>
           <option value="" />
@@ -1229,38 +1380,80 @@ export function FieldInput({ field, value, focus, onChange, options }: { field: 
   );
 }
 
-/** What the drawing's marks mean, for the ⓘ beside it. */
+/** A short line in an arrow's colour, for the legend. */
+const Swatch = ({ tone }: { tone: "in" | "out" | "trail" | "no" }) => (
+  <svg className={`mv-swatch ${tone}`} width="20" height="10" viewBox="0 0 20 10" aria-hidden>
+    <path d="M1 5h18" />
+  </svg>
+);
+
+/** What the drawing's marks mean, for the ⓘ beside it: in labelled sections, as the cards are, its colours drawn rather than named. */
 export function Legend({ row, send }: { row?: boolean; send?: boolean }) {
   const { settings } = useSettings();
   return (
     <Info>
-      <ul className="mv-legend">
-        <li>Drawn from the rules the code runs, laid out along the happy path, {settings.direction === "vertical" ? "top to bottom" : "left to right"}. A double border is a final state.</li>
+      <div className="mv-legend">
+        <Section label="The drawing">
+          <p>
+            Drawn from the rules the code runs, the happy path {settings.direction === "vertical" ? "top to bottom" : "left to right"}. A double border is a final state.{row && " The dot is this row."}
+          </p>
+        </Section>
+        <Section label="Colours">
+          <ul>
+            <li>
+              <Swatch tone="in" /> Into the hovered state
+            </li>
+            <li>
+              <Swatch tone="out" /> Out of it
+            </li>
+            {row && (
+              <>
+                <li>
+                  <Swatch tone="trail" /> Where this row has been
+                </li>
+                <li>
+                  <Swatch tone="no" /> Refused right now
+                </li>
+              </>
+            )}
+          </ul>
+        </Section>
+        {row && (
+          <Section label="Next moves">
+            <p>Each pill is something that can happen next, on the arrow to where it leads{send ? ". Click one to send it for real." : "."}</p>
+            <ul className="mv-legend-who">
+              <li>
+                <Icon name="role" size={12} /> A person
+              </li>
+              <li>
+                <Icon name="server" size={12} /> The server
+              </li>
+              <li>
+                <Icon name="timer" size={12} /> A timer
+              </li>
+              <li>
+                <Icon name="link" size={12} /> Another machine
+              </li>
+            </ul>
+          </Section>
+        )}
         {settings.detail === "detailed" && (
-          <li>
-            <Icon name="guard" size={12} /> under an event is a guard it must pass. <Icon name="timer" size={12} /> on a state is its timer. The small words under a state's name are the data a row there holds.
-          </li>
+          <Section label="Detailed">
+            <ul>
+              <li>
+                <Icon name="guard" size={12} /> A guard the event must pass
+              </li>
+              <li>
+                <Icon name="timer" size={12} /> A state's timer
+              </li>
+              <li>The small words under a state's name: the data a row there holds</li>
+            </ul>
+          </Section>
         )}
-        {row ? (
-          <>
-            <li>The dot is this row. The amber line is where it has been.</li>
-            <li>
-              Each pill is something that can happen next, placed toward where it leads. Its glyph says who sends it: <Icon name="role" size={12} /> a person, <Icon name="server" size={12} /> the server, <Icon name="timer" size={12} /> a timer, <Icon name="link" size={12} /> another machine.
-            </li>
-            <li>
-              A dashed pill with <Icon name="lock" size={12} /> is refused right now. Hover it for the guard's reason.
-            </li>
-            <li>Hover a state for its arrows in (blue) and out (green), and the way there from here.</li>
-            {send && <li>Sending is on for this deployment: click a pill to send its event for real.</li>}
-          </>
-        ) : (
-          <>
-            <li>Hover a state for its arrows in (blue) and out (green). Hover an arrow for its guards, effect and raw names.</li>
-            <li>Click a state to open it: what it means, its state and its timers, with its arrows kept lit. Click it again, or press Escape, to close it.</li>
-          </>
-        )}
-      </ul>
+        <Section label="Hover and click">
+          <p>{row ? "Hover a state, an arrow or a pill for what it means, and a state for the way there from here." : "Hover a state or an arrow for what it means. Click a state to open it in place; click it again, or press Escape, to close it."}</p>
+        </Section>
+      </div>
     </Info>
   );
 }
-

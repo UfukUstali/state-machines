@@ -595,7 +595,7 @@ function NewRowForm({ ctx, table, manifest, starts, onClose }: { ctx: Ctx; table
   return (
     <div className="mv-newrow">
       <PayloadForm fields={payload} busy={busy} onSend={(sent) => void send(sent)} onClose={onClose}>
-        {starts.length > 1 && <FieldInput field={{ name: "event", type: "choice", optional: false }} value={event} onChange={(value) => value && setEvent(value)} options={starts.map((start) => ({ value: start, label: human(start) }))} />}
+        {starts.length > 1 && <FieldInput field={{ name: "type", type: "choice", optional: false, options: starts }} value={event} onChange={(value) => value && setEvent(value)} options={starts.map((start) => ({ value: start, label: start }))} />}
         {table.fields.map((field, index) => (field.type === "id" && field.table ? <RowPicker key={field.name} ctx={ctx} field={field} value={values[field.name] ?? ""} onChange={(value) => setValues({ ...values, [field.name]: value })} /> : <FieldInput key={field.name} field={field} value={values[field.name] ?? ""} focus={index === 0} onChange={(value) => setValues({ ...values, [field.name]: value })} />))}
         {problem && (
           <p className="mv-form-problem">
