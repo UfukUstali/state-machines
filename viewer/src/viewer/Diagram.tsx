@@ -21,7 +21,7 @@ import { Icon } from "./icons";
 import { DOOR_H, H, along, layout, placeDoors, widthOf, type Box, type Edge, type Extra, type Pt, type Side } from "./layout";
 import { useSettings } from "./settings";
 import type { Counts, Details, Field, HistoryEntry, Manifest, SendResult, Survey, SurveyedEvent, Timer, Transition } from "./types";
-import { ago, brief, duration, fullTime, human, isTime, lower, span } from "./words";
+import { ago, brief, duration, fullTime, human, inWords, isTime, lower, span } from "./words";
 
 export type Sender = "role" | "server" | "timer" | "link";
 /** Who sends an event from a state: the state's own timer, the server, a role, or another machine. */
@@ -62,7 +62,7 @@ export type DiagramProps = {
 };
 
 // An arrow hovered, or one event of an arrow several take, by its name in the arrow's label.
-type Hover = { on: "door"; event: string } | { on: "edge"; id: string; event?: string } | null;
+type Hover = { on: "door"; event: string } | { on: "edge"; id: string; event?: string; pill?: Rect } | null;
 /** Placed at (x, y) by a CSS translate, which glides when the drawing makes room for an open state. */
 const moveTo = (x: number, y: number): CSSProperties => ({ transform: `translate(${x}px, ${y}px)` });
 /** A path's shape as CSS too, so it can tween as the drawing makes room (where the browser can). */
@@ -848,8 +848,8 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
                             key={index}
                             // Every pill is hoverable for its arrow's card (it sits over the line, so it would otherwise block it);
                             // on an arrow several events take, for its own event's card.
-                            className={`mv-label-pill ${role} ${edge ? "pick" : ""} ${event && hover?.on === "edge" && hover.event === event ? "picked" : ""}`}
-                            onMouseEnter={edge ? () => setHover(event ? { on: "edge", id: edge.id, event } : { on: "edge", id: edge.id }) : undefined}
+                            className={`mv-label-pill ${role} ${edge ? "pick" : ""} ${edge && hover?.on === "edge" && hover.id === edge.id && hover.pill && (!event || hover.event === event) ? "picked" : ""}`}
+                            onMouseEnter={edge ? () => setHover({ on: "edge", id: edge.id, ...(event ? { event } : {}), pill: { l: at.x + left, t: at.y + y - 4 * k - (PILL_H * k) / 2, r: at.x + left + w, b: at.y + y - 4 * k + (PILL_H * k) / 2 } }) : undefined}
                             onMouseLeave={edge ? () => setHover(null) : undefined}
                           >
                             <rect x={left} y={y - 4 * k - (PILL_H * k) / 2} width={w} height={PILL_H * k} rx={(PILL_H * k) / 2} />
@@ -928,7 +928,16 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
           </Floating>
         )}
         {hover?.on === "edge" && lay.byId[hover.id] && lay.byId[hover.id].from !== "start" && !(lay.byId[hover.id].from === token && doorEdges.has(hover.id)) && (
-          <Floating key={`edge:${hover.id}`} anchor={toPx(around(along(lay.byId[hover.id].poly, lay.byId[hover.id].len / 2), 12, 12))} avoid={avoid} bounds={bounds}>
+          <Floating
+            key={`edge:${hover.id}`}
+            // Beside the pill that was hovered, tied to it by a short line, so it's plain which arrow it's about
+            // (Mike, 20 Nov: it used to sit by the arrow's middle, sometimes far from its name).
+            anchor={toPx(hover.pill ?? allLabels.find((label) => label.key.endsWith(`:${hover.id}`))?.rect ?? around(along(lay.byId[hover.id].poly, lay.byId[hover.id].len / 2), 12, 12))}
+            avoid={avoid}
+            bounds={bounds}
+            beside
+            tie
+          >
             <TransitionCard manifest={manifest} all={all} from={lay.byId[hover.id].from} events={hover.event ? [hover.event] : lay.byId[hover.id].events} to={lay.byId[hover.id].stay ? null : lay.byId[hover.id].to} tone={hotTone} />
           </Floating>
         )}
@@ -1203,24 +1212,49 @@ const shapeOf = (d: string) => d.replace(/-?[\d.]+(e-?\d+)?/g, "#").replace(/[\s
  * then states and names. Below first, then above, right, left; kept inside the panel. `solid` takes the
  * pointer (a form).
  */
-function Floating({ anchor, avoid, bounds, solid, children }: { anchor: Rect; avoid: { rect: Rect; weight: number }[]; bounds: { w: number; h: number }; solid?: boolean; children: ReactNode }) {
+/**
+ * A card by what it's about. `beside`: to its right or left first, not above or below. `tie`: a short line
+ * from the anchor to the card, so it's plain what the card belongs to.
+ */
+function Floating({ anchor, avoid, bounds, solid, beside, tie, children }: { anchor: Rect; avoid: { rect: Rect; weight: number }[]; bounds: { w: number; h: number }; solid?: boolean; beside?: boolean; tie?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  const [at, setAt] = useState<{ left: number; top: number; w: number; h: number } | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const next = spot(anchor, { w: el.offsetWidth, h: el.offsetHeight }, avoid, bounds);
-    if (!at || Math.abs(at.left - next.left) > 0.5 || Math.abs(at.top - next.top) > 0.5) setAt(next);
+    const size = { w: el.offsetWidth, h: el.offsetHeight };
+    const next = spot(anchor, size, avoid, bounds, beside, tie ? 22 : 8);
+    if (!at || Math.abs(at.left - next.left) > 0.5 || Math.abs(at.top - next.top) > 0.5 || at.w !== size.w || at.h !== size.h) setAt({ ...next, ...size });
   });
+  // The tie runs from the anchor's nearest edge to the card's: across the gap between them.
+  const line = (() => {
+    if (!tie || !at) return null;
+    const card = { l: at.left, t: at.top, r: at.left + at.w, b: at.top + at.h };
+    const cy = (Math.max(anchor.t, card.t) + Math.min(anchor.b, card.b)) / 2;
+    const cx = (Math.max(anchor.l, card.l) + Math.min(anchor.r, card.r)) / 2;
+    const ay = (anchor.t + anchor.b) / 2;
+    const ax = (anchor.l + anchor.r) / 2;
+    if (card.l >= anchor.r) return { x1: anchor.r, y1: ay, x2: card.l, y2: Math.max(card.t + 12, Math.min(card.b - 12, cy > card.t && cy < card.b ? cy : ay)) };
+    if (card.r <= anchor.l) return { x1: anchor.l, y1: ay, x2: card.r, y2: Math.max(card.t + 12, Math.min(card.b - 12, cy > card.t && cy < card.b ? cy : ay)) };
+    if (card.t >= anchor.b) return { x1: ax, y1: anchor.b, x2: Math.max(card.l + 12, Math.min(card.r - 12, cx)), y2: card.t };
+    return { x1: ax, y1: anchor.t, x2: Math.max(card.l + 12, Math.min(card.r - 12, cx)), y2: card.b };
+  })();
   return (
-    <div ref={ref} className={`mv-float ${solid ? "solid" : ""}`} style={at ? { left: at.left, top: at.top } : { left: 0, top: 0, visibility: "hidden" }}>
-      {children}
-    </div>
+    <>
+      {line && (
+        <svg className="mv-float-tie" style={{ left: 0, top: 0 }} width={bounds.w} height={bounds.h}>
+          <line {...line} />
+        </svg>
+      )}
+      <div ref={ref} className={`mv-float ${solid ? "solid" : ""}`} style={at ? { left: at.left, top: at.top } : { left: 0, top: 0, visibility: "hidden" }}>
+        {children}
+      </div>
+    </>
   );
 }
 
-function spot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weight: number }[], bounds: { w: number; h: number }) {
-  const [gap, pad] = [8, 12];
+function spot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weight: number }[], bounds: { w: number; h: number }, beside = false, gap = 8) {
+  const pad = 12;
   const inX = (x: number) => Math.max(-pad, Math.min(bounds.w + pad - size.w, x));
   const xs = [(a.l + a.r) / 2 - size.w / 2, a.l, a.r - size.w, ...avoid.flatMap(({ rect }) => [rect.r + 8, rect.l - size.w - 8])].map(inX);
   const ys = [(a.t + a.b) / 2 - size.h / 2, a.t, a.b - size.h, ...avoid.flatMap(({ rect }) => [rect.b + 8, rect.t - size.h - 8])];
@@ -1246,7 +1280,9 @@ function spot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weig
       return sum + area * weight + (area > 0 && weight >= 8 ? 3000 : 0);
     }, 0) + overlap(rect, a) * 50;
     const outside = size.w * size.h - overlap(rect, frame);
-    return covered + outside * 6 + side * 40 + Math.hypot(x + size.w / 2 - (a.l + a.r) / 2, y + size.h / 2 - (a.t + a.b) / 2) * 0.5;
+    // Beside: right, then left, then below, then above, and close.
+    const order = beside ? [80, 120, 0, 40][side] : side * 40;
+    return covered + outside * 6 + order + Math.hypot(x + size.w / 2 - (a.l + a.r) / 2, y + size.h / 2 - (a.t + a.b) / 2) * 0.5;
   };
   const best = sides.reduce((p, q) => (score(q) < score(p) ? q : p), sides[0] ?? { x: a.l, y: a.b + gap, side: 0 });
   return { left: best.x, top: best.y };
@@ -1309,14 +1345,14 @@ function CodeObject({ tag, fields }: { tag?: [string, string]; fields: { name: s
 const asField = (name: string) => ({ name: name.replace(/\?$/, ""), optional: name.endsWith("?"), type: undefined as string | undefined });
 
 /** Who sends an event, in words: the icon alone was a glyph Mike had to decode. */
-function SentBy({ manifest, all, from, sender, name, timer, event, via }: { manifest: Manifest; all: Manifest[]; from: string; sender: Sender; name: string; timer?: Manifest["states"][number]["timers"][number]; event: string; via?: string }) {
+function SentBy({ manifest, all, sender, name, event, via }: { manifest: Manifest; all: Manifest[]; sender: Sender; name: string; event: string; via?: string }) {
   const causes = sender === "link" ? [...new Set(causesOf(all, manifest, name, event).map((cause) => cause.event))] : [];
   return (
     <p className="mv-card-who">
       <Icon name={sender} size={13} />
       <span>
         {sender === "server" && "Sent by the server"}
-        {sender === "timer" && (timer?.after !== undefined ? `Sent by a timer, ${duration(timer.after)} after entering ${human(from)}` : <>Sent by a timer, at <code>{timer?.at}</code></>)}
+        {sender === "timer" && "Sent by a timer"}
         {sender === "role" && (
           <>
             Sent by the role <code>{name}</code>
@@ -1400,23 +1436,42 @@ function TransitionCard({ manifest, all, from, events, to, surveyed, via, tone }
         // What it means, in the rules' own words. A list whose ways say different things has each said with its way.
         const abouts = [...new Set(items.flatMap((item) => (item.description?.trim() ? [item.description.trim()] : [])))];
         const one = items.length === 1 ? items[0] : undefined;
-        const description = abouts.length === 1 && (
-          <Section label="Description" key="about">
+        // The event's name, then when it happens, in English (Mike, 20 Nov: "Sent by a timer, 1h after entering"
+        // and the timer's own notes read as in the weeds). A timer's is the wait; anything else's is its
+        // description, which says the situation it's sent in. Who sends it sits under that, small.
+        const when =
+          sender === "timer" ? (
+            timer?.after !== undefined ? (
+              <>
+                It's still in {human(from)} {inWords(timer.after)} after getting there.
+              </>
+            ) : (
+              <>
+                <code>{timer?.at}</code> comes.
+              </>
+            )
+          ) : abouts.length === 1 ? (
+            <Prose text={abouts[0]} />
+          ) : undefined;
+        const description = sender === "timer" && abouts.length === 1 && (
+          <Section label="What it means" key="about">
             <p className="mv-card-about"><Prose text={abouts[0]} /></p>
           </Section>
         );
         const head = (
-          <Section label="Event" key="event">
+          <Fragment key="event">
             <p className="mv-card-event-name">
               <code>{event}</code>
             </p>
-            <SentBy manifest={manifest} all={all} from={from} sender={sender} name={name} timer={timer} event={event} via={via} />
-            {timer?.description?.trim() && <p className="why"><Prose text={timer.description} /></p>}
-          </Section>
+            <Section label="Happens when">
+              {when && <p className="mv-card-about">{when}</p>}
+              <SentBy manifest={manifest} all={all} sender={sender} name={name} event={event} via={via} />
+            </Section>
+          </Fragment>
         );
         return (
           <div className="mv-card-block" key={event}>
-            {many ? [head, description] : [description, head]}
+            {[head, description]}
             {one ? (
               <>
                 {one.guards.length > 0 && (
@@ -1576,15 +1631,19 @@ function StateSections({ manifest, kind, about, only, whole, children }: { manif
             const tos = [...new Set(manifest.transitions.filter((item) => item.from === kind && item.event === timer.event).map((item) => item.to ?? kind))];
             return (
               <div className="mv-card-timer" key={timer.event}>
+                {/* A sentence, not "1h → Failed": Mike had to ask what that meant (20 Nov). */}
                 <p>
                   <Icon name="timer" size={13} title="Timer" />
-                  <span>{timer.after !== undefined ? duration(timer.after) : <>At <code>{timer.at}</code></>}</span>
-                  {tos.length > 0 && (
-                    <>
-                      <span className="then">→</span>
-                      <span className="out">{tos.map((to) => human(to)).join(" or ")}</span>
-                    </>
-                  )}
+                  <span>
+                    {timer.after !== undefined ? (
+                      <>If it's still here after {inWords(timer.after)}, it moves to </>
+                    ) : (
+                      <>
+                        When <code>{timer.at}</code> comes, it moves to{" "}
+                      </>
+                    )}
+                    <span className="out">{tos.length ? tos.map((to) => human(to)).join(" or ") : "where its rules say"}</span>.
+                  </span>
                 </p>
                 {timer.description?.trim() && <p className="why"><Prose text={timer.description} /></p>}
               </div>

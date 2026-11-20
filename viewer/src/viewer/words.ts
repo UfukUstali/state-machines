@@ -20,6 +20,15 @@ export function span(ms: number) {
 export const ago = (at: number, now: number) => (now - at < 5_000 ? "now" : span(now - at));
 /** A duration as the rules give it: 20000 is "20s", 1209600000 is "14d". */
 export const duration = (ms: number) => span(ms);
+const LONG: [number, string][] = [[86_400_000, "day"], [3_600_000, "hour"], [60_000, "minute"], [1_000, "second"]]; // prettier-ignore
+/** A duration in words, for a sentence: 3600000 is "1 hour", 1800000 is "30 minutes". */
+export function inWords(ms: number) {
+  for (const [size, unit] of LONG) if (ms >= size) {
+    const n = Math.floor(ms / size);
+    return `${n} ${unit}${n === 1 ? "" : "s"}`;
+  }
+  return "a moment";
+}
 export const fullTime = (at: number) => new Date(at).toLocaleString();
 
 /** States that read as a way of going wrong. The layout keeps them off the happy path. */
