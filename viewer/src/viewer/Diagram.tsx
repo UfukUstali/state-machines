@@ -1085,11 +1085,11 @@ export function Legend({ row, send }: { row?: boolean; send?: boolean }) {
             <li>
               A dashed pill with <Icon name="lock" size={12} /> is refused right now. Hover it for the guard's reason.
             </li>
-            <li>Hover a state for its arrows in and out, and the way there from here.</li>
+            <li>Hover a state for its arrows in (blue) and out (green), and the way there from here.</li>
             {send && <li>Sending is on for this deployment: click a pill to send its event for real.</li>}
           </>
         ) : (
-          <li>Hover a state for its arrows in and out. Hover an arrow for its guards, effect and raw names.</li>
+          <li>Hover a state for its arrows in (blue) and out (green). Hover an arrow for its guards, effect and raw names.</li>
         )}
       </ul>
     </Info>

@@ -13,6 +13,7 @@
   --faint: #b5afa6;
   --trail: #cf8a1f;
   --in: #2f6fc0;
+  --out: #2f8a57;
   --no: #c2452d;
   --shadow: 0 8px 28px rgba(40, 30, 20, 0.12), 0 1px 3px rgba(40, 30, 20, 0.08);
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
@@ -40,6 +41,7 @@
     --faint: #5f5a54;
     --trail: #dea23a;
     --in: #74aef0;
+    --out: #6cc28f;
     --no: #e0745c;
     --shadow: 0 10px 32px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
   }
@@ -57,6 +59,7 @@
   --faint: #5f5a54;
   --trail: #dea23a;
   --in: #74aef0;
+  --out: #6cc28f;
   --no: #e0745c;
   --shadow: 0 10px 32px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
 }
@@ -204,12 +207,14 @@
 .mv-edge.shut .mv-edge-line { stroke: var(--no); stroke-opacity: 0.55; stroke-dasharray: 3 4; }
 .mv-edge.shut .mv-edge-head { stroke: var(--no); stroke-opacity: 0.55; }
 .mv-edge.in .mv-edge-line, .mv-edge.in .mv-edge-head { stroke: var(--in); stroke-width: 1.5; }
-.mv-edge.out .mv-edge-line, .mv-edge.out .mv-edge-head { stroke: var(--ink); stroke-width: 1.5; }
+/* Out is green, not white: white (ink) already means the row's own state and a hovered arrow. Not red: red means refused. */
+.mv-edge.out .mv-edge-line, .mv-edge.out .mv-edge-head { stroke: var(--out); stroke-width: 1.5; }
 .mv-edge.route .mv-edge-line { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 0.5 5; }
 .mv-edge.route .mv-edge-head { stroke: var(--ink); stroke-width: 1.6; }
 .mv-edge.lit .mv-edge-line, .mv-edge.lit .mv-edge-head { stroke: var(--ink); stroke-width: 1.7; stroke-dasharray: none; stroke-opacity: 1; }
 .mv-label { font: 500 calc(11.5px * var(--k, 1)) var(--sans); text-anchor: middle; fill: var(--ink); paint-order: stroke; stroke: var(--panel); stroke-width: 6px; stroke-linejoin: round; pointer-events: none; animation: mv-fade 0.2s both; }
 .mv-label.in { fill: var(--in); }
+.mv-label.out { fill: var(--out); }
 /* Detailed, at rest: every arrow's name, quiet. A guard under it with its shield, quieter still. */
 .mv-label.rest { fill: var(--muted); font-weight: 400; }
 .mv-label.guard { font-size: calc(10.4px * var(--k, 1)); font-weight: 400; fill: var(--muted); }
