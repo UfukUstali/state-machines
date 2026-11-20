@@ -221,7 +221,18 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   const dir = settings.direction;
   const [frame, width] = useWidth<HTMLDivElement>();
   const room = useRoomBelow(frame);
-  const [hover, setHover] = useState<Hover>(null);
+  const [hover, setHoverNow] = useState<Hover>(null);
+  // Arrows, pills and doors sit close together, with gaps between them that are background or another
+  // arrow's line. Set on every enter and leave, the card blinked off and on, or flashed a neighbour's card,
+  // as the pointer crossed a gap (Mike's fourth recording, 20 Nov). So every change waits HOVER_SETTLE: a
+  // target the pointer only passes over never shows, and a gap between two never blanks the card.
+  const settle = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const setHover = (next: Hover) => {
+    clearTimeout(settle.current);
+    // Going to nothing waits longer: a short trip over empty space between two targets keeps the card up.
+    settle.current = setTimeout(() => setHoverNow(next), next ? HOVER_SETTLE : HOVER_SETTLE * 2.5);
+  };
+  useEffect(() => () => clearTimeout(settle.current), []);
   const [pending, setPending] = useState<string | null>(null);
   const [form, setForm] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<{ event: string; reasons: string[] } | null>(null);
@@ -938,7 +949,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
         )}
         {hover?.on === "edge" && lay.byId[hover.id] && lay.byId[hover.id].from !== "start" && !(lay.byId[hover.id].from === token && doorEdges.has(hover.id)) && (
           <Floating
-            key={`edge:${hover.id}`}
+            key="edge"
             // Beside the pill that was hovered, so it's plain which arrow it's about (Mike, 20 Nov: it used to sit
             // by the arrow's middle, sometimes far from its name).
             anchor={toPx(hover.pill ?? allLabels.find((label) => label.key.endsWith(`:${hover.id}`))?.rect ?? around(along(lay.byId[hover.id].poly, lay.byId[hover.id].len / 2), 12, 12))}
@@ -1101,6 +1112,8 @@ const SWITCH_AFTER = 80;
 const CLOSE_AFTER = 180;
 /** How long the drawing takes to make room for an open state, and to give it back. */
 const GLIDE = 130;
+/** How long a card waits before switching to another target, or going: longer than a pointer takes to cross a gap. */
+const HOVER_SETTLE = 90;
 /** How long a focused state's arrows take to grow out of it. */
 const DRAW = 180;
 const GLIDE_EASE = "cubic-bezier(0.33, 1, 0.68, 1)";
@@ -1243,6 +1256,7 @@ function Floating({ anchor, avoid, bounds, solid, beside, children }: { anchor: 
 
 function spot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weight: number }[], bounds: { w: number; h: number }, beside = false, gap = 8) {
   const pad = 12;
+  if (beside) return besideSpot(a, size, avoid, bounds, gap, pad);
   const inX = (x: number) => Math.max(-pad, Math.min(bounds.w + pad - size.w, x));
   const xs = [(a.l + a.r) / 2 - size.w / 2, a.l, a.r - size.w, ...avoid.flatMap(({ rect }) => [rect.r + 8, rect.l - size.w - 8])].map(inX);
   const ys = [(a.t + a.b) / 2 - size.h / 2, a.t, a.b - size.h, ...avoid.flatMap(({ rect }) => [rect.b + 8, rect.t - size.h - 8])];
@@ -1268,11 +1282,31 @@ function spot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weig
       return sum + area * weight + (area > 0 && weight >= 8 ? 3000 : 0);
     }, 0) + overlap(rect, a) * 50;
     const outside = size.w * size.h - overlap(rect, frame);
-    // Beside: right, then left; below or above only if neither side has room at all.
-    const order = beside ? [1e9, 1e9, 0, 40][side] : side * 40;
+    const order = side * 40;
     return covered + outside * 6 + order + Math.hypot(x + size.w / 2 - (a.l + a.r) / 2, y + size.h / 2 - (a.t + a.b) / 2) * 0.5;
   };
   const best = sides.reduce((p, q) => (score(q) < score(p) ? q : p), sides[0] ?? { x: a.l, y: a.b + gap, side: 0 });
+  return { left: best.x, top: best.y };
+}
+
+/**
+ * A card to the right or left of what it's about, level with it: the anchor sits near the card's top, its
+ * middle, or near its bottom, whichever fits. Never above or below (it would sit on the arrow), and never slid
+ * off along the drawing: cards that opened hundreds of pixels up from their pill read as about something else.
+ * It may cover a state box; it avoids names and doors.
+ */
+function besideSpot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weight: number }[], bounds: { w: number; h: number }, gap: number, pad: number) {
+  const top = (y: number) => Math.max(-pad, Math.min(bounds.h + pad - size.h, y));
+  const ys = [a.t - 14, (a.t + a.b) / 2 - size.h / 2, a.b + 14 - size.h].map(top);
+  const spots = [a.r + gap, a.l - gap - size.w].flatMap((x, side) => ys.map((y) => ({ x, y, side })));
+  const frame: Rect = { l: -pad, t: -pad, r: bounds.w + pad, b: bounds.h + pad };
+  const score = ({ x, y, side }: { x: number; y: number; side: number }) => {
+    const rect = { l: x, t: y, r: x + size.w, b: y + size.h };
+    const covered = avoid.reduce((sum, { rect: other, weight }) => sum + (weight >= 8 ? overlap(rect, other) * weight : 0), 0);
+    const outside = size.w * size.h - overlap(rect, frame);
+    return covered + outside * 50 + side * 30 + Math.abs(y + size.h / 2 - (a.t + a.b) / 2) * 0.3;
+  };
+  const best = spots.reduce((p, q) => (score(q) < score(p) ? q : p));
   return { left: best.x, top: best.y };
 }
 

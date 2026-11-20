@@ -1,7 +1,11 @@
-// Hover check: moves the pointer around the blog fixture the way a person does and fails if anything in the
-// drawing flickers. Three flickers in one afternoon (20 Nov) all came from the same kind of thing: an element
-// in the drawing being swapped or re-inserted on hover (its fade-in restarts, or the pointer's leave/enter
-// fires), or an open state closing under a pointer that's still on its arrow.
+// Hover check: moves the pointer around the blog fixture the way a person does and fails on jank. Four
+// flicker reports in one afternoon (20 Nov) came from a few kinds of thing, each checked here:
+// - an element in the drawing swapped or re-inserted on hover (its fade-in restarts, or the pointer's
+//   leave/enter fires under a still pointer);
+// - a card that blinks off and on, or flashes a neighbour's card, as the pointer crosses a gap;
+// - an open state closing under a pointer still on its arrow or pill, or opening and closing over and over
+//   while the pointer rests;
+// - the drawing moving when only an arrow or pill is hovered.
 //
 // Needs the dev server (`npm run dev`) and Playwright, which isn't a dependency here: point PLAYWRIGHT_FROM at
 // any folder whose node_modules has it.
@@ -15,13 +19,20 @@ const problems = [];
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 1500 }, colorScheme: "dark" });
 
-const watch = () =>
-  page.evaluate(() => {
-    window.__cards = [];
+const open = async (hash) => {
+  await page.goto(`${base}/#/fixture/postEmail${hash}`);
+  await page.waitForTimeout(1500);
+  // Per animation frame: which card shows, how many states are open, and where each state box is.
+  await page.evaluate(() => {
+    window.__frames = [];
     window.__added = [];
     const tick = () => {
       const card = document.querySelector(".mv-card.transition");
-      window.__cards.push(card ? card.innerText.split("\n")[0] : "-");
+      const boxes = [...document.querySelectorAll(".mv-state")].map((el) => {
+        const r = el.getBoundingClientRect();
+        return `${Math.round(r.x)},${Math.round(r.y)}`;
+      });
+      window.__frames.push({ at: performance.now(), card: card ? card.innerText.split("\n")[0].slice(0, 24) : "-", open: document.querySelectorAll(".mv-state.open").length, boxes: boxes.join(" ") });
       requestAnimationFrame(tick);
     };
     tick();
@@ -31,45 +42,93 @@ const watch = () =>
           if (node.nodeType === 1 && node.matches?.(".mv-label-lines, .mv-state, .mv-edge")) window.__added.push(node.getAttribute("class"));
     }).observe(document.querySelector(".mv-map"), { subtree: true, childList: true });
   });
-const centre = async (selector, text) => {
-  const box = await page.locator(selector, { hasText: text }).first().boundingBox();
-  if (!box) throw new Error(`No ${selector} with "${text}"`);
-  return [box.x + box.width / 2, box.y + box.height / 2];
 };
+const reset = () => page.evaluate(() => ((window.__frames = []), (window.__added = [])));
+const frames = () => page.evaluate(() => window.__frames);
+const added = () => page.evaluate(() => window.__added);
+const centres = (selector, pattern) =>
+  page.locator(selector).evaluateAll(
+    (els, source) =>
+      els
+        .filter((el) => new RegExp(source).test(el.textContent))
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return { text: el.textContent, x: r.x + r.width / 2, y: r.y + r.height / 2 };
+        }),
+    pattern,
+  );
+/** Runs of the same value in a list: [[value, frames], ...]. */
+const runs = (values) => values.reduce((all, value) => (all.length && all.at(-1)[0] === value ? (all.at(-1)[1]++, all) : [...all, [value, 1]]), []);
 
-// 1. A pinned state: crossing its arrows' pills re-inserts nothing, and resting on a pill keeps one card.
-await page.goto(`${base}/#/fixture/postEmail?s=creatingCampaign`);
-await page.waitForTimeout(1500);
-await watch();
-for (let round = 0; round < 3; round++)
-  for (const name of ["Failed", "Stuck", "Cancel", "Content set"]) {
-    const [x, y] = await centre(".mv-label-pill", name);
-    await page.mouse.move(x, y, { steps: 5 });
-    await page.waitForTimeout(150);
+// 1. Two states pinned: sweep slowly over every pill by them and back. No card flashes and none blinks out
+//    between two, nothing in the drawing is re-inserted, and nothing moves.
+await open("?s=creatingCampaign,contentSet");
+{
+  const pills = (await centres(".mv-label-pill", "Failed|Stuck|Cancel|Content set|Sending")).sort((p, q) => p.y - q.y || p.x - q.x);
+  await page.mouse.move(pills[0].x, pills[0].y);
+  await page.waitForTimeout(400);
+  await reset();
+  for (const pill of [...pills, ...pills.slice().reverse()]) {
+    await page.mouse.move(pill.x, pill.y, { steps: 12 });
+    await page.waitForTimeout(120);
   }
-const [sx, sy] = await centre(".mv-label-pill", "Stuck");
-await page.mouse.move(sx, sy, { steps: 3 });
-await page.evaluate(() => (window.__cards = []));
-await page.waitForTimeout(1500);
-const resting = [...new Set(await page.evaluate(() => window.__cards))];
-if (resting.length !== 1 || resting[0] !== "STUCK") problems.push(`resting on the Stuck pill, the card went: ${resting.join(" > ")}`);
-const added = await page.evaluate(() => window.__added);
-if (added.length) problems.push(`hovering pills re-inserted ${added.length} drawing elements: ${[...new Set(added)].join(", ")}`);
-
-// 2. A state opened by hover stays open while the pointer is on one of its pills.
-await page.goto(`${base}/#/fixture/postEmail`);
-await page.waitForTimeout(1500);
-const [cx, cy] = await centre(".mv-state", "Checking live");
-await page.mouse.move(cx, cy, { steps: 4 });
-await page.waitForTimeout(500);
-const [px, py] = await centre(".mv-label-pill", "Stuck");
-await page.mouse.move(px, py, { steps: 8 });
-const open = [];
-for (let i = 0; i < 30; i++) {
-  open.push(await page.evaluate(() => document.querySelectorAll(".mv-state.open").length));
-  await page.waitForTimeout(40);
+  const seen = await frames();
+  // How long each card (or no card) showed, in ms. A card for under 80 ms is a flash of something the pointer
+  // only passed over; no card for under 80 ms between two is a blink. Hover changes settle for 90 ms, so
+  // either means a target was set without settling.
+  const spells = [];
+  for (const frame of seen) {
+    if (spells.length && spells.at(-1).card === frame.card) spells.at(-1).end = frame.at;
+    else spells.push({ card: frame.card, start: frame.at, end: frame.at });
+  }
+  const short = spells.filter((spell, i) => i > 0 && i < spells.length - 1 && spells[i + 1].start - spell.start < 80);
+  if (short.length)
+    problems.push(`sweeping pills, ${short.length} flash or blink: ${spells.map((spell, i) => `${spell.card} ${Math.round((spells[i + 1]?.start ?? spell.end) - spell.start)}ms`).join(" > ")}`);
+  if (new Set(seen.map((frame) => frame.boxes)).size > 1) problems.push("sweeping pills moved the drawing");
+  const re = await added();
+  if (re.length) problems.push(`sweeping pills re-inserted ${re.length} drawing elements: ${[...new Set(re)].join(", ")}`);
 }
-if (open.some((n) => n === 0)) problems.push("Checking live closed while the pointer rested on its Stuck pill");
+
+// 2. Resting on a pill: one card the whole time.
+{
+  const [stuck] = await centres(".mv-label-pill", "^Stuck$");
+  await page.mouse.move(stuck.x, stuck.y, { steps: 3 });
+  await page.waitForTimeout(300);
+  await reset();
+  await page.waitForTimeout(1500);
+  const shown = [...new Set((await frames()).map((frame) => frame.card))];
+  if (shown.length !== 1 || shown[0] !== "STUCK") problems.push(`resting on the Stuck pill, the card went: ${shown.join(" > ")}`);
+}
+
+// 3. Nothing pinned: a state opened by hover stays open while the pointer is on its pill.
+await open("");
+{
+  const [state] = await centres(".mv-state", "^Checking live");
+  await page.mouse.move(state.x, state.y, { steps: 4 });
+  await page.waitForTimeout(500);
+  const [stuck] = await centres(".mv-label-pill", "^Stuck$");
+  await page.mouse.move(stuck.x, stuck.y, { steps: 8 });
+  await reset();
+  await page.waitForTimeout(1200);
+  if ((await frames()).some((frame) => frame.open === 0)) problems.push("Checking live closed while the pointer rested on its Stuck pill");
+}
+
+// 4. Nothing pinned: go down the column of states, resting on each. While rested on, it stays open: nothing
+//    opens and closes over and over.
+await open("");
+{
+  const names = (await centres(".mv-state", ".")).sort((p, q) => p.y - q.y).map((state) => state.text.trim().slice(0, 8));
+  for (const name of names) {
+    const [now] = await centres(".mv-state", `^${name}`);
+    if (!now) continue;
+    await page.mouse.move(now.x, now.y - 4, { steps: 6 });
+    await page.waitForTimeout(250);
+    await reset();
+    await page.waitForTimeout(700);
+    const opens = runs((await frames()).map((frame) => frame.open));
+    if (opens.length > 1) problems.push(`resting on ${name}, open states went ${opens.map(([n, f]) => `${n}x${f}`).join(" > ")}`);
+  }
+}
 
 await browser.close();
 if (problems.length) {
