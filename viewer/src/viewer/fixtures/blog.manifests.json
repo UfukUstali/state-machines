@@ -297,6 +297,13 @@
     "from": "server",
     "fields": [
      "sendAt"
+    ],
+    "payload": [
+     {
+      "name": "sendAt",
+      "type": "number",
+      "optional": false
+     }
     ]
    },
    {
@@ -304,6 +311,13 @@
     "from": "server",
     "fields": [
      "reason"
+    ],
+    "payload": [
+     {
+      "name": "reason",
+      "type": "string",
+      "optional": false
+     }
     ]
    },
    {
@@ -311,6 +325,13 @@
     "from": "server",
     "fields": [
      "reason"
+    ],
+    "payload": [
+     {
+      "name": "reason",
+      "type": "string",
+      "optional": false
+     }
     ]
    },
    {
@@ -318,6 +339,13 @@
     "from": "server",
     "fields": [
      "detail"
+    ],
+    "payload": [
+     {
+      "name": "detail",
+      "type": "string",
+      "optional": false
+     }
     ]
    },
    {
@@ -325,6 +353,13 @@
     "from": "server",
     "fields": [
      "goneFromSite"
+    ],
+    "payload": [
+     {
+      "name": "goneFromSite",
+      "type": "Id<\"postEmailCampaigns\">[]",
+      "optional": false
+     }
     ]
    },
    {
@@ -332,35 +367,59 @@
     "from": "server",
     "fields": [
      "mailchimpCampaignId"
+    ],
+    "payload": [
+     {
+      "name": "mailchimpCampaignId",
+      "type": "string",
+      "optional": false
+     }
     ]
    },
    {
     "type": "ALREADY_SENT",
     "from": "server",
-    "fields": []
+    "fields": [],
+    "payload": []
    },
    {
     "type": "CONTENT_SET",
     "from": "server",
     "fields": [
      "mailchimpCampaignId"
+    ],
+    "payload": [
+     {
+      "name": "mailchimpCampaignId",
+      "type": "string",
+      "optional": false
+     }
     ]
    },
    {
     "type": "SENDING",
     "from": "server",
-    "fields": []
+    "fields": [],
+    "payload": []
    },
    {
     "type": "SENT",
     "from": "server",
-    "fields": []
+    "fields": [],
+    "payload": []
    },
    {
     "type": "FAILED",
     "from": "server",
     "fields": [
      "error"
+    ],
+    "payload": [
+     {
+      "name": "error",
+      "type": "string",
+      "optional": false
+     }
     ]
    },
    {
@@ -368,18 +427,33 @@
     "from": "server",
     "fields": [
      "error"
+    ],
+    "payload": [
+     {
+      "name": "error",
+      "type": "string",
+      "optional": false
+     }
     ]
    },
    {
     "type": "DELIVERED",
     "from": "server",
-    "fields": []
+    "fields": [],
+    "payload": []
    },
    {
     "type": "NOT_DELIVERED",
     "from": "server",
     "fields": [
      "error"
+    ],
+    "payload": [
+     {
+      "name": "error",
+      "type": "string",
+      "optional": false
+     }
     ]
    },
    {
@@ -387,6 +461,13 @@
     "from": "server",
     "fields": [
      "reason"
+    ],
+    "payload": [
+     {
+      "name": "reason",
+      "type": "string",
+      "optional": false
+     }
     ]
    },
    {
@@ -395,6 +476,18 @@
     "fields": [
      "skipLiveCheck",
      "allowEarlierEmail"
+    ],
+    "payload": [
+     {
+      "name": "skipLiveCheck",
+      "type": "boolean",
+      "optional": false
+     },
+     {
+      "name": "allowEarlierEmail",
+      "type": "boolean",
+      "optional": false
+     }
     ]
    },
    {
@@ -402,6 +495,13 @@
     "from": "server",
     "fields": [
      "mailchimpCampaignId"
+    ],
+    "payload": [
+     {
+      "name": "mailchimpCampaignId",
+      "type": "string",
+      "optional": false
+     }
     ]
    }
   ],

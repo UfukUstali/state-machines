@@ -12,7 +12,8 @@ export type Manifest = {
   field: string;
   history: boolean;
   states: { kind: string; description?: string; data: string[]; fields?: { name: string; type: string; optional: boolean }[]; final: boolean; timers: { event: string; after?: number; at?: string; description?: string }[] }[];
-  events: { type: string; from: string; fields: string[] }[];
+  /** `fields`: its payload's names ("name?" if optional). `payload`: the same with types, from a newer library. */
+  events: { type: string; from: string; fields: string[]; payload?: { name: string; type: string; optional: boolean }[] }[];
   callers: Record<string, string>;
   guards: Record<string, string>;
   transitions: Transition[];

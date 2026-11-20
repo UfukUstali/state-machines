@@ -1346,6 +1346,32 @@ describe("descriptions", () => {
     expect(thrown(() => ((light.manifest.states[0] as { description?: string }).description = "lit"))).toMatch(/read.only/);
   });
 
+  test("each event's payload has its fields' types, as TypeScript writes them, beside the names it always had", () => {
+    const typed = defineMachine(
+      lights,
+      {
+        name: "light",
+        table: "lights",
+        events: { server: { FIT: { by: v.string(), at: v.optional(v.number()), lamp: v.id("lights"), mode: v.union(v.literal("warm"), v.literal("cold")), tags: v.array(v.string()) }, SWITCH: {} } },
+        states: { start: { on: { FIT: { to: "off" } } }, off: { on: { SWITCH: { to: "on" } } }, on: { on: { SWITCH: { to: "off" } } } },
+      },
+      {},
+    );
+    expect(typed.manifest.events).toEqual([
+      {
+        ...{ type: "FIT", from: "server", fields: ["by", "at?", "lamp", "mode", "tags"] },
+        payload: [
+          { name: "by", type: "string", optional: false },
+          { name: "at", type: "number", optional: true },
+          { name: "lamp", type: 'Id<"lights">', optional: false },
+          { name: "mode", type: '"warm" | "cold"', optional: false },
+          { name: "tags", type: "string[]", optional: false },
+        ],
+      },
+      { type: "SWITCH", from: "server", fields: [], payload: [] },
+    ]);
+  });
+
   test("missingDescriptions lists every machine, state, timer and transition with none, and a blank one counts as none", () => {
     expect(missingDescriptions([light.manifest])).toEqual(["light: off on SWITCH (1 of 2)", "light: on on SWITCH"]);
     expect(missingDescriptions([poll.manifest, light.manifest])).toEqual([

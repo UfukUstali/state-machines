@@ -457,7 +457,8 @@ export type Manifest = {
   history: boolean;
   /** `data`: the state's own fields by name (`?` when optional). `fields`: the same with each one's type, as the viewer shows it. */
   states: { kind: string; description?: string; data: string[]; fields?: { name: string; type: string; optional: boolean }[]; final: boolean; timers: { event: string; after?: number; at?: string; description?: string }[] }[];
-  events: { type: string; from: string; fields: string[] }[]; // `from`: a role, "server", or a machine. `fields`: its payload's, "name?" if optional
+  /** `from`: a role, "server", or a machine. `fields`: its payload's names, "name?" if optional. `payload`: the same with each one's type, as the viewer shows it. */
+  events: { type: string; from: string; fields: string[]; payload?: { name: string; type: string; optional: boolean }[] }[];
   callers: Record<string, string>;
   guards: Record<string, string>;
   transitions: {
@@ -1371,7 +1372,7 @@ export type Machines<Schema extends AnySchema, Free extends StatePaths<DataModel
 // A description, carried only where the rules have one, so a manifest without them is as it was.
 const described = (rule: Described | undefined) => (rule?.description === undefined ? {} : { description: rule.description });
 
-/** A validator's type as TypeScript would write it, for the viewer's schema of a state: `string`, `Id<"posts">`, `"a" | "b"`. */
+/** A validator's type as TypeScript would write it, for the viewer's schema of a state or a payload: `string`, `Id<"posts">`, `"a" | "b"`. */
 function typeName(validator: AnyValidator): string {
   const it = validator as AnyValidator & { kind: string; tableName?: string; element?: AnyValidator; value?: unknown };
   switch (it.kind) {
@@ -1408,7 +1409,10 @@ function buildManifest(rules: Rules, field: string, members: Map<string, AnyVali
       return { kind, ...described(rules.states[kind]), data, fields, final: !rules.states[kind]?.on && !timers.length, timers };
     }),
     events: Object.entries(rules.events).flatMap(([from, events]) =>
-      Object.entries(events).map(([type, payload]) => ({ type, from, fields: Object.entries(payload).map(([key, value]) => (value.isOptional === "optional" ? `${key}?` : key)) })),
+      Object.entries(events).map(([type, payload]) => ({
+        ...{ type, from, fields: Object.entries(payload).map(([key, value]) => (value.isOptional === "optional" ? `${key}?` : key)) },
+        payload: Object.entries(payload).map(([key, value]) => ({ name: key, type: typeName(value), optional: value.isOptional === "optional" })),
+      })),
     ),
     callers: { ...rules.callers },
     guards: { ...rules.guards },
