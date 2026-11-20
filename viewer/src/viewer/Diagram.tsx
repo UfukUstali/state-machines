@@ -1344,26 +1344,16 @@ function Target({ manifest, from, to, tone }: { manifest: Manifest; from: string
 
 /**
  * A door's or an arrow's card, in labelled sections as a state's is: what it means, the event and who sends
- * it, where it goes, its guards (and how they went for this row), its effect, what it creates or tells, and
- * its payload as code. An arrow several events take has a block for each, its event first so it's clear
+ * it, its guards (and how they went for this row), the effect it runs, what it creates or tells, and its
+ * payload as code. Not where it goes: the arrow it's on shows that (Mike, 20 Nov), except for a list of ways
+ * tried in order, where which way each guard leads is the point. An arrow several events take has a block for each, its event first so it's clear
  * which block is which. A list tried in order has its ways numbered, each with its own guards and effect.
  * `tone`: the arrow's colour, if it's into or out of the focused state.
  */
 function TransitionCard({ manifest, all, from, events, to, surveyed, via, tone }: { manifest: Manifest; all: Manifest[]; from: string; events: string[]; to?: string | null; surveyed?: SurveyedEvent; via?: string; tone?: "in" | "out" }) {
   const many = events.length > 1;
-  // An arrow several events take goes one place: said once, at the top, not in every event's block.
-  const shared = many && to !== undefined;
   return (
     <div className="mv-card transition">
-      {shared && (
-        <div className="mv-card-block">
-          <Section label="Goes to">
-            <p>
-              <Target manifest={manifest} from={from} to={to} tone={tone} />
-            </p>
-          </Section>
-        </div>
-      )}
       {events.map((event) => {
         const items = manifest.transitions.filter((item) => item.from === from && item.event === event && (to === undefined || item.to === to || (to === null && item.to === from)));
         const { sender, name, timer } = senderOf(manifest, from, event);
@@ -1394,13 +1384,6 @@ function TransitionCard({ manifest, all, from, events, to, surveyed, via, tone }
             {many ? [head, description] : [description, head]}
             {one ? (
               <>
-                {!shared && (
-                <Section label="Goes to">
-                  <p>
-                    <Target manifest={manifest} from={from} to={one.to} tone={tone} />
-                  </p>
-                </Section>
-                )}
                 {one.guards.length > 0 && (
                   <Section label={one.guards.length > 1 ? "Guards" : "Guard"}>
                     {one.guards.map((guard) => (
@@ -1409,9 +1392,10 @@ function TransitionCard({ manifest, all, from, events, to, surveyed, via, tone }
                   </Section>
                 )}
                 {one.effect && (
-                  <Section label="Effect">
+                  // The effect is code that runs as it moves, so it reads as a call.
+                  <Section label="Runs">
                     <p>
-                      <code>{one.effect}</code>
+                      <code>{`${one.effect}()`}</code>
                     </p>
                   </Section>
                 )}
@@ -1435,8 +1419,8 @@ function TransitionCard({ manifest, all, from, events, to, surveyed, via, tone }
                         {!item.guards.length && index > 0 && <p className="why">Otherwise</p>}
                         {item.effect && (
                           <p className="mv-card-kv">
-                            <span>Effect</span>
-                            <code>{item.effect}</code>
+                            <span>Runs</span>
+                            <code>{`${item.effect}()`}</code>
                           </p>
                         )}
                         <Links item={item} inline />
