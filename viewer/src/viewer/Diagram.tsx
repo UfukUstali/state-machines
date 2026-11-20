@@ -92,6 +92,58 @@ const boxRect = (box: Box, pad = 0): Rect => ({ l: box.x - pad, t: box.y - pad, 
 const LABEL_LINE = 13;
 /** An arrow as thin rectangles, one per run: what a name or a card shouldn't sit on. */
 const runs = (edge: Edge, pad = 2): Rect[] => edge.poly.slice(1).map((p, i) => ({ l: Math.min(p.x, edge.poly[i].x) - pad, t: Math.min(p.y, edge.poly[i].y) - pad, r: Math.max(p.x, edge.poly[i].x) + pad, b: Math.max(p.y, edge.poly[i].y) + pad }));
+/** How far a name keeps from an arrow's bend (its corner is rounded 12 out from the turn), and from its ends. */
+const BEND_CLEAR = 16;
+const END_CLEAR = 12;
+/**
+ * Where a name can sit on an arrow: on one of its straight runs, its whole length clear of the run's bends and
+ * the arrow's ends, every `step` along it. A name on a bend hid the turn (Content set to Failed's "Failed / Stuck",
+ * at the corner beside Failed, 20 Nov). Each with its distance along the arrow, and its run's middle and length,
+ * so a caller can say which it likes best. An arc is many short runs, so few or none: the caller falls back.
+ */
+function straightSpots(edge: Edge, w: number, h: number, step = 7) {
+  const spots: { d: number; at: Pt; mid: number; run: number }[] = [];
+  // The arrow's runs: segments in one direction, merged (a sampled curve breaks into many short ones).
+  const runs: { from: number; to: number; dx: number; dy: number }[] = [];
+  let at = 0;
+  for (let i = 1; i < edge.poly.length; i++) {
+    const [a, b] = [edge.poly[i - 1], edge.poly[i]];
+    const size = Math.hypot(b.x - a.x, b.y - a.y);
+    if (!size) continue;
+    const [dx, dy] = [(b.x - a.x) / size, (b.y - a.y) / size];
+    const last = runs[runs.length - 1];
+    if (last && last.dx * dx + last.dy * dy > 0.995) last.to = at + size;
+    else runs.push({ from: at, to: at + size, dx, dy });
+    at += size;
+  }
+  runs.forEach((run, index) => {
+    // Along a level run a name takes up its width; along an upright one, its height.
+    const half = Math.abs(run.dx) >= Math.abs(run.dy) ? w / 2 : h / 2;
+    const lo = run.from + half + (index === 0 ? END_CLEAR : BEND_CLEAR);
+    const hi = run.to - half - (index === runs.length - 1 ? END_CLEAR : BEND_CLEAR);
+    if (lo > hi) return;
+    const mid = (lo + hi) / 2;
+    for (let d = mid; d >= lo; d -= step) spots.push({ d, at: along(edge.poly, d), mid, run: run.to - run.from });
+    for (let d = mid + step; d <= hi; d += step) spots.push({ d, at: along(edge.poly, d), mid, run: run.to - run.from });
+  });
+  return spots;
+}
+/**
+ * The spots for a name on its arrow, best first. On a straight run, never a bend: by `near` (a distance along the
+ * arrow, for a name shared by arrows that meet by the hovered state), else the middle of the longest run first.
+ * Only an arrow with no straight run long enough (an arc, a short hop) has its name anywhere along it, from `fallback`.
+ */
+function spotsFor(edge: Edge, w: number, h: number, near: number | undefined, fallback: number, step = 14): Pt[] {
+  const spots = straightSpots(edge, w, h);
+  if (spots.length) {
+    const order = near !== undefined ? (p: (typeof spots)[number], q: (typeof spots)[number]) => Math.abs(p.d - near) - Math.abs(q.d - near) : (p: (typeof spots)[number], q: (typeof spots)[number]) => q.run - p.run || Math.abs(p.d - p.mid) - Math.abs(q.d - q.mid);
+    return spots.sort(order).map((spot) => spot.at);
+  }
+  const ds = [fallback];
+  for (let d = step; d < edge.len; d += step) ds.push(fallback - d, fallback + d);
+  const anywhere = ds.filter((d) => d > 12 && d < edge.len - 12).map((d) => along(edge.poly, d));
+  return anywhere.length ? anywhere : [along(edge.poly, edge.len / 2)];
+}
 /** A hovered state whose arrows carry more names than this has them stacked beside it, not strung along long lines. */
 const HUB = 5;
 const DATA_LINE = 16;
@@ -320,8 +372,9 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
     return role ? [{ edge, role, hot }] : [];
   });
   // An arrow is named by its events, one per line. A name several arrows share (seven states all take
-  // Suspend) is written once, where they meet: by the hovered state. A name of its own sits out at the
-  // arrow's far end, and slides along its arrow until it's clear of every box, door and other name.
+  // Suspend) is written once, where they meet: by the hovered state. A name of its own sits in the middle
+  // of its arrow's longest straight run, and slides along its straight runs (never onto a bend, where it
+  // hides the turn) until it's clear of every box, door and other name.
   // A hub (more than HUB names) whose names would collide has them stacked in a column beside it instead.
   // An arrow's name: its events, one per line. Detailed, each followed by its guards' names, by a shield.
   const linesOf = (edge: Edge) =>
@@ -371,15 +424,11 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
           const [ox, oy] = outward(edge.side);
           candidates = [0, 1, 2, 3, 4].map((step) => (oy ? { x: apex.x + w / 2 - 8 + step * 18, y: apex.y + oy * (h / 2 + 3) } : { x: apex.x + ox * (w / 2 + 3), y: apex.y + h / 2 - 8 + step * 14 }));
         } else {
-          // Where it would like to be: by the hovered state if shared, else out at the far end; on a short or lit arrow, the middle.
-          const reach = Math.min(edge.len * 0.42, 70);
-          const nearFocus = group.role === "in" ? edge.len - Math.min(reach, 40) : Math.min(reach, 40);
-          const farEnd = group.role === "in" ? reach : edge.len - Math.min(reach, 46);
-          const want = group.role === "lit" || edge.len < 160 ? edge.len / 2 : shared ? nearFocus : farEnd;
-          const ds = [want];
-          for (let step = 14; step < edge.len; step += 14) ds.push(want - step, want + step);
-          candidates = ds.filter((d) => d > 12 && d < edge.len - 12).map((d) => along(edge.poly, d));
-          if (!candidates.length) candidates = [along(edge.poly, edge.len / 2)];
+          // On a straight run, never a bend: by the hovered state if shared (where the arrows meet), else the
+          // middle of its longest run.
+          const reach = Math.min(edge.len * 0.42, 40);
+          const nearFocus = group.role === "in" ? edge.len - reach : reach;
+          candidates = spotsFor(edge, w, h, shared && group.role !== "lit" ? nearFocus : undefined, edge.len / 2);
         }
         const clear = candidates.find((at) => cost(around(at, w, h), group.edges) === 0);
         if (!clear && touches(group)) crowded = true;
@@ -458,10 +507,8 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
         const [ox, oy] = outward(edge.side);
         candidates = [0, 1, 2, 3].map((step) => (oy ? { x: apex.x + w / 2 - 8 + step * 18, y: apex.y + oy * (h / 2 + 3) } : { x: apex.x + ox * (w / 2 + 3), y: apex.y + h / 2 - 8 + step * 14 }));
       } else {
-        const want = group.edges.length > 1 ? edge.len - Math.min(edge.len * 0.42, 40) : edge.len / 2;
-        const ds = [want];
-        for (let step = 12; step < edge.len; step += 12) ds.push(want - step, want + step);
-        candidates = ds.filter((d) => d > 10 && d < edge.len - 10).map((d) => along(edge.poly, d));
+        const shared = group.edges.length > 1 ? edge.len - Math.min(edge.len * 0.42, 40) : undefined;
+        candidates = spotsFor(edge, w, h, shared, edge.len / 2, 12);
       }
       const clear = candidates.find((at) => {
         const rect = around(at, w, h);
