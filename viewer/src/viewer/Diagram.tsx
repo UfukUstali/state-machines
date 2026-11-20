@@ -612,7 +612,9 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     if (event.pointerType === "touch") return;
     const target = event.target as Element;
     const kind = (target.closest?.(".mv-state") as SVGElement | null)?.dataset.kind;
-    const edge = lay.byId[(target.closest?.(".mv-edge") as SVGElement | null)?.dataset.edge ?? ""];
+    // An arrow's line or its name's pill: the pill sits over the line, and leaving the open state for it closed
+    // the state, the drawing moved, the pill went out from under the pointer, and it all flickered (20 Nov).
+    const edge = lay.byId[(target.closest?.(".mv-edge, .mv-label-pill[data-edge]") as SVGElement | null)?.dataset.edge ?? ""];
     hoverOn.move(event.clientX, event.clientY, kind, !!edge && !!peek && (edge.from === peek || edge.to === peek));
   };
   const routeTo = (kind: string) => (token && kind !== token ? shortest(manifest, token, kind) : []);
@@ -846,6 +848,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
                         return (
                           <g
                             key={index}
+                            data-edge={edge?.id}
                             // Every pill is hoverable for its arrow's card (it sits over the line, so it would otherwise block it);
                             // on an arrow several events take, for its own event's card.
                             className={`mv-label-pill ${role} ${edge ? "pick" : ""} ${edge && hover?.on === "edge" && hover.id === edge.id && hover.pill && (!event || hover.event === event) ? "picked" : ""}`}
