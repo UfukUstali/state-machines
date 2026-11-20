@@ -12,7 +12,7 @@
 // arrow faintly with its event (and a shield with each guard's name), each
 // state's timer and the names of its data, and every count, zeros too. Names
 // that can't find a clear spot are left off, the longest arrows' first.
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Info, Ring, Spinner, timerLeft, useDismiss, useNow, useRoomBelow, useWidth } from "./bits";
 
 // The most a small drawing is scaled up to fill its room: about 18px words at most.
@@ -957,7 +957,12 @@ function StateCard({ manifest, all, kind, route, about, only }: { manifest: Mani
   if (!state || (only && !meaning) || (!meaning && !route.length && !state.data.length && !state.timers.length)) return null;
   return (
     <div className={`mv-card state ${meaning ? "about" : ""}`}>
-      {meaning && <p className="mv-card-about">{meaning}</p>}
+      {meaning && (
+        <section className="mv-card-section first">
+          <h4 className="mv-card-label">Description</h4>
+          <p className="mv-card-about">{meaning}</p>
+        </section>
+      )}
       {!only && route.length > 0 && (
         // The doors that would bring the row from where it is now to this state, in order.
         <p className="mv-route">
@@ -978,35 +983,54 @@ function StateCard({ manifest, all, kind, route, about, only }: { manifest: Mani
           })}
         </p>
       )}
-      {!only && state.fields && state.fields.length > 0 && (
-        // The fields a row has while it's in this state: its part of the schema, as names and types, as
-        // the code writes them. (Mike found "Its data" with humanised names unclear: what is it, what type?)
-        <div className="mv-card-schema">
-          {state.fields.map((field) => (
-            <code key={field.name}>
-              {field.name}
-              {field.optional ? "?" : ""}: <span>{field.type}</span>
-            </code>
-          ))}
-        </div>
+      {!only && (state.fields ?? state.data).length > 0 && (
+        // The state as it sits on the row: an object with its kind and its own fields, names and types as the
+        // code writes them. Mike picked this over labelled columns, a table, or code comments (review, 20 Nov).
+        <section className="mv-card-section">
+          <h4 className="mv-card-label">State</h4>
+          <pre className="mv-card-object">
+            {"{\n  "}
+            <span className="key">kind</span>: <span className="lit">"{kind}"</span>
+            {(state.fields ?? state.data.map((name) => ({ name: name.replace(/\?$/, ""), optional: name.endsWith("?"), type: undefined as string | undefined }))).map((field) => (
+              <Fragment key={field.name}>
+                {",\n  "}
+                <span className="key">{field.name}</span>
+                {field.optional ? "?" : ""}
+                {field.type !== undefined && (
+                  <>
+                    : <span className="type">{field.type}</span>
+                  </>
+                )}
+              </Fragment>
+            ))}
+            {"\n}"}
+          </pre>
+        </section>
       )}
-      {!only && !state.fields && state.data.length > 0 && (
-        // An older backend's manifest has names only.
-        <div className="mv-card-schema">
-          {state.data.map((field) => (
-            <code key={field}>{field}</code>
-          ))}
-        </div>
+      {!only && state.timers.length > 0 && (
+        // Each timer says when, where it leads, and why it's there: "Stuck after 1h" alone told Mike nothing.
+        <section className="mv-card-section">
+          <h4 className="mv-card-label">{state.timers.length > 1 ? "Timers" : "Timer"}</h4>
+          {state.timers.map((timer) => {
+            const tos = [...new Set(manifest.transitions.filter((item) => item.from === kind && item.event === timer.event).map((item) => item.to ?? kind))];
+            return (
+              <div className="mv-card-timer" key={timer.event}>
+                <p>
+                  <Icon name="timer" size={13} title="Timer" />
+                  <span>{timer.after !== undefined ? duration(timer.after) : `At ${timer.at}`}</span>
+                  {tos.length > 0 && (
+                    <>
+                      <span className="then">→</span>
+                      <span className="out">{tos.map((to) => human(to)).join(" or ")}</span>
+                    </>
+                  )}
+                </p>
+                {timer.description?.trim() && <p className="why">{timer.description.trim()}</p>}
+              </div>
+            );
+          })}
+        </section>
       )}
-      {!only &&
-        state.timers.map((timer) => (
-          <p className="mv-card-line" key={timer.event}>
-            <Icon name="timer" size={13} title="Timer" />
-            <span>
-              {human(timer.event)} <em>{timer.after !== undefined ? `after ${duration(timer.after)}` : `at ${timer.at}`}</em>
-            </span>
-          </p>
-        ))}
     </div>
   );
 }
