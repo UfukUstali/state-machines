@@ -681,6 +681,36 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     }
   });
 
+  // A state's arrows grow out of it when it's focused: out arrows draw from it to where they go, in arrows
+  // from it back to where they come from (Mike, 20 Nov). Only arrows newly lit draw; the rest stay put.
+  const drawnFrom = useRef<Set<string>>(new Set());
+  useLayoutEffect(() => {
+    const svg = svgRef.current;
+    const lit = new Set(looks.filter(({ role }) => role === "in" || role === "out").map(({ edge, role }) => `${role}:${edge.id}`));
+    const fresh = [...lit].filter((key) => !drawnFrom.current.has(key));
+    drawnFrom.current = lit;
+    if (!svg || !fresh.length || stillPlease()) return;
+    for (const key of fresh) {
+      const [role, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+      const group = svg.querySelector(`.mv-edges [data-edge="${CSS.escape(id)}"]`);
+      const line = group?.querySelector<SVGPathElement>(".mv-edge-line");
+      const head = group?.querySelector<SVGPathElement>(".mv-edge-head");
+      if (!line) continue;
+      // Measured on the arrow's final route: while the drawing glides, the line itself is still on its old one.
+      const probe = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      probe.setAttribute("d", line.getAttribute("d") ?? "");
+      svg.appendChild(probe);
+      const length = probe.getTotalLength();
+      probe.remove();
+      // One dash, then a gap far longer than any arrow: while the drawing glides the line is briefly longer than
+      // its final route, and a gap of just its length would show a stray piece at the far end.
+      const dash = `${length} ${length + 100000}`;
+      line.animate([{ strokeDasharray: dash, strokeDashoffset: role === "out" ? length : -length }, { strokeDasharray: dash, strokeDashoffset: 0 }], { duration: DRAW, easing: GLIDE_EASE });
+      // An out arrow's head lands as its line arrives; an in arrow's is at the state, so it's there from the start.
+      if (head && role === "out") head.animate([{ opacity: 0 }, { opacity: 0, offset: 0.7 }, { opacity: 1 }], { duration: DRAW });
+    }
+  });
+
   return (
     <div className={`mv-diagram ${pins.length ? "has-pins" : ""}`} ref={frame} onClick={background} onPointerMove={pointerMove} onPointerLeave={() => hoverOn.leave()}>
       {want.map((kind) => (
@@ -1052,6 +1082,8 @@ const SWITCH_AFTER = 80;
 const CLOSE_AFTER = 180;
 /** How long the drawing takes to make room for an open state, and to give it back. */
 const GLIDE = 130;
+/** How long a focused state's arrows take to grow out of it. */
+const DRAW = 180;
 const GLIDE_EASE = "cubic-bezier(0.33, 1, 0.68, 1)";
 const stillPlease = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
