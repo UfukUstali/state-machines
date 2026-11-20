@@ -147,8 +147,6 @@ function spotsFor(edge: Edge, w: number, h: number, near: number | undefined, fa
   const anywhere = ds.filter((d) => d > 12 && d < edge.len - 12).map((d) => along(edge.poly, d));
   return anywhere.length ? anywhere : [along(edge.poly, edge.len / 2)];
 }
-/** A hovered state whose arrows carry more names than this has them stacked beside it, not strung along long lines. */
-const HUB = 5;
 const DATA_LINE = 16;
 const MAX_DATA = 4;
 /** The widest a token's box grows to fit its data. Past it, a value is cut, and whole in its tooltip. */
@@ -437,16 +435,16 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     const size = (lines: string[]) => ({ w: Math.max(...lines.map((text) => lineWidth(text, fs))) + 10, h: lines.length * line + 4 });
     // Names that belong to the hub's state, the one they'd stack beside.
     const touches = (group: { edges: Edge[] }) => !!focus && group.edges.some((edge) => edge.from === focus || edge.to === focus);
-    let placed: Rect[] = [];
-    let out: { key: string; role: string; lines: string[]; at: Pt; anchor: "middle" | "start" | "end"; rect: Rect }[] = [];
+    const placed: Rect[] = [];
+    const out: { key: string; role: string; lines: string[]; at: Pt; anchor: "middle" | "start" | "end"; rect: Rect }[] = [];
     const cost = (rect: Rect, own: Edge[] = []) =>
       [...blocks, ...placed, ...looks.filter(({ edge }) => !own.includes(edge)).flatMap(({ edge }) => runs(edge))].reduce((sum, other) => sum + overlap(rect, other), 0);
 
-    // Several states focused (pinned, or pinned and hovered): no hub column, which stacked one state's names in a
-    // tall pile once the others' open boxes crowded its arrows (Content set + Failed, 20 Nov). Each name goes on its
-    // own arrow, and one with no spot off every box, door and other name is left off (the hovered arrow's first,
-    // so it's always named): fewer names, never a pile. Its card still names it when the arrow is hovered.
-    const several = focused.size > 1;
+    // No hub column: a busy state's names used to stack in a list beside it, cut off from their arrows, and Mike
+    // found it hard to follow (20 Nov). Each name goes on its own arrow, and one with no spot off every box, door
+    // and other name is left off (the hovered arrow's first, so it's always named): fewer names, never a pile.
+    // Its card still names it when the arrow is hovered.
+    const several = true;
     const sure = (group: (typeof groups)[number]) => group.role === "lit" || group.edges.some((edge) => edge.id === hotEdge);
     if (several) groups.sort((p, q) => Number(sure(q)) - Number(sure(p)));
     const solid = (rect: Rect) => [...blocks, ...placed].every((other) => overlap(rect, other) === 0);
@@ -479,41 +477,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
       }
       return crowded;
     };
-    const crowded = onLines(() => false);
-    // A hub whose names collide along its arrows: they go in a column beside it instead, and the rest stay on their arrows.
-    if (crowded && !several && focus && lay.boxes[focus] && groups.filter(touches).length > HUB) {
-      [placed, out] = [[], []];
-      // In first, then out, then what keeps it where it is. Where it crosses least: beside the state, else under or over it.
-      const order = (role: string) => (role === "in" ? 0 : 1);
-      // In the column a name is said once, however many arrows carry it.
-      const list = groups
-        .filter(touches)
-        .filter((group, index, all) => all.findIndex((other) => other.role === group.role && other.lines.join("\n") === group.lines.join("\n")) === index)
-        .sort((p, q) => order(p.role) - order(q.role) || Number(p.edges[0].stay) - Number(q.edges[0].stay));
-      const rows = list.flatMap((group) => group.lines.map((text, index) => ({ group, text, first: index === 0 })));
-      const w = Math.max(...rows.map((row) => lineWidth(row.text, fs))) + 10;
-      const h = rows.length * line + (list.length - 1) * 5;
-      const box = lay.boxes[focus];
-      const bounds: Rect = { l: lay.x, t: lay.y, r: lay.x + lay.width, b: lay.y + lay.height };
-      const spots = [
-        { l: box.x + box.w + 16, t: box.cy - h / 2, anchor: "start" as const },
-        { l: box.x - 16 - w, t: box.cy - h / 2, anchor: "end" as const },
-        { l: box.cx - w / 2, t: box.y + box.h + 14, anchor: "middle" as const },
-        { l: box.cx - w / 2, t: box.y - 14 - h, anchor: "middle" as const },
-      ].map((spot) => ({ ...spot, rect: { l: spot.l, t: spot.t, r: spot.l + w, b: spot.t + h } }));
-      const outside = (rect: Rect) => (rect.r - rect.l) * (rect.b - rect.t) - overlap(rect, bounds);
-      const score = (rect: Rect) => cost(rect) + outside(rect) * 2;
-      const best = spots.reduce((p, q) => (score(q.rect) < score(p.rect) ? q : p));
-      let y = best.t + line / 2;
-      rows.forEach((row, index) => {
-        if (index && row.first) y += 5;
-        const x = best.anchor === "start" ? best.l + 5 : best.anchor === "end" ? best.l + w - 5 : best.l + w / 2;
-        out.push({ key: `hub:${index}`, role: row.group.role, lines: [row.text], at: { x, y }, anchor: best.anchor, rect: { l: best.l, t: y - line / 2, r: best.l + w, b: y + line / 2 } });
-        y += line;
-      });
-      placed.push(best.rect);
-      onLines(touches);
-    }
+    onLines(() => false);
     return out;
   }, [looks.map(({ edge, role }) => `${role}:${edge.id}`).join(","), lay, doors, k, focus, [...focused].join(","), hotEdge, detailed]);
 
