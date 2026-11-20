@@ -61,7 +61,8 @@ export type DiagramProps = {
   row?: RowOnDiagram;
 };
 
-type Hover = { on: "door"; event: string } | { on: "edge"; id: string } | null;
+// An arrow hovered, or one event of an arrow several take, by its name in the arrow's label.
+type Hover = { on: "door"; event: string } | { on: "edge"; id: string; event?: string } | null;
 /** Placed at (x, y) by a CSS translate, which glides when the drawing makes room for an open state. */
 const moveTo = (x: number, y: number): CSSProperties => ({ transform: `translate(${x}px, ${y}px)` });
 /** A path's shape as CSS too, so it can tween as the drawing makes room (where the browser can). */
@@ -802,9 +803,24 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
                   const y = 4 - ((lines.length - 1) * LABEL_LINE * k) / 2 + index * LABEL_LINE * k;
                   if (!text.startsWith(GUARD))
                     return (
-                      <text key={index} className={`mv-label ${role}`} x={0} y={y} style={{ textAnchor: anchor }}>
-                        {text}
-                      </text>
+                      (() => {
+                        // On an arrow several events take (Failed, Stuck), each name can be hovered for that event's card alone.
+                        const edge = lay.byId[key.slice(key.indexOf(":") + 1)];
+                        const event = edge && edge.events.length > 1 ? edge.events.find((item) => human(item) === text) : undefined;
+                        return (
+                          <text
+                            key={index}
+                            className={`mv-label ${role} ${event ? "pick" : ""} ${event && hover?.on === "edge" && hover.event === event ? "picked" : ""}`}
+                            x={0}
+                            y={y}
+                            style={{ textAnchor: anchor }}
+                            onMouseEnter={event ? () => setHover({ on: "edge", id: edge.id, event }) : undefined}
+                            onMouseLeave={event ? () => setHover(null) : undefined}
+                          >
+                            {text}
+                          </text>
+                        );
+                      })()
                     );
                   // A guard: its shield, then its name, set as one piece wherever the label is anchored.
                   const w = lineWidth(text, 11.5 * k);
@@ -875,7 +891,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
         )}
         {hover?.on === "edge" && lay.byId[hover.id] && lay.byId[hover.id].from !== "start" && !(lay.byId[hover.id].from === token && doorEdges.has(hover.id)) && (
           <Floating key={`edge:${hover.id}`} anchor={toPx(around(along(lay.byId[hover.id].poly, lay.byId[hover.id].len / 2), 12, 12))} avoid={avoid} bounds={bounds}>
-            <TransitionCard manifest={manifest} all={all} from={lay.byId[hover.id].from} events={lay.byId[hover.id].events} to={lay.byId[hover.id].stay ? null : lay.byId[hover.id].to} tone={hotTone} />
+            <TransitionCard manifest={manifest} all={all} from={lay.byId[hover.id].from} events={hover.event ? [hover.event] : lay.byId[hover.id].events} to={lay.byId[hover.id].stay ? null : lay.byId[hover.id].to} tone={hotTone} />
           </Floating>
         )}
         {hovered && hovered === token && ownAbout.cut && lay.boxes[token] && (
@@ -1327,6 +1343,12 @@ function TransitionCard({ manifest, all, from, events, to, surveyed, via, tone }
   const many = events.length > 1;
   return (
     <div className="mv-card transition">
+      {/* One line, several events: Mike read the two blocks as two arrows on top of each other (20 Nov). */}
+      {many && (
+        <p className="mv-card-many">
+          {events.length} events take this arrow. Hover a name on it for just that one.
+        </p>
+      )}
       {events.map((event) => {
         const items = manifest.transitions.filter((item) => item.from === from && item.event === event && (to === undefined || item.to === to || (to === null && item.to === from)));
         const { sender, name, timer } = senderOf(manifest, from, event);
