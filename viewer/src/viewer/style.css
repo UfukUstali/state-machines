@@ -221,7 +221,7 @@
 .mv-state-open { overflow: visible; }
 .mv-state-body { box-sizing: border-box; min-width: 250px; padding: 9px 14px 12px; border-top: 1px solid var(--line); transform-origin: 0 0; font: 12px/1.45 var(--sans); color: var(--text); text-align: left; animation: mv-fade 0.12s both; }
 /* Opening, its words wait until its box has mostly grown around them. */
-.mv-map.gliding .mv-state-body { animation: mv-reveal 0.13s cubic-bezier(0.33, 1, 0.68, 1) both, mv-fade 0.1s both; }
+.mv-map.gliding .mv-state-body.opening { animation: mv-reveal 0.13s cubic-bezier(0.33, 1, 0.68, 1) both, mv-fade 0.1s both; }
 /* Closing, its words stay while its box shrinks, cut to it, and fade. */
 .mv-map .mv-state-body.leaving { pointer-events: none; animation: mv-conceal 0.13s cubic-bezier(0.33, 1, 0.68, 1) both, mv-fade-out 0.09s both; }
 @keyframes mv-conceal { from { clip-path: inset(0 0 0 0); } to { clip-path: inset(0 calc(100% - var(--reveal-w, 100%)) 100% 0); } }

@@ -229,6 +229,9 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   const settle = useRef<ReturnType<typeof setTimeout>>(undefined);
   const setHover = (next: Hover) => {
     clearTimeout(settle.current);
+    // From a pill onto its own arrow's line (the line runs under and past it): keep the pill's card, rather
+    // than swap to the whole arrow's for a moment.
+    if (next?.on === "edge" && !next.pill && hover?.on === "edge" && hover.pill && hover.id === next.id) return;
     // Going to nothing waits longer: a short trip over empty space between two targets keeps the card up.
     settle.current = setTimeout(() => setHoverNow(next), next ? HOVER_SETTLE : HOVER_SETTLE * 2.5);
   };
@@ -290,6 +293,12 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   const laidSet = new Set(laidList);
   const laidKey = laidList.join(",");
   const opened = laidList.map((kind) => ({ kind, ...sizes[kind] }));
+  // Which states were already open last render: only a newly opened one's words reveal as its box grows.
+  // Every open body used to restart its reveal (blank, then wipe in) whenever any state opened or closed.
+  const openBefore = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    openBefore.current = new Set(laidList);
+  });
   // The token's state shows its data: the fields this state has, with this row's values.
   const data = useMemo(() => (row ? Object.entries(row.survey.state).filter(([field]) => field !== "kind") : []), [row]);
   const shown = data.slice(0, data.length > MAX_DATA ? MAX_DATA - 1 : MAX_DATA);
@@ -461,8 +470,11 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     // and other name is left off (the hovered arrow's first, so it's always named): fewer names, never a pile.
     // Its card still names it when the arrow is hovered.
     const several = true;
-    const sure = (group: (typeof groups)[number]) => group.role === "lit" || group.edges.some((edge) => edge.id === hotEdge);
-    if (several) groups.sort((p, q) => Number(sure(q)) - Number(sure(p)));
+    // Placed in the same order whatever is hovered, so settling a hover never moves a name out from under the
+    // pointer (a cross-lab review found that loop, 20 Nov). Only a hovered arrow that has no name of its own
+    // ("lit") is added, last, into whatever room is left.
+    const sure = (group: (typeof groups)[number]) => group.role === "lit";
+    if (several) groups.sort((p, q) => Number(sure(p)) - Number(sure(q)));
     const solid = (rect: Rect) => [...blocks, ...placed].every((other) => overlap(rect, other) === 0);
     // Each name on its own arrow, off every box, door, other name and other arrow. Returns whether a name by the hovered state had nowhere clear to go.
     const onLines = (skip: (group: (typeof groups)[number]) => boolean) => {
@@ -615,7 +627,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   const bounds = { w: view.width * scale, h: view.height * scale };
   // A click on the drawing's background lets every pinned state go.
   const background = (event: MouseEvent) => {
-    if (pins.length && !(event.target as Element).closest(".mv-state, .mv-edge, .mv-door, .mv-float")) setPins([]);
+    if (pins.length && !(event.target as Element).closest(".mv-state, .mv-edge, .mv-label-pill, .mv-door, .mv-float")) setPins([]);
   };
   // A click on a state (or its pin) pins it, at once, beside any others; on a pinned one, lets it go (it stays
   // open while hovered).
@@ -732,7 +744,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   });
 
   return (
-    <div className={`mv-diagram ${pins.length ? "has-pins" : ""}`} ref={frame} onClick={background} onPointerMove={pointerMove} onPointerLeave={() => hoverOn.leave()}>
+    <div className={`mv-diagram ${pins.length ? "has-pins" : ""}`} ref={frame} onClick={background} onPointerMove={pointerMove} onPointerLeave={() => (hoverOn.leave(), setHover(null))}>
       {want.map((kind) => (
         <div
           key={kind}
@@ -806,7 +818,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
                   <>
                     <foreignObject className="mv-state-open" x={0} y={BODY_TOP} width={box.w} height={box.h - BODY_TOP}>
                       {/* Gliding open, it's revealed from its closed box's width, as its box grows, so its words never spill past it. */}
-                      <div className="mv-state-body" style={{ width: box.w / k, transform: `scale(${k})`, "--reveal-w": `${(closedW(kind) ?? box.w) / k}px` } as CSSProperties}>
+                      <div className={`mv-state-body ${openBefore.current.has(kind) ? "" : "opening"}`} style={{ width: box.w / k, transform: `scale(${k})`, "--reveal-w": `${(closedW(kind) ?? box.w) / k}px` } as CSSProperties}>
                         <StateSections manifest={manifest} kind={kind} about whole>
                           <RouteSection manifest={manifest} all={all} route={routeTo(kind)} />
                         </StateSections>
@@ -849,7 +861,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
           })}
           <g className="mv-labels">
             {/* A name of two lines or more sits on a card of the panel's colour, so no line runs between its lines. */}
-            {allLabels.map(({ key, lines, rect }) => lines.length > 1 && <rect key={`bg:${key}`} className="mv-label-bg mv-move" style={moveTo(rect.l, rect.t)} width={rect.r - rect.l} height={rect.b - rect.t} rx={4} />)}
+            {allLabels.map(({ key, lines, rect }) => lines.length > 1 && <rect key={`bg:${steady(key)}`} className="mv-label-bg mv-move" style={moveTo(rect.l, rect.t)} width={rect.r - rect.l} height={rect.b - rect.t} rx={4} />)}
             {allLabels.map(({ key, role, at, lines, anchor }) => (
               // Drawn from its own middle, so it glides along with its arrow.
               <g key={steady(key)} className={`mv-label-lines ${role} mv-move`} style={moveTo(at.x, at.y)}>
@@ -1299,13 +1311,15 @@ function spot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weig
 function besideSpot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weight: number }[], bounds: { w: number; h: number }, gap: number, pad: number) {
   const top = (y: number) => Math.max(-pad, Math.min(bounds.h + pad - size.h, y));
   const ys = [a.t - 14, (a.t + a.b) / 2 - size.h / 2, a.b + 14 - size.h].map(top);
-  const spots = [a.r + gap, a.l - gap - size.w].flatMap((x, side) => ys.map((y) => ({ x, y, side })));
+  // Kept on the drawing: in a narrow one, a side with no room slides in, over the pill only if nothing else fits.
+  const left = (x: number) => Math.max(-pad, Math.min(bounds.w + pad - size.w, x));
+  const spots = [a.r + gap, a.l - gap - size.w].map(left).flatMap((x, side) => ys.map((y) => ({ x, y, side })));
   const frame: Rect = { l: -pad, t: -pad, r: bounds.w + pad, b: bounds.h + pad };
   const score = ({ x, y, side }: { x: number; y: number; side: number }) => {
     const rect = { l: x, t: y, r: x + size.w, b: y + size.h };
     const covered = avoid.reduce((sum, { rect: other, weight }) => sum + (weight >= 8 ? overlap(rect, other) * weight : 0), 0);
     const outside = size.w * size.h - overlap(rect, frame);
-    return covered + outside * 50 + side * 30 + Math.abs(y + size.h / 2 - (a.t + a.b) / 2) * 0.3;
+    return covered + outside * 50 + overlap(rect, a) * 400 + side * 30 + Math.abs(y + size.h / 2 - (a.t + a.b) / 2) * 0.3;
   };
   const best = spots.reduce((p, q) => (score(q) < score(p) ? q : p));
   return { left: best.x, top: best.y };

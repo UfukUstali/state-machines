@@ -130,6 +130,32 @@ await open("");
   }
 }
 
+// 5. Two states pinned: hovering a third opens it without the pinned ones' words blanking and wiping back in.
+await open("?s=creatingCampaign,contentSet");
+{
+  await page.evaluate(() => {
+    window.__clips = [];
+    const tick = () => {
+      for (const body of document.querySelectorAll(".mv-state.picked .mv-state-body")) window.__clips.push(getComputedStyle(body).clipPath);
+      requestAnimationFrame(tick);
+    };
+    tick();
+  });
+  const [queued] = await centres(".mv-state", "^Queued");
+  await page.mouse.move(queued.x, queued.y, { steps: 5 });
+  await page.waitForTimeout(700);
+  const clipped = (await page.evaluate(() => window.__clips)).filter((clip) => clip !== "none" && !/^inset\(0(px)?( 0(px)?)*\)$/.test(clip));
+  if (clipped.length) problems.push(`opening Queued beside two pinned states, the pinned ones' words were clipped in ${clipped.length} frames (${clipped[0]})`);
+}
+
+// 6. Clicking a pill while states are pinned keeps them pinned.
+{
+  const [pill] = await centres(".mv-label-pill", "^Sending$");
+  await page.mouse.click(pill.x, pill.y);
+  await page.waitForTimeout(400);
+  if (!page.url().includes("creatingCampaign") || !page.url().includes("contentSet")) problems.push(`clicking the Sending pill unpinned states (url ${page.url()})`);
+}
+
 await browser.close();
 if (problems.length) {
   console.error(`Hover check failed:\n- ${problems.join("\n- ")}`);
