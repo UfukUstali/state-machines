@@ -384,7 +384,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   }, [row, token, trail.length, lay, manifest]);
 
   const hovered = peek && manifest.states.some((state) => state.kind === peek) ? peek : undefined;
-  // The states whose arrows in and out are drawn: every pinned one, and the one under the pointer. Open, a
+  // The states whose ways out are drawn: every pinned one, and the one under the pointer. Open, a
   // state says what it is, so its lit arrows are explained (unexplained, Mike read them as noise).
   const focused = new Set([...pins, ...(hovered ? [hovered] : [])]);
   // The one a hub's names stack beside: the hovered state, else the last pinned.
@@ -405,7 +405,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     if (!row && edge.spine) role = "spine";
     const door = doors.filter((item) => item.edge === edge);
     if (door.length) role = door.every((item) => item.shut) ? "shut" : "door";
-    if (focused.has(edge.to) && !edge.stay) role = "in";
+    // Only a focused state's ways out light up, not its ways in: Mike wants to see where it can go (20 Nov).
     if (focused.has(edge.from) && !(edge.from === token && doorEdges.has(edge.id))) role = "out";
     if (routeEdges.has(edge.id)) role = "route";
     // A hovered arrow is lit. One of the focused state's keeps its colour (and its name where it is), drawn bolder.
@@ -595,7 +595,8 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   if (!laidList.length) restScale.current = { width, room, scale, held: scale };
   else if (rest && rest.width === width && rest.room === room) scale = rest.held = Math.min(rest.held, fitWidth);
 
-  const neighbours = new Set(lay.edges.filter((edge) => focused.has(edge.from) || focused.has(edge.to)).flatMap((edge) => [edge.from, edge.to]));
+  // The states a focused state can go to stay clear; the ones that lead into it fade with the rest.
+  const neighbours = new Set(lay.edges.filter((edge) => focused.has(edge.from)).map((edge) => edge.to));
   const leadsTo = new Set(doors.filter((door) => !door.shut && door.to).map((door) => door.to!));
   const formDoor = doors.find((door) => door.key === form);
   const refusedDoor = doors.find((door) => door.key === refusal?.event);
@@ -1769,10 +1770,7 @@ export function Legend({ row, send }: { row?: boolean; send?: boolean }) {
         <Section label="Colours">
           <ul>
             <li>
-              <Swatch tone="in" /> Into the hovered state
-            </li>
-            <li>
-              <Swatch tone="out" /> Out of it
+              <Swatch tone="out" /> Where the hovered or pinned state can go
             </li>
             {row && (
               <>
