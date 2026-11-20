@@ -1328,9 +1328,9 @@ describe("descriptions", () => {
     const { manifest } = light;
     expect(manifest.description).toBe("A hallway light that switches itself off.");
     expect(manifest.states).toEqual([
-      { kind: "off", description: "Dark, until someone switches it on.", data: [], final: false, timers: [] },
+      { kind: "off", description: "Dark, until someone switches it on.", data: [], fields: [], final: false, timers: [] },
       {
-        ...{ kind: "on", description: "Lit; it goes off by itself after an hour.", data: [], final: false },
+        ...{ kind: "on", description: "Lit; it goes off by itself after an hour.", data: [], fields: [], final: false },
         timers: [{ event: "DIM", after: 3_600_000, description: "An hour has passed since it came on." }],
       },
     ]);

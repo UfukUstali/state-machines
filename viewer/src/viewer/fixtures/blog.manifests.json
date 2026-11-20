@@ -23,6 +23,33 @@
       "at": "sendAt",
       "description": "It's time to send: the send action starts."
      }
+    ],
+    "fields": [
+     {
+      "name": "sendAt",
+      "type": "number",
+      "optional": false
+     },
+     {
+      "name": "liveChecks",
+      "type": "number",
+      "optional": false
+     },
+     {
+      "name": "skipLiveCheck",
+      "type": "boolean",
+      "optional": false
+     },
+     {
+      "name": "allowEarlierEmail",
+      "type": "boolean",
+      "optional": false
+     },
+     {
+      "name": "mailchimpCampaignId",
+      "type": "string",
+      "optional": true
+     }
     ]
    },
    {
@@ -41,6 +68,28 @@
       "after": 3600000,
       "description": "An hour has passed checking the post is live: the action that runs it crashed or timed out."
      }
+    ],
+    "fields": [
+     {
+      "name": "liveChecks",
+      "type": "number",
+      "optional": false
+     },
+     {
+      "name": "skipLiveCheck",
+      "type": "boolean",
+      "optional": false
+     },
+     {
+      "name": "allowEarlierEmail",
+      "type": "boolean",
+      "optional": false
+     },
+     {
+      "name": "mailchimpCampaignId",
+      "type": "string",
+      "optional": true
+     }
     ]
    },
    {
@@ -55,6 +104,13 @@
       "event": "STUCK",
       "after": 3600000,
       "description": "An hour has passed creating the Mailchimp campaign: the action that runs it crashed or timed out."
+     }
+    ],
+    "fields": [
+     {
+      "name": "mailchimpCampaignId",
+      "type": "string",
+      "optional": true
      }
     ]
    },
@@ -71,6 +127,13 @@
       "after": 3600000,
       "description": "An hour has passed with the campaign ready to send: the action that runs it crashed or timed out."
      }
+    ],
+    "fields": [
+     {
+      "name": "mailchimpCampaignId",
+      "type": "string",
+      "optional": false
+     }
     ]
    },
    {
@@ -85,6 +148,13 @@
       "event": "STUCK",
       "after": 3600000,
       "description": "An hour has passed since the send was asked for, with no answer: the action that runs it crashed or timed out."
+     }
+    ],
+    "fields": [
+     {
+      "name": "mailchimpCampaignId",
+      "type": "string",
+      "optional": false
      }
     ]
    },
@@ -102,6 +172,18 @@
       "after": 3600000,
       "description": "An hour has passed and Mailchimp couldn't be asked."
      }
+    ],
+    "fields": [
+     {
+      "name": "mailchimpCampaignId",
+      "type": "string",
+      "optional": false
+     },
+     {
+      "name": "error",
+      "type": "string",
+      "optional": false
+     }
     ]
    },
    {
@@ -112,7 +194,19 @@
      "mailchimpCampaignId?"
     ],
     "final": true,
-    "timers": []
+    "timers": [],
+    "fields": [
+     {
+      "name": "sentAt",
+      "type": "number",
+      "optional": false
+     },
+     {
+      "name": "mailchimpCampaignId",
+      "type": "string",
+      "optional": true
+     }
+    ]
    },
    {
     "kind": "failed",
@@ -122,7 +216,19 @@
      "mailchimpCampaignId?"
     ],
     "final": false,
-    "timers": []
+    "timers": [],
+    "fields": [
+     {
+      "name": "error",
+      "type": "string",
+      "optional": false
+     },
+     {
+      "name": "mailchimpCampaignId",
+      "type": "string",
+      "optional": true
+     }
+    ]
    },
    {
     "kind": "skipped",
@@ -131,7 +237,14 @@
      "reason"
     ],
     "final": false,
-    "timers": []
+    "timers": [],
+    "fields": [
+     {
+      "name": "reason",
+      "type": "string",
+      "optional": false
+     }
+    ]
    },
    {
     "kind": "cancelled",
@@ -141,7 +254,19 @@
      "mailchimpCampaignId?"
     ],
     "final": false,
-    "timers": []
+    "timers": [],
+    "fields": [
+     {
+      "name": "reason",
+      "type": "string",
+      "optional": false
+     },
+     {
+      "name": "mailchimpCampaignId",
+      "type": "string",
+      "optional": true
+     }
+    ]
    },
    {
     "kind": "alreadyEmailed",
@@ -151,7 +276,19 @@
      "earlierSlug"
     ],
     "final": false,
-    "timers": []
+    "timers": [],
+    "fields": [
+     {
+      "name": "earlierCampaignId",
+      "type": "Id<\"postEmailCampaigns\">",
+      "optional": false
+     },
+     {
+      "name": "earlierSlug",
+      "type": "string",
+      "optional": false
+     }
+    ]
    }
   ],
   "events": [

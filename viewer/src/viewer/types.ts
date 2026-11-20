@@ -11,7 +11,7 @@ export type Manifest = {
   table: string;
   field: string;
   history: boolean;
-  states: { kind: string; description?: string; data: string[]; final: boolean; timers: { event: string; after?: number; at?: string; description?: string }[] }[];
+  states: { kind: string; description?: string; data: string[]; fields?: { name: string; type: string; optional: boolean }[]; final: boolean; timers: { event: string; after?: number; at?: string; description?: string }[] }[];
   events: { type: string; from: string; fields: string[] }[];
   callers: Record<string, string>;
   guards: Record<string, string>;

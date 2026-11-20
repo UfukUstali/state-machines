@@ -978,12 +978,25 @@ function StateCard({ manifest, all, kind, route, about, only }: { manifest: Mani
           })}
         </p>
       )}
-      {!only && state.data.length > 0 && (
-        // The data a row carries while it's in this state, read off the schema: a `?` field is optional.
-        <p className="mv-card-line holds">
-          <span className="mv-card-key">Its data</span>
-          <span>{state.data.map((field) => (field.endsWith("?") ? `${human(field.slice(0, -1))} (optional)` : human(field))).join(", ")}</span>
-        </p>
+      {!only && state.fields && state.fields.length > 0 && (
+        // The fields a row has while it's in this state: its part of the schema, as names and types, as
+        // the code writes them. (Mike found "Its data" with humanised names unclear: what is it, what type?)
+        <div className="mv-card-schema">
+          {state.fields.map((field) => (
+            <code key={field.name}>
+              {field.name}
+              {field.optional ? "?" : ""}: <span>{field.type}</span>
+            </code>
+          ))}
+        </div>
+      )}
+      {!only && !state.fields && state.data.length > 0 && (
+        // An older backend's manifest has names only.
+        <div className="mv-card-schema">
+          {state.data.map((field) => (
+            <code key={field}>{field}</code>
+          ))}
+        </div>
       )}
       {!only &&
         state.timers.map((timer) => (

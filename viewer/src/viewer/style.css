@@ -282,6 +282,10 @@
 .mv-route + .mv-card-line { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
 .mv-card-key { color: var(--muted); min-width: 0; }
 .mv-card-line.holds { align-items: baseline; white-space: normal; }
+/* A state's schema: one field a line, name and type, as the code has it. */
+.mv-card-schema { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 0; padding-top: 8px; border-top: 1px solid var(--line); }
+.mv-card-schema code { font: 12px var(--mono); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.mv-card-schema code span { color: var(--muted); }
 .mv-card-line.holds .mv-card-key { flex: none; }
 .mv-refusal { display: flex; align-items: flex-start; gap: 7px; max-width: 280px; padding: 8px 11px; text-align: left; font-size: 12px; line-height: 1.4; color: var(--ink); background: color-mix(in srgb, var(--no) 13%, var(--raised)); border: 1px solid color-mix(in srgb, var(--no) 50%, var(--line2)); border-radius: 10px; box-shadow: var(--shadow); cursor: pointer; }
 .mv-refusal .mv-icon { color: var(--no); margin-top: 2px; }

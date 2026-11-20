@@ -455,7 +455,8 @@ export type Manifest = {
   table: string;
   field: string;
   history: boolean;
-  states: { kind: string; description?: string; data: string[]; final: boolean; timers: { event: string; after?: number; at?: string; description?: string }[] }[];
+  /** `data`: the state's own fields by name (`?` when optional). `fields`: the same with each one's type, as the viewer shows it. */
+  states: { kind: string; description?: string; data: string[]; fields?: { name: string; type: string; optional: boolean }[]; final: boolean; timers: { event: string; after?: number; at?: string; description?: string }[] }[];
   events: { type: string; from: string; fields: string[] }[]; // `from`: a role, "server", or a machine. `fields`: its payload's, "name?" if optional
   callers: Record<string, string>;
   guards: Record<string, string>;
@@ -1370,6 +1371,29 @@ export type Machines<Schema extends AnySchema, Free extends StatePaths<DataModel
 // A description, carried only where the rules have one, so a manifest without them is as it was.
 const described = (rule: Described | undefined) => (rule?.description === undefined ? {} : { description: rule.description });
 
+/** A validator's type as TypeScript would write it, for the viewer's schema of a state: `string`, `Id<"posts">`, `"a" | "b"`. */
+function typeName(validator: AnyValidator): string {
+  const it = validator as AnyValidator & { kind: string; tableName?: string; element?: AnyValidator; value?: unknown };
+  switch (it.kind) {
+    case "float64":
+      return "number";
+    case "int64":
+      return "bigint";
+    case "id":
+      return `Id<"${it.tableName}">`;
+    case "literal":
+      return JSON.stringify(it.value);
+    case "array":
+      return it.element ? `${typeName(it.element)}[]` : "array";
+    case "union":
+      return (it.members ?? []).map(typeName).join(" | ");
+    case "record":
+      return "record";
+    default:
+      return it.kind; // string, boolean, bytes, null, object, any
+  }
+}
+
 function buildManifest(rules: Rules, field: string, members: Map<string, AnyValidator>): Manifest {
   return {
     name: rules.name,
@@ -1380,7 +1404,8 @@ function buildManifest(rules: Rules, field: string, members: Map<string, AnyVali
     states: [...members].map(([kind, member]) => {
       const timers = Object.entries(rules.states[kind]?.timers ?? {}).map(([event, timer]) => ({ event, ...("at" in timer ? { at: timer.at } : { after: timer.after }), ...described(timer) }));
       const data = Object.entries(member.fields!).flatMap(([key, value]) => (key === "kind" ? [] : [value.isOptional === "optional" ? `${key}?` : key]));
-      return { kind, ...described(rules.states[kind]), data, final: !rules.states[kind]?.on && !timers.length, timers };
+      const fields = Object.entries(member.fields!).flatMap(([key, value]) => (key === "kind" ? [] : [{ name: key, type: typeName(value), optional: value.isOptional === "optional" }]));
+      return { kind, ...described(rules.states[kind]), data, fields, final: !rules.states[kind]?.on && !timers.length, timers };
     }),
     events: Object.entries(rules.events).flatMap(([from, events]) =>
       Object.entries(events).map(([type, payload]) => ({ type, from, fields: Object.entries(payload).map(([key, value]) => (value.isOptional === "optional" ? `${key}?` : key)) })),
