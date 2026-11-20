@@ -108,6 +108,16 @@
 .mv-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px 16px; min-width: 0; }
 .mv-panel-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .mv-panel-head h2 { flex: 1; font-size: 14px; font-weight: 600; color: var(--ink); }
+/* A drawing's panel keeps its name and buttons in view as a tall drawing scrolls under them: stuck at the top of
+   the window (under an app's own header, --mv-top, and under the viewer's bar where it has one), on the panel's
+   colour, wide as the panel. Above the drawing's cards, so its own popovers do too. Stuck, it gets a rule under it. */
+.mv-panel:has(> .mv-diagram) > .mv-panel-head { position: sticky; top: calc(var(--mv-top, 0px) + var(--mv-bar-h, 0px)); z-index: 10; margin: -14px -16px 4px; padding: 10px 16px 8px; background: var(--panel); border-radius: 14px 14px 0 0; container-type: scroll-state; }
+.mv-bar ~ .mv-page { --mv-bar-h: 48px; }
+/* The rule is its name's ::after, placed against the header: a scroll-state query styles what's inside the container, not it. */
+.mv-panel:has(> .mv-diagram) > .mv-panel-head > h2::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; border-bottom: 1px solid var(--line); opacity: 0; transition: opacity 0.15s; pointer-events: none; }
+@container scroll-state(stuck: top) {
+  .mv-panel:has(> .mv-diagram) > .mv-panel-head > h2::after { opacity: 1; }
+}
 /* What a machine is for: one quiet sentence under its name, wrapped, never cut. */
 .mv-about { max-width: 72ch; color: var(--muted); font-size: 12.5px; line-height: 1.45; text-wrap: pretty; }
 .mv-panel > .mv-about { margin: 0 0 4px; }
