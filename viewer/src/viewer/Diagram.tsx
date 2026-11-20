@@ -1046,12 +1046,12 @@ const SvgSpinner = ({ cx, cy }: { cx: number; cy: number }) => (
 );
 
 /** How long the pointer rests on a state before it opens; less when moving on from an open one. */
-const OPEN_AFTER = 180;
-const SWITCH_AFTER = 120;
+const OPEN_AFTER = 120;
+const SWITCH_AFTER = 80;
 /** How long an open state waits after the pointer leaves it, so the pointer can cross a gap or reach its pin. */
-const CLOSE_AFTER = 260;
+const CLOSE_AFTER = 180;
 /** How long the drawing takes to make room for an open state, and to give it back. */
-const GLIDE = 230;
+const GLIDE = 130;
 const GLIDE_EASE = "cubic-bezier(0.33, 1, 0.68, 1)";
 const stillPlease = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
