@@ -533,7 +533,9 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   }, [detailed, lay, doors, k, token]); // eslint-disable-line react-hooks/exhaustive-deps
   const hoverNamed = new Set(labels.flatMap((label) => (label.key.startsWith("hub:") ? [] : [label.key.slice(label.key.indexOf(":") + 1)])));
   const restShown = resting.filter((label) => !label.edges.some((edge) => hoverNamed.has(edge.id) || named.some((item) => item.edge === edge)) && !labels.some((other) => overlap(label.rect, other.rect) > 0));
-  const allLabels = [...labels, ...restShown.map((label) => ({ ...label, role: "rest", anchor: "middle" as const }))];
+  // In a steady order: placing puts the hovered arrow's name first, and React moving a name's element to the
+  // front re-inserts it, which restarts its fade-in. Names flickered as the pointer crossed pills (20 Nov).
+  const allLabels = [...labels, ...restShown.map((label) => ({ ...label, role: "rest", anchor: "middle" as const }))].sort((p, q) => (p.key < q.key ? -1 : p.key > q.key ? 1 : 0));
 
   async function fire(event: string, payload: Record<string, unknown> = {}) {
     if (!row?.send || pending) return;
