@@ -930,13 +930,12 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
         {hover?.on === "edge" && lay.byId[hover.id] && lay.byId[hover.id].from !== "start" && !(lay.byId[hover.id].from === token && doorEdges.has(hover.id)) && (
           <Floating
             key={`edge:${hover.id}`}
-            // Beside the pill that was hovered, tied to it by a short line, so it's plain which arrow it's about
-            // (Mike, 20 Nov: it used to sit by the arrow's middle, sometimes far from its name).
+            // Beside the pill that was hovered, so it's plain which arrow it's about (Mike, 20 Nov: it used to sit
+            // by the arrow's middle, sometimes far from its name).
             anchor={toPx(hover.pill ?? allLabels.find((label) => label.key.endsWith(`:${hover.id}`))?.rect ?? around(along(lay.byId[hover.id].poly, lay.byId[hover.id].len / 2), 12, 12))}
             avoid={avoid}
             bounds={bounds}
             beside
-            tie
           >
             <TransitionCard manifest={manifest} all={all} from={lay.byId[hover.id].from} events={hover.event ? [hover.event] : lay.byId[hover.id].events} to={lay.byId[hover.id].stay ? null : lay.byId[hover.id].to} tone={hotTone} />
           </Floating>
@@ -1213,43 +1212,23 @@ const shapeOf = (d: string) => d.replace(/-?[\d.]+(e-?\d+)?/g, "#").replace(/[\s
  * pointer (a form).
  */
 /**
- * A card by what it's about. `beside`: to its right or left first, not above or below. `tie`: a short line
- * from the anchor to the card, so it's plain what the card belongs to.
+ * A card by what it's about. `beside`: to its right or left, not above or below, where it would sit on the
+ * arrow and cover the names stacked with the one hovered (Mike, 20 Nov).
  */
-function Floating({ anchor, avoid, bounds, solid, beside, tie, children }: { anchor: Rect; avoid: { rect: Rect; weight: number }[]; bounds: { w: number; h: number }; solid?: boolean; beside?: boolean; tie?: boolean; children: ReactNode }) {
+function Floating({ anchor, avoid, bounds, solid, beside, children }: { anchor: Rect; avoid: { rect: Rect; weight: number }[]; bounds: { w: number; h: number }; solid?: boolean; beside?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ left: number; top: number; w: number; h: number } | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const size = { w: el.offsetWidth, h: el.offsetHeight };
-    const next = spot(anchor, size, avoid, bounds, beside, tie ? 22 : 8);
+    const next = spot(anchor, size, avoid, bounds, beside, beside ? 14 : 8);
     if (!at || Math.abs(at.left - next.left) > 0.5 || Math.abs(at.top - next.top) > 0.5 || at.w !== size.w || at.h !== size.h) setAt({ ...next, ...size });
   });
-  // The tie runs from the anchor's nearest edge to the card's: across the gap between them.
-  const line = (() => {
-    if (!tie || !at) return null;
-    const card = { l: at.left, t: at.top, r: at.left + at.w, b: at.top + at.h };
-    const cy = (Math.max(anchor.t, card.t) + Math.min(anchor.b, card.b)) / 2;
-    const cx = (Math.max(anchor.l, card.l) + Math.min(anchor.r, card.r)) / 2;
-    const ay = (anchor.t + anchor.b) / 2;
-    const ax = (anchor.l + anchor.r) / 2;
-    if (card.l >= anchor.r) return { x1: anchor.r, y1: ay, x2: card.l, y2: Math.max(card.t + 12, Math.min(card.b - 12, cy > card.t && cy < card.b ? cy : ay)) };
-    if (card.r <= anchor.l) return { x1: anchor.l, y1: ay, x2: card.r, y2: Math.max(card.t + 12, Math.min(card.b - 12, cy > card.t && cy < card.b ? cy : ay)) };
-    if (card.t >= anchor.b) return { x1: ax, y1: anchor.b, x2: Math.max(card.l + 12, Math.min(card.r - 12, cx)), y2: card.t };
-    return { x1: ax, y1: anchor.t, x2: Math.max(card.l + 12, Math.min(card.r - 12, cx)), y2: card.b };
-  })();
   return (
-    <>
-      {line && (
-        <svg className="mv-float-tie" style={{ left: 0, top: 0 }} width={bounds.w} height={bounds.h}>
-          <line {...line} />
-        </svg>
-      )}
-      <div ref={ref} className={`mv-float ${solid ? "solid" : ""}`} style={at ? { left: at.left, top: at.top } : { left: 0, top: 0, visibility: "hidden" }}>
-        {children}
-      </div>
-    </>
+    <div ref={ref} className={`mv-float ${solid ? "solid" : ""}`} style={at ? { left: at.left, top: at.top } : { left: 0, top: 0, visibility: "hidden" }}>
+      {children}
+    </div>
   );
 }
 
@@ -1280,8 +1259,8 @@ function spot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weig
       return sum + area * weight + (area > 0 && weight >= 8 ? 3000 : 0);
     }, 0) + overlap(rect, a) * 50;
     const outside = size.w * size.h - overlap(rect, frame);
-    // Beside: right, then left, then below, then above, and close.
-    const order = beside ? [80, 120, 0, 40][side] : side * 40;
+    // Beside: right, then left; below or above only if neither side has room at all.
+    const order = beside ? [1e9, 1e9, 0, 40][side] : side * 40;
     return covered + outside * 6 + order + Math.hypot(x + size.w / 2 - (a.l + a.r) / 2, y + size.h / 2 - (a.t + a.b) / 2) * 0.5;
   };
   const best = sides.reduce((p, q) => (score(q) < score(p) ? q : p), sides[0] ?? { x: a.l, y: a.b + gap, side: 0 });
