@@ -682,7 +682,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   });
 
   return (
-    <div className="mv-diagram" ref={frame} onClick={background} onPointerMove={pointerMove} onPointerLeave={() => hoverOn.leave()}>
+    <div className={`mv-diagram ${pins.length ? "has-pins" : ""}`} ref={frame} onClick={background} onPointerMove={pointerMove} onPointerLeave={() => hoverOn.leave()}>
       {want.map((kind) => (
         <div
           key={kind}
