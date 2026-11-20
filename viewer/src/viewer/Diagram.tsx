@@ -12,7 +12,7 @@
 // arrow faintly with its event (and a shield with each guard's name), each
 // state's timer and the names of its data, and every count, zeros too. Names
 // that can't find a clear spot are left off, the longest arrows' first.
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { Info, Ring, Spinner, timerLeft, useDismiss, useNow, useRoomBelow, useWidth } from "./bits";
 
 // The most a small drawing is scaled up to fill its room: about 18px words at most.
@@ -127,6 +127,9 @@ function wrap(text: string, fs: number, width: number, max: number) {
   return { lines: kept, cut };
 }
 
+/** An opened state's body starts this far under its box's top, below its name. */
+const BODY_TOP = 32;
+
 /** Detailed: what a state says under its name, besides the token's own data: its description, its timers, then its data's names, wrapped. */
 function detailOf(state: Manifest["states"][number], kk: number, inner: number) {
   const about = state.description?.trim() ? wrap(state.description, 10.5 * kk, Math.max(inner, ABOUT_W - 26), MAX_ABOUT) : { lines: [], cut: false };
@@ -166,6 +169,37 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   const [refusal, setRefusal] = useState<{ event: string; reasons: string[] } | null>(null);
 
   const token = row?.survey.kind;
+  // The picked state: one at a time, opened in place to show its description, state and timers. Picked by
+  // the page (the URL) when it passes `onSelect`; else, off a row's page, kept here.
+  const [ownPick, setOwnPick] = useState<string | null>(null);
+  const canPick = !!onSelect || !row;
+  const pickedKind = onSelect ? (selected ?? null) : row ? null : ownPick;
+  const sel = pickedKind && manifest.states.some((state) => state.kind === pickedKind) ? pickedKind : null;
+  const pick = (kind: string | null) => {
+    if (onSelect) {
+      // The page's onSelect toggles: the picked one again lets it go.
+      if (kind ?? sel) onSelect((kind ?? sel)!);
+    } else setOwnPick(kind);
+  };
+  // Escape lets the picked state go.
+  const unpick = useRef(() => {});
+  unpick.current = () => sel && pick(null);
+  useEffect(() => {
+    if (!sel) return;
+    const key = (event: KeyboardEvent) => event.key === "Escape" && unpick.current();
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [sel]);
+  // Its body is measured as the page sets it (natural size, before `k`), so its box is as big as its words.
+  const measurer = useRef<HTMLDivElement>(null);
+  const [body, setBody] = useState<{ kind: string; w: number; h: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = measurer.current;
+    if (!sel || !el) return;
+    const size = { w: Math.ceil(el.offsetWidth), h: Math.ceil(el.offsetHeight) };
+    if (body?.kind !== sel || body.w !== size.w || body.h !== size.h) setBody({ kind: sel, ...size });
+  });
+  const opened = sel && body?.kind === sel ? body : null;
   // The token's state shows its data: the fields this state has, with this row's values.
   const data = useMemo(() => (row ? Object.entries(row.survey.state).filter(([field]) => field !== "kind") : []), [row]);
   const shown = data.slice(0, data.length > MAX_DATA ? MAX_DATA - 1 : MAX_DATA);
@@ -176,8 +210,12 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   const texts = useMemo(() => (row && token ? shown.map(([field, value]) => dataText(value, details?.ids[token]?.[field], row.ref, Date.now()).text) : []), [row, token, shown, details]);
   // Detailed: every other state's timer and data names, under its name. Its box grows to hold them.
   const inner = widthOf(manifest) - 28;
-  const detailsAt = (kk: number) => Object.fromEntries(detailed ? manifest.states.filter((state) => state.kind !== token).map((state) => [state.kind, detailOf(state, kk, inner)]) : []);
-  const grown = (kk: number): Extra => Object.fromEntries(Object.entries(detailsAt(kk)).flatMap(([kind, said]) => (said.count ? [[kind, { h: Math.ceil(said.count * DETAIL_LINE * kk) + 6, ...(said.about.length ? { w: ABOUT_W } : {}) }]] : [])));
+  const detailsAt = (kk: number) => Object.fromEntries(detailed ? manifest.states.filter((state) => state.kind !== token && state.kind !== sel).map((state) => [state.kind, detailOf(state, kk, inner)]) : []);
+  // The picked state's box holds its body, set `kk` times its natural size, under its name. Only it grows wider.
+  const grown = (kk: number): Extra => ({
+    ...Object.fromEntries(Object.entries(detailsAt(kk)).flatMap(([kind, said]) => (said.count ? [[kind, { h: Math.ceil(said.count * DETAIL_LINE * kk) + 6, ...(said.about.length ? { w: ABOUT_W } : {}) }]] : []))),
+    ...(opened && sel !== token ? { [sel!]: { h: BODY_TOP - H + Math.ceil(opened.h * kk) + 2, w: Math.ceil((opened.w * kk) / 8) * 8, alone: true } } : {}),
+  });
   // The token's description, under its name: Detailed, as for any state. Quiet, only if it fits in two lines
   // of the box its data makes; else it's in the card when the token is hovered.
   const tokenAbout = (kk: number, dataW: number) => {
@@ -197,7 +235,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   const kOf = (drawing: { width: number }) => Math.round(Math.min(1.25, 1 / (width ? Math.min(1, width / drawing.width) : 1)) * 20) / 20;
   const k = kOf(sized(kOf(layout(manifest, grown(1), path, dir))));
   const lay = sized(k);
-  const said = useMemo(() => detailsAt(k), [manifest, token, detailed, k]); // eslint-disable-line react-hooks/exhaustive-deps
+  const said = useMemo(() => detailsAt(k), [manifest, token, sel, detailed, k]); // eslint-disable-line react-hooks/exhaustive-deps
   const ownAbout = tokenAbout(k, dataWOf(k));
   // Where the token's data starts: under its description, if that's shown.
   const dataTop = ownAbout.lines.length * DETAIL_LINE * k;
@@ -254,9 +292,9 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   }, [row, token, trail.length, lay, manifest]);
 
   const hovered = hover?.on === "state" ? hover.kind : undefined;
-  // The state whose arrows in and out are drawn: only the one under the pointer. A picked state keeps its
-  // outline and filters the list, but doesn't keep its arrows lit: Mike read standing blue arrows as noise.
-  const focus = hovered;
+  // The state whose arrows in and out are drawn: the one under the pointer, else the picked one. Picked, a
+  // state is opened and says what it is, so its lit arrows are explained (unexplained, Mike read them as noise).
+  const focus = hovered ?? sel ?? undefined;
   // From the token to the hovered state: the fewest steps, as the events to send.
   const route = useMemo(() => (token && hovered && hovered !== token ? shortest(manifest, token, hovered) : []), [manifest, token, hovered]);
   const routeEdges = new Set(route.map((step) => `${step.from}>${step.to}`));
@@ -265,6 +303,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
 
   // Each arrow's part in the picture, or none: hidden.
   type Role = "faint" | "spine" | "door" | "shut" | "in" | "out" | "route" | "lit";
+  const hotEdge = hover?.on === "edge" ? hover.id : hoverDoor?.edge.id;
   const looks = lay.edges.flatMap((edge) => {
     let role: Role | undefined;
     // At rest every state is tied in: the happy path, and one faint arrow into each state off it.
@@ -275,8 +314,10 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
     if (focus && edge.to === focus && !edge.stay) role = "in";
     if (focus && edge.from === focus && !(focus === token && doorEdges.has(edge.id))) role = "out";
     if (routeEdges.has(edge.id)) role = "route";
-    if (hoverDoor?.edge === edge || (hover?.on === "edge" && hover.id === edge.id)) role = "lit";
-    return role ? [{ edge, role }] : [];
+    // A hovered arrow is lit. One of the focused state's keeps its colour (and its name where it is), drawn bolder.
+    const hot = hotEdge === edge.id;
+    if (hot && role !== "in" && role !== "out") role = "lit";
+    return role ? [{ edge, role, hot }] : [];
   });
   // An arrow is named by its events, one per line. A name several arrows share (seven states all take
   // Suspend) is written once, where they meet: by the hovered state. A name of its own sits out at the
@@ -484,14 +525,25 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   const avoid = [
     ...doors.map((door) => ({ rect: doorRect(door), weight: 8 })),
     ...(tokenBox ? [{ rect: toPx(boxRect(tokenBox)), weight: 8 }] : []),
+    ...(sel && lay.boxes[sel] ? [{ rect: toPx(boxRect(lay.boxes[sel])), weight: 8 }] : []),
     ...lay.kinds.map((kind) => ({ rect: toPx(boxRect(lay.boxes[kind])), weight: 1.5 })),
     ...allLabels.map((label) => ({ rect: toPx(label.rect), weight: label.role === "rest" ? 2 : 14 })),
     ...looks.flatMap(({ edge }) => runs(edge).map((rect) => ({ rect: toPx(rect), weight: 3 }))),
   ];
   const bounds = { w: view.width * scale, h: view.height * scale };
+  // A click on the drawing's background lets the picked state go.
+  const background = (event: MouseEvent) => {
+    if (sel && !(event.target as Element).closest(".mv-state, .mv-edge, .mv-door, .mv-float")) pick(null);
+  };
+  const selState = sel ? manifest.states.find((state) => state.kind === sel) : undefined;
 
   return (
-    <div className="mv-diagram" ref={frame}>
+    <div className="mv-diagram" ref={frame} onClick={background}>
+      {selState && (
+        <div ref={measurer} className="mv-state-body mv-measure" aria-hidden>
+          <StateSections manifest={manifest} kind={selState.kind} about whole />
+        </div>
+      )}
       {/* What floats is placed in the drawing's own pixels, so it shares this box with the drawing. Vertical, the box is centred: a tall, narrow drawing. */}
       <div className={`mv-drawing ${dir}`}>
         <svg className={`mv-map ${focus ? "focusing" : ""}`} width={view.width * scale} height={view.height * scale} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} style={{ "--k": k } as CSSProperties}>
@@ -508,8 +560,8 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
           </g>
           <circle className="mv-start" cx={lay.start.x} cy={lay.start.y} r={4} />
           <g className="mv-edges">
-            {looks.map(({ edge, role }) => (
-              <g key={edge.id} className={`mv-edge ${role}`} data-edge={edge.id} onMouseEnter={() => setHover({ on: "edge", id: edge.id })} onMouseLeave={() => setHover(null)}>
+            {looks.map(({ edge, role, hot }) => (
+              <g key={edge.id} className={`mv-edge ${role} ${hot ? "hot" : ""}`} data-edge={edge.id} onMouseEnter={() => setHover({ on: "edge", id: edge.id })} onMouseLeave={() => setHover(null)}>
                 <path className="mv-edge-hit" d={edge.d} />
                 <path className="mv-edge-line" d={edge.d} />
                 <path className="mv-edge-head" d={edge.head} />
@@ -518,24 +570,33 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
           </g>
           {lay.kinds.map((kind) => {
             const box = lay.boxes[kind];
-            const lit = kind === token || kind === focus || kind === selected || hoverDoor?.to === kind || neighbours.has(kind) || routeEdges.has(`${route.find((step) => step.to === kind)?.from}>${kind}`);
+            const lit = kind === token || kind === focus || kind === sel || hoverDoor?.to === kind || neighbours.has(kind) || routeEdges.has(`${route.find((step) => step.to === kind)?.from}>${kind}`);
             const near = !lit && leadsTo.has(kind);
             // While a state is hovered, only it, the states it connects to, and the way there from the row stay clear; the rest fade.
             const related = kind === focus || neighbours.has(kind) || kind === token || route.some((step) => step.to === kind);
+            const open = kind === sel && opened && kind !== token;
             const count = counts?.counts[kind];
             return (
               <g
                 key={kind}
-                className={`mv-state ${kind === token ? "token" : ""} ${lit ? "lit" : near ? "near" : ""} ${box.final ? "final" : ""} ${kind === selected ? "picked" : ""} ${related ? "related" : ""} ${onSelect ? "can" : ""}`}
+                className={`mv-state ${kind === token ? "token" : ""} ${lit ? "lit" : near ? "near" : ""} ${box.final ? "final" : ""} ${kind === sel ? "picked" : ""} ${open ? "open" : ""} ${related ? "related" : ""} ${canPick ? "can" : ""}`}
                 onMouseEnter={() => setHover({ on: "state", kind })}
                 onMouseLeave={() => setHover(null)}
-                onClick={() => onSelect?.(kind)}
+                onClick={() => canPick && pick(kind === sel ? null : kind)}
               >
                 <rect className="mv-state-box" x={box.x} y={box.y} width={box.w} height={box.h} rx={10} />
                 {box.final && <rect className="mv-state-inner" x={box.x + 3} y={box.y + 3} width={box.w - 6} height={box.h - 6} rx={7.5} />}
                 <text className="mv-state-name" x={box.cx} y={box.cy + 4.5}>
                   {human(kind)}
                 </text>
+                {open && (
+                  // Opened: its description, state and timers, in the box under its name, at the drawing's word size.
+                  <foreignObject className="mv-state-open" x={box.x} y={box.y + BODY_TOP} width={box.w} height={box.h - BODY_TOP}>
+                    <div className="mv-state-body" style={{ width: box.w / k, transform: `scale(${k})` }}>
+                      <StateSections manifest={manifest} kind={kind} about whole />
+                    </div>
+                  </foreignObject>
+                )}
                 {kind === token && ownAbout.lines.length > 0 && (
                   <g className="mv-detail">
                     {ownAbout.lines.map((text, index) => (
@@ -643,7 +704,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
             <TransitionCard manifest={manifest} all={all} from={lay.byId[hover.id].from} events={lay.byId[hover.id].events} to={lay.byId[hover.id].stay ? null : lay.byId[hover.id].to} />
           </Floating>
         )}
-        {hovered && (hovered !== token || ownAbout.cut) && lay.boxes[hovered] && (
+        {hovered && hovered !== sel && (hovered !== token || ownAbout.cut) && lay.boxes[hovered] && (
           // The token's own card is only for a description its box had no room for.
           <Floating key={`state:${hovered}`} anchor={toPx(boxRect(lay.boxes[hovered]))} avoid={avoid} bounds={bounds}>
             <StateCard manifest={manifest} all={all} kind={hovered} route={route} about={hovered === token ? true : !said[hovered]?.about.length || said[hovered].cut} only={hovered === token} />
@@ -959,33 +1020,51 @@ function StateCard({ manifest, all, kind, route, about, only }: { manifest: Mani
   if (!state || (only && !meaning) || (!meaning && !route.length && !state.data.length && !state.timers.length)) return null;
   return (
     <div className={`mv-card state ${meaning ? "about" : ""}`}>
+      <StateSections manifest={manifest} kind={kind} about={about} only={only}>
+        {!only && route.length > 0 && (
+          // The doors that would bring the row from where it is now to this state, in order.
+          <p className="mv-route">
+            <span className="mv-card-key">To get here</span>
+            {route.map((step, index) => {
+              const { sender, name } = senderOf(manifest, step.from, step.event);
+              const cause = sender === "link" ? causesOf(all, manifest, name, step.event)[0] : undefined;
+              const shown = cause ? senderOf(cause.machine, cause.from, cause.event).sender : sender;
+              return (
+                <span key={index} className="mv-route-step">
+                  {index > 0 && <Icon name="chevron" size={11} className="mv-route-then" />}
+                  <span className="mv-chip">
+                    <Icon name={shown} size={12} />
+                    {cause ? `${lowerFirst(human(cause.machine.name))} ${human(cause.event)}` : human(step.event)}
+                  </span>
+                </span>
+              );
+            })}
+          </p>
+        )}
+      </StateSections>
+    </div>
+  );
+}
+
+/**
+ * What a state is, in labelled sections: Description, State (the object on the row), Timer. In a hovered
+ * state's card (`children` after its description: the way there), and in the picked state's own box, which
+ * draws its object even with no fields (`whole`), so an opened box is never empty.
+ */
+function StateSections({ manifest, kind, about, only, whole, children }: { manifest: Manifest; kind: string; about?: boolean; only?: boolean; whole?: boolean; children?: ReactNode }) {
+  const state = manifest.states.find((item) => item.kind === kind);
+  if (!state) return null;
+  const meaning = about ? state.description?.trim() : undefined;
+  return (
+    <>
       {meaning && (
         <section className="mv-card-section first">
           <h4 className="mv-card-label">Description</h4>
           <p className="mv-card-about">{meaning}</p>
         </section>
       )}
-      {!only && route.length > 0 && (
-        // The doors that would bring the row from where it is now to this state, in order.
-        <p className="mv-route">
-          <span className="mv-card-key">To get here</span>
-          {route.map((step, index) => {
-            const { sender, name } = senderOf(manifest, step.from, step.event);
-            const cause = sender === "link" ? causesOf(all, manifest, name, step.event)[0] : undefined;
-            const shown = cause ? senderOf(cause.machine, cause.from, cause.event).sender : sender;
-            return (
-              <span key={index} className="mv-route-step">
-                {index > 0 && <Icon name="chevron" size={11} className="mv-route-then" />}
-                <span className="mv-chip">
-                  <Icon name={shown} size={12} />
-                  {cause ? `${lowerFirst(human(cause.machine.name))} ${human(cause.event)}` : human(step.event)}
-                </span>
-              </span>
-            );
-          })}
-        </p>
-      )}
-      {!only && (state.fields ?? state.data).length > 0 && (
+      {children}
+      {!only && (whole || (state.fields ?? state.data).length > 0) && (
         // The state as it sits on the row: an object with its kind and its own fields, names and types as the
         // code writes them. Mike picked this over labelled columns, a table, or code comments (review, 20 Nov).
         <section className="mv-card-section">
@@ -1033,7 +1112,7 @@ function StateCard({ manifest, all, kind, route, about, only }: { manifest: Mani
           })}
         </section>
       )}
-    </div>
+    </>
   );
 }
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
@@ -1128,7 +1207,10 @@ export function Legend({ row, send }: { row?: boolean; send?: boolean }) {
             {send && <li>Sending is on for this deployment: click a pill to send its event for real.</li>}
           </>
         ) : (
-          <li>Hover a state for its arrows in (blue) and out (green). Hover an arrow for its guards, effect and raw names.</li>
+          <>
+            <li>Hover a state for its arrows in (blue) and out (green). Hover an arrow for its guards, effect and raw names.</li>
+            <li>Click a state to open it: what it means, its state and its timers, with its arrows kept lit. Click it again, or press Escape, to close it.</li>
+          </>
         )}
       </ul>
     </Info>

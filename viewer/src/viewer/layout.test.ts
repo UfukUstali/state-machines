@@ -58,6 +58,21 @@ describe("layout", () => {
       }
   });
 
+  // A picked state opens wide in place: only its box grows, not every box on the happy path beside it.
+  test("a box that grows alone leaves the others in its column or lane their own width", () => {
+    const m = (blog as unknown as Manifest[]).find((item) => item.name === "postEmail")!;
+    for (const dir of ["horizontal", "vertical"] as const) {
+      const plain = layout(m, {}, undefined, dir);
+      const lay = layout(m, { contentSet: { w: 360, h: 200, alone: true } }, undefined, dir);
+      expect(lay.boxes.contentSet.w, dir).toBe(360);
+      for (const kind of lay.kinds.filter((kind) => kind !== "contentSet")) {
+        expect(lay.boxes[kind].w, `${dir} ${kind}`).toBe(plain.boxes[kind].w);
+        // Still centred where the others in its column or lane are.
+        if (dir === "vertical" && lay.boxes[kind].lane === lay.boxes.contentSet.lane) expect(lay.boxes[kind].cx).toBeCloseTo(lay.boxes.contentSet.cx);
+      }
+    }
+  });
+
   test.runIf(process.env.UPDATE_LAYOUT_BASELINE)("writes the baseline", () => {
     writeFileSync(FILE, `${JSON.stringify(now, null, 1)}\n`);
   });

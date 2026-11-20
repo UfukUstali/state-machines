@@ -229,8 +229,11 @@ function firstPlan(m: Manifest, path?: string[]) {
 export const widthOf = (m: Manifest) => Math.min(190, Math.max(100, ...m.states.map((state) => human(state.kind).length * 7.4 + 42)));
 
 const cache = new WeakMap<Manifest, Map<string, Layout>>();
-/** More room for a state's box: the token's, which shows its data under its name. */
-export type Extra = Record<string, { h?: number; w?: number }>;
+/**
+ * More room for a state's box: the token's, which shows its data under its name. `alone`: only this box
+ * is wider (a picked state, opened); the others in its column or lane keep their own width, centred in it.
+ */
+export type Extra = Record<string, { h?: number; w?: number; alone?: boolean }>;
 /** The machine's drawing. `extra`: a bigger box for a state; a wider one widens its whole column. */
 export function layout(m: Manifest, extra: Extra = {}, path?: string[], dir: Direction = "horizontal"): Layout {
   const key = JSON.stringify([extra, path, dir]);
@@ -273,18 +276,24 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
   const laneStart = (l: number): number => (l === 0 ? -laneW(0) / 2 : l > 0 ? laneStart(l - 1) + laneW(l - 1) + LANE_GAP_V : laneStart(l + 1) - LANE_GAP_V - laneW(l));
   /** Where a lane's boxes begin, across the path: what an arrow running in the gap before it keeps clear of. */
   const crossStart = (l: number) => (vertical ? laneStart(l) : laneY(l) - H / 2);
+  // A box's width across its lane (vertical) or column: the widest of the others there, unless it grows alone.
+  const own = (kind: string, room: number, group: (other: string) => boolean) =>
+    extra[kind]?.alone ? room : Math.max(w, ...kinds.filter((other) => group(other) && !extra[other]?.alone).map((other) => extra[other]?.w ?? 0));
   const boxes: Record<string, Box> = {};
   for (const kind of kinds) {
     const x = colX[col[kind]];
     if (vertical) {
       // Its own height (only the token's grows), its name at the top of its rank, so names in a rank line up.
-      const [y, bh] = [laneStart(lane[kind]), laneW(lane[kind])];
+      const room = laneW(lane[kind]);
+      const bh = own(kind, room, (other) => lane[other] === lane[kind]);
+      const y = laneStart(lane[kind]) + (room - bh) / 2;
       boxes[kind] = { kind, col: col[kind], lane: lane[kind], x, y, w: H + (extra[kind]?.h ?? 0), h: bh, cx: x + H / 2, cy: y + bh / 2, final: final.has(kind), spine: spine.includes(kind) };
       continue;
     }
     const cy = laneY(lane[kind]);
-    const bw = colW[col[kind]];
-    boxes[kind] = { kind, col: col[kind], lane: lane[kind], x, y: cy - H / 2, w: bw, h: H + (extra[kind]?.h ?? 0), cx: x + bw / 2, cy, final: final.has(kind), spine: spine.includes(kind) };
+    const bw = own(kind, colW[col[kind]], (other) => col[other] === col[kind]);
+    const bx = x + (colW[col[kind]] - bw) / 2;
+    boxes[kind] = { kind, col: col[kind], lane: lane[kind], x: bx, y: cy - H / 2, w: bw, h: H + (extra[kind]?.h ?? 0), cx: bx + bw / 2, cy, final: final.has(kind), spine: spine.includes(kind) };
   }
   const at = (c: number, l: number) => kinds.some((kind) => col[kind] === c && lane[kind] === l);
   const start: Pt = { x: -START, y: vertical ? 0 : laneY(0) };
@@ -503,7 +512,7 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
         const toward = Math.sign(lower.col - upper.col) || 1;
         // An arrow back up runs a little inside one going down, so the two don't share a line.
         const inside = down ? 0 : 7;
-        const gx = (toward > 0 ? colX[upper.col] + colW[upper.col] + gap / 2 : upper.x - gap / 2) - toward * inside;
+        const gx = (toward > 0 ? colX[upper.col] + colW[upper.col] + gap / 2 : colX[upper.col] - gap / 2) - toward * inside;
         const below = Math.max(...Object.values(boxes).filter((box) => box.lane === upper.lane).map((box) => box.y + box.h)) + CHANNEL + inside;
         pts = [pu, { x: pu.x, y: below }, { x: gx, y: below }, { x: gx, y }, { x: pl.x, y }, pl];
       }
