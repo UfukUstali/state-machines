@@ -55,8 +55,9 @@ export type DiagramProps = {
   /** The happy path, if the app's config names one. */
   path?: string[];
   counts?: Counts | null;
-  selected?: string | null;
-  onSelect?: (kind: string) => void;
+  /** The pinned states, kept open, any number. A page that keeps them (in its URL) passes both; else they're kept here. */
+  pinned?: string[];
+  onPin?: (kinds: string[]) => void;
   row?: RowOnDiagram;
 };
 
@@ -211,7 +212,7 @@ function detailOf(state: Manifest["states"][number], kk: number, inner: number) 
   return { about: about.lines, cut: about.cut, timer, lines, count: about.lines.length + lines.length + (timer ? 1 : 0) };
 }
 
-export function Diagram({ manifest, all, details, path, counts, selected, onSelect, row }: DiagramProps) {
+export function Diagram({ manifest, all, details, path, counts, pinned, onPin, row }: DiagramProps) {
   const { settings } = useSettings();
   const detailed = settings.detail === "detailed";
   const dir = settings.direction;
@@ -223,55 +224,58 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   const [refusal, setRefusal] = useState<{ event: string; reasons: string[] } | null>(null);
 
   const token = row?.survey.kind;
-  // The pinned state: one at a time, kept open in place to show its description, state and timers. Pinned by
-  // the page (the URL) when it passes `onSelect`; else kept here.
-  const [ownPick, setOwnPick] = useState<string | null>(null);
-  const pickedKind = onSelect ? (selected ?? null) : ownPick;
-  const sel = pickedKind && pickedKind !== token && manifest.states.some((state) => state.kind === pickedKind) ? pickedKind : null;
-  const pick = (kind: string | null) => {
-    if (onSelect) {
-      // The page's onSelect toggles: the picked one again lets it go.
-      if (kind ?? sel) onSelect((kind ?? sel)!);
-    } else setOwnPick(kind);
-  };
-  // The state under the pointer, once it has rested there (`OPEN_AFTER`): opened in place, as a pinned one is.
-  // Pinned, another state isn't opened (it would shove the pinned one about): its arrows are lit, as a preview.
+  // The pinned states, as many as you like, each kept open in place to show its description, state and
+  // timers. Kept by the page (the URL) when it passes `onPin`; else kept here. Never the token's state.
+  const isState = (kind: string) => kind !== token && manifest.states.some((state) => state.kind === kind);
+  const [ownPins, setOwnPins] = useState<string[]>([]);
+  const pins = (onPin ? (pinned ?? []) : ownPins).filter((kind, index, list) => isState(kind) && list.indexOf(kind) === index);
+  const setPins = (kinds: string[]) => (onPin ? onPin(kinds) : setOwnPins(kinds));
+  const pinnedSet = new Set(pins);
+  // The state under the pointer, once it has rested there (`OPEN_AFTER`): opened in place, as a pinned one is,
+  // the pinned ones staying open beside it. It closes when the pointer leaves; they don't.
   const [peek, setPeek] = useState<string | null>(null);
   const hoverOn = useHoverIntent(peek, setPeek);
-  // Escape lets the pinned state go, and the hovered one close.
-  const unpick = useRef(() => {});
-  unpick.current = () => {
+  // Escape lets every pinned state go, and the hovered one close.
+  const unpinAll = useRef(() => {});
+  unpinAll.current = () => {
     hoverOn.reset();
     setPeek(null);
-    if (sel) pick(null);
+    if (pins.length) setPins([]);
   };
+  const anyOpen = pins.length > 0 || !!peek;
   useEffect(() => {
-    if (!sel && !peek) return;
-    const key = (event: KeyboardEvent) => event.key === "Escape" && unpick.current();
+    if (!anyOpen) return;
+    const key = (event: KeyboardEvent) => event.key === "Escape" && unpinAll.current();
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  }, [sel, peek]);
-  // The open state: the pinned one, else the hovered one. Never the token's, whose box holds its row's data.
-  const peeked = peek && peek !== token && manifest.states.some((state) => state.kind === peek) ? peek : null;
-  const want = sel ?? peeked;
-  // Its body is measured as the page sets it (natural size, before `k`), so its box is as big as its words.
-  // Sizes are kept by state, so going back to one doesn't measure it twice.
-  const measurer = useRef<HTMLDivElement>(null);
+  }, [anyOpen]);
+  // The open states: the pinned ones, and the hovered one. In the drawing's order, so a key of them is stable.
+  const peeked = peek && isState(peek) ? peek : null;
+  const want = manifest.states.map((state) => state.kind).filter((kind) => pinnedSet.has(kind) || kind === peeked);
+  // Each one's body is measured as the page sets it (natural size, before `k`), so its box is as big as its
+  // words. Sizes are kept by state, so going back to one doesn't measure it twice.
+  const measurers = useRef(new Map<string, HTMLDivElement>());
   const bodyKey = `${manifest.name}:${token ?? ""}`;
   const [bodies, setBodies] = useState<{ key: string; sizes: Record<string, { w: number; h: number }> }>({ key: bodyKey, sizes: {} });
   const sizes = bodies.key === bodyKey ? bodies.sizes : {};
   useLayoutEffect(() => {
-    const el = measurer.current;
-    if (!want || !el) return;
-    const size = { w: Math.ceil(el.offsetWidth), h: Math.ceil(el.offsetHeight) };
-    const had = sizes[want];
-    if (!had || had.w !== size.w || had.h !== size.h) setBodies({ key: bodyKey, sizes: { ...sizes, [want]: size } });
+    let next: typeof sizes | null = null;
+    for (const kind of want) {
+      const el = measurers.current.get(kind);
+      if (!el) continue;
+      const size = { w: Math.ceil(el.offsetWidth), h: Math.ceil(el.offsetHeight) };
+      const had = sizes[kind];
+      if (!had || had.w !== size.w || had.h !== size.h) (next ??= { ...sizes })[kind] = size;
+    }
+    if (next) setBodies({ key: bodyKey, sizes: next });
   });
-  // The state laid out open. One not measured yet keeps the last one open for the moment it's measured in
-  // (before the page is painted), so the drawing doesn't close and reopen on its way from one to the next.
-  const lastLaid = useRef<string | null>(null);
-  const laid = want ? (sizes[want] ? want : lastLaid.current && sizes[lastLaid.current] ? lastLaid.current : null) : null;
-  const opened = laid ? { kind: laid, ...sizes[laid] } : null;
+  // The states laid out open. While one is still to be measured, the last ones stay open for the moment it's
+  // measured in (before the page is painted), so the drawing doesn't close and reopen on its way.
+  const lastLaid = useRef<string[]>([]);
+  const laidList = want.every((kind) => sizes[kind]) ? want : lastLaid.current.filter((kind) => sizes[kind]);
+  const laidSet = new Set(laidList);
+  const laidKey = laidList.join(",");
+  const opened = laidList.map((kind) => ({ kind, ...sizes[kind] }));
   // The token's state shows its data: the fields this state has, with this row's values.
   const data = useMemo(() => (row ? Object.entries(row.survey.state).filter(([field]) => field !== "kind") : []), [row]);
   const shown = data.slice(0, data.length > MAX_DATA ? MAX_DATA - 1 : MAX_DATA);
@@ -282,12 +286,12 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   const texts = useMemo(() => (row && token ? shown.map(([field, value]) => dataText(value, details?.ids[token]?.[field], row.ref, Date.now()).text) : []), [row, token, shown, details]);
   // Detailed: every other state's timer and data names, under its name. Its box grows to hold them.
   const inner = widthOf(manifest) - 28;
-  const detailsAt = (kk: number, open = laid) => Object.fromEntries(detailed ? manifest.states.filter((state) => state.kind !== token && state.kind !== open).map((state) => [state.kind, detailOf(state, kk, inner)]) : []);
-  // The open state's box holds its body, set `kk` times its natural size, under its name. Only it grows wider.
+  const detailsAt = (kk: number, open = laidSet) => Object.fromEntries(detailed ? manifest.states.filter((state) => state.kind !== token && !open.has(state.kind)).map((state) => [state.kind, detailOf(state, kk, inner)]) : []);
+  // An open state's box holds its body, set `kk` times its natural size, under its name. Only it grows wider.
   // `rest`: as if none were open, for the word size, which mustn't change as states open and close.
   const grown = (kk: number, rest = false): Extra => ({
-    ...Object.fromEntries(Object.entries(detailsAt(kk, rest ? null : laid)).flatMap(([kind, said]) => (said.count ? [[kind, { h: Math.ceil(said.count * DETAIL_LINE * kk) + 6, ...(said.about.length ? { w: ABOUT_W } : {}) }]] : []))),
-    ...(opened && !rest ? { [opened.kind]: { h: BODY_TOP - H + Math.ceil(opened.h * kk) + 2, w: Math.ceil((opened.w * kk) / 8) * 8, alone: true } } : {}),
+    ...Object.fromEntries(Object.entries(detailsAt(kk, rest ? new Set() : laidSet)).flatMap(([kind, said]) => (said.count ? [[kind, { h: Math.ceil(said.count * DETAIL_LINE * kk) + 6, ...(said.about.length ? { w: ABOUT_W } : {}) }]] : []))),
+    ...(rest ? {} : Object.fromEntries(opened.map((open) => [open.kind, { h: BODY_TOP - H + Math.ceil(open.h * kk) + 2, w: Math.ceil((open.w * kk) / 8) * 8, alone: true }]))),
   });
   // The token's description, under its name: Detailed, as for any state. Quiet, only if it fits in two lines
   // of the box its data makes; else it's in the card when the token is hovered.
@@ -309,7 +313,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   // The word size is the closed drawing's: opening a state moves the others aside, it doesn't zoom them.
   const k = kOf(sized(kOf(layout(manifest, grown(1, true), path, dir)), true));
   const lay = sized(k);
-  const said = useMemo(() => detailsAt(k), [manifest, token, laid, detailed, k]); // eslint-disable-line react-hooks/exhaustive-deps
+  const said = useMemo(() => detailsAt(k), [manifest, token, laidKey, detailed, k]); // eslint-disable-line react-hooks/exhaustive-deps
   const ownAbout = tokenAbout(k, dataWOf(k));
   // Where the token's data starts: under its description, if that's shown.
   const dataTop = ownAbout.lines.length * DETAIL_LINE * k;
@@ -366,9 +370,11 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   }, [row, token, trail.length, lay, manifest]);
 
   const hovered = peek && manifest.states.some((state) => state.kind === peek) ? peek : undefined;
-  // The state whose arrows in and out are drawn: the one under the pointer, else the pinned one. Open, a
+  // The states whose arrows in and out are drawn: every pinned one, and the one under the pointer. Open, a
   // state says what it is, so its lit arrows are explained (unexplained, Mike read them as noise).
-  const focus = hovered ?? sel ?? undefined;
+  const focused = new Set([...pins, ...(hovered ? [hovered] : [])]);
+  // The one a hub's names stack beside: the hovered state, else the last pinned.
+  const focus = hovered ?? pins[pins.length - 1];
   // From the token to the hovered state: the fewest steps, as the events to send.
   const route = useMemo(() => (token && hovered && hovered !== token ? shortest(manifest, token, hovered) : []), [manifest, token, hovered]);
   const routeEdges = new Set(route.map((step) => `${step.from}>${step.to}`));
@@ -385,15 +391,15 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
     if (!row && edge.spine) role = "spine";
     const door = doors.filter((item) => item.edge === edge);
     if (door.length) role = door.every((item) => item.shut) ? "shut" : "door";
-    if (focus && edge.to === focus && !edge.stay) role = "in";
-    if (focus && edge.from === focus && !(focus === token && doorEdges.has(edge.id))) role = "out";
+    if (focused.has(edge.to) && !edge.stay) role = "in";
+    if (focused.has(edge.from) && !(edge.from === token && doorEdges.has(edge.id))) role = "out";
     if (routeEdges.has(edge.id)) role = "route";
     // A hovered arrow is lit. One of the focused state's keeps its colour (and its name where it is), drawn bolder.
     const hot = hotEdge === edge.id;
     if (hot && role !== "in" && role !== "out") role = "lit";
     return role ? [{ edge, role, hot }] : [];
   });
-  // A hovered arrow's card says where it goes in the arrow's own colour: green out of the focused state, blue into it.
+  // A hovered arrow's card says where it goes in the arrow's own colour: green out of a focused state, blue into one.
   const hotRole = looks.find((look) => look.hot)?.role;
   const hotTone = hotRole === "in" || hotRole === "out" ? hotRole : undefined;
   // An arrow is named by its events, one per line. A name several arrows share (seven states all take
@@ -429,6 +435,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
       else groups.push({ role, lines, edges: [edge] });
     }
     const size = (lines: string[]) => ({ w: Math.max(...lines.map((text) => lineWidth(text, fs))) + 10, h: lines.length * line + 4 });
+    // Names that belong to the hub's state, the one they'd stack beside.
     const touches = (group: { edges: Edge[] }) => !!focus && group.edges.some((edge) => edge.from === focus || edge.to === focus);
     let placed: Rect[] = [];
     let out: { key: string; role: string; lines: string[]; at: Pt; anchor: "middle" | "start" | "end"; rect: Rect }[] = [];
@@ -499,7 +506,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
       onLines(touches);
     }
     return out;
-  }, [looks.map(({ edge, role }) => `${role}:${edge.id}`).join(","), lay, doors, k, focus, detailed]);
+  }, [looks.map(({ edge, role }) => `${role}:${edge.id}`).join(","), lay, doors, k, focus, [...focused].join(","), detailed]);
 
   // Detailed: a name on every other arrow, at rest. Worked out once, not on every hover, so they hold still:
   // the shortest arrows' first, each on its own arrow where it covers no box, door or other name and crosses at
@@ -590,10 +597,10 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   const restScale = useRef<{ width: number; room: number; scale: number; held: number } | null>(null);
   let scale = width ? (grow > 1 ? grow : Math.min(1, fitWidth)) : 1;
   const rest = restScale.current;
-  if (!laid) restScale.current = { width, room, scale, held: scale };
+  if (!laidList.length) restScale.current = { width, room, scale, held: scale };
   else if (rest && rest.width === width && rest.room === room) scale = rest.held = Math.min(rest.held, fitWidth);
 
-  const neighbours = new Set(focus ? lay.edges.filter((edge) => edge.from === focus || edge.to === focus).flatMap((edge) => [edge.from, edge.to]) : []);
+  const neighbours = new Set(lay.edges.filter((edge) => focused.has(edge.from) || focused.has(edge.to)).flatMap((edge) => [edge.from, edge.to]));
   const leadsTo = new Set(doors.filter((door) => !door.shut && door.to).map((door) => door.to!));
   const formDoor = doors.find((door) => door.key === form);
   const refusedDoor = doors.find((door) => door.key === refusal?.event);
@@ -604,21 +611,22 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   const avoid = [
     ...doors.map((door) => ({ rect: doorRect(door), weight: 8 })),
     ...(tokenBox ? [{ rect: toPx(boxRect(tokenBox)), weight: 8 }] : []),
-    ...(laid && lay.boxes[laid] ? [{ rect: toPx(boxRect(lay.boxes[laid])), weight: 8 }] : []),
+    ...laidList.flatMap((kind) => (lay.boxes[kind] ? [{ rect: toPx(boxRect(lay.boxes[kind])), weight: 8 }] : [])),
     ...lay.kinds.map((kind) => ({ rect: toPx(boxRect(lay.boxes[kind])), weight: 1.5 })),
     ...allLabels.map((label) => ({ rect: toPx(label.rect), weight: label.role === "rest" ? 2 : 14 })),
     ...looks.flatMap(({ edge }) => runs(edge).map((rect) => ({ rect: toPx(rect), weight: 3 }))),
   ];
   const bounds = { w: view.width * scale, h: view.height * scale };
-  // A click on the drawing's background lets the pinned state go.
+  // A click on the drawing's background lets every pinned state go.
   const background = (event: MouseEvent) => {
-    if (sel && !(event.target as Element).closest(".mv-state, .mv-edge, .mv-door, .mv-float")) pick(null);
+    if (pins.length && !(event.target as Element).closest(".mv-state, .mv-edge, .mv-door, .mv-float")) setPins([]);
   };
-  // A click on a state (or its pin) pins it, at once; on the pinned one, lets it go (it stays open while hovered).
+  // A click on a state (or its pin) pins it, at once, beside any others; on a pinned one, lets it go (it stays
+  // open while hovered).
   const toggle = (kind: string) => {
     if (kind === token) return;
     hoverOn.settle(kind);
-    pick(kind === sel ? null : kind);
+    setPins(pinnedSet.has(kind) ? pins.filter((other) => other !== kind) : [...pins, kind]);
   };
   // Where the pointer really is: a state's box (an open one's whole box, pin and all), or one of the open
   // state's arrows, which keep it open so its arrows' cards can be read.
@@ -641,32 +649,32 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   const rootRef = useRef<SVGGElement>(null);
   const ghostRef = useRef<SVGGElement>(null);
   const shape = `${manifest.name}|${dir}|${detailed}|${k}|${token ?? ""}`;
-  const snap = useRef<{ shape: string; laid: string | null; left: number; top: number; vx: number; vy: number; scale: number; height: number; edges: Map<string, { d: string; head: string; role: string }>; painted: boolean } | null>(null);
+  const snap = useRef<{ shape: string; laid: string; left: number; top: number; vx: number; vy: number; scale: number; height: number; edges: Map<string, { d: string; head: string; role: string }>; painted: boolean } | null>(null);
   const [glideOn, setGlideOn] = useState(false);
-  // The state closing as the drawing glides: its words stay for the glide, clipped to its shrinking box, fading.
-  const [leaving, setLeaving] = useState<string | null>(null);
+  // The states closing as the drawing glides: their words stay for the glide, clipped to their shrinking boxes, fading.
+  const [leaving, setLeaving] = useState<string[]>([]);
   const glideTimer = useRef(0);
-  const gliding = glideOn || (!!snap.current?.painted && snap.current.shape === shape && snap.current.laid !== laid && !stillPlease());
+  const gliding = glideOn || (!!snap.current?.painted && snap.current.shape === shape && snap.current.laid !== laidKey && !stillPlease());
   useEffect(() => () => clearTimeout(glideTimer.current), []);
   useLayoutEffect(() => {
-    // Mid-measure: the next render, a moment from now, has the state to open.
-    if (want && laid !== want) return;
+    // Mid-measure: the next render, a moment from now, has the states to open.
+    if (laidKey !== want.join(",")) return;
     const [svg, root, ghosts, base] = [svgRef.current, rootRef.current, ghostRef.current, frame.current];
     if (!svg || !root || !ghosts || !base) return;
     const at = svg.getBoundingClientRect();
     const origin = base.getBoundingClientRect();
-    const now = { shape, laid, left: at.left - origin.left, top: at.top - origin.top, vx: view.x, vy: view.y, scale, height: view.height * scale, edges: new Map(looks.map(({ edge, role }) => [edge.id, { d: edge.d, head: edge.head, role }])), painted: false };
+    const now = { shape, laid: laidKey, left: at.left - origin.left, top: at.top - origin.top, vx: view.x, vy: view.y, scale, height: view.height * scale, edges: new Map(looks.map(({ edge, role }) => [edge.id, { d: edge.d, head: edge.head, role }])), painted: false };
     const was = snap.current;
     snap.current = now;
-    lastLaid.current = laid;
+    lastLaid.current = laidList;
     setTimeout(() => (now.painted = true), 0);
-    if (!was?.painted || was.shape !== shape || was.laid === laid || stillPlease()) return;
+    if (!was?.painted || was.shape !== shape || was.laid === laidKey || stillPlease()) return;
     setGlideOn(true);
-    setLeaving(was.laid);
+    setLeaving(was.laid ? was.laid.split(",").filter((kind) => !laidSet.has(kind)) : []);
     clearTimeout(glideTimer.current);
     glideTimer.current = window.setTimeout(() => {
       setGlideOn(false);
-      setLeaving(null);
+      setLeaving([]);
     }, GLIDE + 120);
     // The whole drawing, from where it was on the page (mid-glide, where it is now) back to its place.
     const m = matrixOf(root);
@@ -697,16 +705,24 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
 
   return (
     <div className="mv-diagram" ref={frame} onClick={background} onPointerMove={pointerMove} onPointerLeave={() => hoverOn.leave()}>
-      {want && (
-        <div ref={measurer} className="mv-state-body mv-measure" aria-hidden>
-          <StateSections manifest={manifest} kind={want} about whole>
-            <RouteSection manifest={manifest} all={all} route={routeTo(want)} />
+      {want.map((kind) => (
+        <div
+          key={kind}
+          ref={(el) => {
+            if (el) measurers.current.set(kind, el);
+            else measurers.current.delete(kind);
+          }}
+          className="mv-state-body mv-measure"
+          aria-hidden
+        >
+          <StateSections manifest={manifest} kind={kind} about whole>
+            <RouteSection manifest={manifest} all={all} route={routeTo(kind)} />
           </StateSections>
         </div>
-      )}
+      ))}
       {/* What floats is placed in the drawing's own pixels, so it shares this box with the drawing. Vertical, the box is centred: a tall, narrow drawing. */}
       <div className={`mv-drawing ${dir} ${gliding ? "gliding" : ""}`} style={{ height: view.height * scale }}>
-        <svg ref={svgRef} className={`mv-map ${focus ? "focusing" : ""} ${gliding ? "gliding" : ""}`} width={view.width * scale} height={view.height * scale} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} style={{ "--k": k } as CSSProperties}>
+        <svg ref={svgRef} className={`mv-map ${focused.size ? "focusing" : ""} ${gliding ? "gliding" : ""}`} width={view.width * scale} height={view.height * scale} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} style={{ "--k": k } as CSSProperties}>
           <g ref={rootRef}>
           {/* History under everything: the arrows this row took, warm. */}
           <g className="mv-trails">
@@ -736,17 +752,17 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
             // Everything in a state is drawn from its own top left, so the state moves as one piece; what
             // sits by its middle or its right side moves with those as the box grows.
             const own: Box = { ...box, x: 0, y: 0, cx: box.w / 2, cy: H / 2 };
-            const lit = kind === token || kind === focus || kind === sel || hoverDoor?.to === kind || neighbours.has(kind) || routeEdges.has(`${route.find((step) => step.to === kind)?.from}>${kind}`);
+            const lit = kind === token || focused.has(kind) || hoverDoor?.to === kind || neighbours.has(kind) || routeEdges.has(`${route.find((step) => step.to === kind)?.from}>${kind}`);
             const near = !lit && leadsTo.has(kind);
-            // While a state is hovered, only it, the states it connects to, and the way there from the row stay clear; the rest fade.
-            const related = kind === focus || neighbours.has(kind) || kind === token || route.some((step) => step.to === kind);
-            const open = kind === laid;
+            // While states are pinned or hovered, only they, the states they connect to, and the way there from the row stay clear; the rest fade.
+            const related = focused.has(kind) || neighbours.has(kind) || kind === token || route.some((step) => step.to === kind);
+            const open = laidSet.has(kind);
             const count = counts?.counts[kind];
             return (
               <g
                 key={kind}
                 data-kind={kind}
-                className={`mv-state ${kind === token ? "token" : "can"} ${lit ? "lit" : near ? "near" : ""} ${box.final ? "final" : ""} ${kind === sel ? "picked" : ""} ${open ? "open" : ""} ${related ? "related" : ""}`}
+                className={`mv-state ${kind === token ? "token" : "can"} ${lit ? "lit" : near ? "near" : ""} ${box.final ? "final" : ""} ${pinnedSet.has(kind) ? "picked" : ""} ${open ? "open" : ""} ${related ? "related" : ""}`}
                 style={moveTo(box.x, box.y)}
                 onClick={() => toggle(kind)}
               >
@@ -768,10 +784,10 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
                         </StateSections>
                       </div>
                     </foreignObject>
-                    <Pin x={box.w - 24 - (H - 24) / 2} on={kind === sel} toggle={() => toggle(kind)} />
+                    <Pin x={box.w - 24 - (H - 24) / 2} on={pinnedSet.has(kind)} toggle={() => toggle(kind)} />
                   </>
                 )}
-                {kind === leaving && !open && sizes[kind] && (
+                {leaving.includes(kind) && !open && sizes[kind] && (
                   <foreignObject className="mv-state-open" x={0} y={BODY_TOP} width={Math.ceil((sizes[kind].w * k) / 8) * 8} height={Math.ceil(sizes[kind].h * k) + 2} aria-hidden>
                     <div className="mv-state-body leaving" style={{ width: Math.ceil((sizes[kind].w * k) / 8) * 8 / k, transform: `scale(${k})`, "--reveal-w": `${box.w / k}px` } as CSSProperties}>
                       <StateSections manifest={manifest} kind={kind} about whole>
@@ -1114,9 +1130,13 @@ function useHoverIntent(peek: string | null, setPeek: (kind: string | null) => v
   };
 }
 
-/** An open state's pin, top right: click it (or the state) to keep the state open, again to let it close. */
+/**
+ * An open state's pin, top right: click it (or the state) to keep the state open, again to let it close. Off,
+ * it's an outline leaning over, quiet, the usual "can pin" look; pinned, it stands up, fills and darkens, so
+ * which states are kept reads at a glance (Mike, 20 Nov: "it should rotate around").
+ */
 function Pin({ x, on, toggle }: { x: number; on: boolean; toggle: () => void }) {
-  const label = on ? "Kept open: click to let it close" : "Keep open";
+  const label = on ? "Unpin" : "Keep open";
   return (
     <g
       className={`mv-pin ${on ? "on" : ""}`}
@@ -1133,7 +1153,9 @@ function Pin({ x, on, toggle }: { x: number; on: boolean; toggle: () => void }) 
     >
       <title>{label}</title>
       <rect className="mv-pin-hit" width={24} height={24} rx={6} />
-      <Icon name="pin" x={5} y={5} size={14} />
+      <g className="mv-pin-glyph">
+        <Icon name="pin" x={5} y={5} size={14} />
+      </g>
     </g>
   );
 }

@@ -11,7 +11,7 @@
 //
 // Three pages, by the URL's hash, so each can be linked to:
 //   #/                      the entity types, each with its machines and a count on every state
-//   #/t/<table>?s=<m>.<k>   one type: its machines large, and the rows in a state
+//   #/t/<table>?s=<m>.<k>,<m>.<k>   one type: its machines large, and the rows in the pinned states
 //   #/r/<table>/<id>        one row: its token, its doors, its history, its parent and children
 //
 // Inside an app's own page (`@convex-dev/state-machines/viewer`, with `viewer.css` imported once):
@@ -39,10 +39,16 @@ import "./style.css";
 
 export type { ViewerConfig, ViewerFunctions, ViewerProps } from "./types";
 
-type Route = { page: "home" } | { page: "type"; table: string; state?: { machine: string; kind: string } } | { page: "row"; table: string; id: string };
+/** A state on a type's page: pinned on its drawing, and what its row list shows. */
+type Pin = { machine: string; kind: string };
+type Route = { page: "home" } | { page: "type"; table: string; pins: Pin[] } | { page: "row"; table: string; id: string };
 const link = {
   home: "#/",
-  type: (table: string, state?: { machine: string; kind: string }) => `#/t/${encodeURIComponent(table)}${state ? `?s=${encodeURIComponent(`${state.machine}.${state.kind}`)}` : ""}`,
+  // Its pinned states, any number, in the order they were pinned: `?s=postEmail.sent,postEmail.failed`.
+  type: (table: string, pins: Pin | Pin[] = []) => {
+    const list = Array.isArray(pins) ? pins : [pins];
+    return `#/t/${encodeURIComponent(table)}${list.length ? `?s=${list.map((pin) => encodeURIComponent(`${pin.machine}.${pin.kind}`)).join(",")}` : ""}`;
+  },
   row: (table: string, id: string) => `#/r/${encodeURIComponent(table)}/${encodeURIComponent(id)}`,
 };
 function parse(hash: string): Route {
@@ -56,9 +62,15 @@ function parse(hash: string): Route {
   }
   if (parts[0] === "r" && parts[1] && parts[2]) return { page: "row", table: parts[1], id: parts[2] };
   if (parts[0] === "t" && parts[1]) {
-    const picked = new URLSearchParams(query).get("s");
-    const dot = picked?.indexOf(".") ?? -1;
-    return { page: "type", table: parts[1], state: picked && dot > 0 ? { machine: picked.slice(0, dot), kind: picked.slice(dot + 1) } : undefined };
+    // One `s` of comma-separated states, or several `s`s; an old link's single `?s=` is one of these.
+    const pins = new URLSearchParams(query)
+      .getAll("s")
+      .flatMap((each) => each.split(","))
+      .flatMap((each) => {
+        const dot = each.indexOf(".");
+        return dot > 0 ? [{ machine: each.slice(0, dot), kind: each.slice(dot + 1) }] : [];
+      });
+    return { page: "type", table: parts[1], pins: pins.filter((pin, index) => pins.findIndex((other) => other.machine === pin.machine && other.kind === pin.kind) === index) };
   }
   return { page: "home" };
 }
@@ -116,10 +128,9 @@ function Pages({ functions, config }: Omit<ViewerProps, "client">) {
   // Sending needs both: the backend says this caller may, and the page was given the functions.
   const ctx: Ctx = { overview, functions, config, canSend: overview.send && !!functions.send };
   if (route.page === "type" && overview.tables.some((table) => table.table === route.table)) {
-    // A stale link (a machine or state that's since been renamed) shows the type, not a query that throws.
-    const picked = route.state;
-    const known = picked && overview.machines.some((m) => m.name === picked.machine && m.table === route.table && m.states.some((state) => state.kind === picked.kind));
-    return <TypePage ctx={ctx} table={route.table} picked={known ? picked : undefined} />;
+    // A stale link (a machine or state that's since been renamed) drops that state, not a query that throws.
+    const known = route.pins.filter((pin) => overview.machines.some((m) => m.name === pin.machine && m.table === route.table && m.states.some((state) => state.kind === pin.kind)));
+    return <TypePage ctx={ctx} table={route.table} pins={known} />;
   }
   if (route.page === "row" && overview.tables.some((table) => table.table === route.table)) return <RowPage ctx={ctx} table={route.table} id={route.id} />;
   return <Home ctx={ctx} />;
@@ -386,7 +397,7 @@ function crumbsTo(ctx: Ctx, table: string): { label: string; href?: string }[] {
   return [...above, { label: typeName(table, ctx.config), href: link.type(table) }];
 }
 
-function TypePage({ ctx, table, picked }: { ctx: Ctx; table: string; picked?: { machine: string; kind: string } }) {
+function TypePage({ ctx, table, pins }: { ctx: Ctx; table: string; pins: Pin[] }) {
   const info = ctx.overview.tables.find((item) => item.table === table)!;
   const children = ctx.overview.tables.filter((other) => other.parent?.table === table);
   const crumbs = crumbsTo(ctx, table);
@@ -405,15 +416,15 @@ function TypePage({ ctx, table, picked }: { ctx: Ctx; table: string; picked?: { 
       </Bar>
       <Split
         main={info.machines.map((name) => (
-          <TypeMachine key={name} ctx={ctx} table={info} machine={name} picked={picked?.machine === name ? picked.kind : null} />
+          <TypeMachine key={name} ctx={ctx} table={info} machine={name} pins={pins} />
         ))}
-        side={<RowList ctx={ctx} table={info} picked={picked} />}
+        side={<RowList ctx={ctx} table={info} pins={pins} />}
       />
     </>
   );
 }
 
-function TypeMachine({ ctx, table, machine, picked }: { ctx: Ctx; table: TableInfo; machine: string; picked: string | null }) {
+function TypeMachine({ ctx, table, machine, pins }: { ctx: Ctx; table: TableInfo; machine: string; pins: Pin[] }) {
   const manifest = ctx.overview.machines.find((item) => item.name === machine)!;
   const counts = useQuery(ctx.functions.counts, { machine }) as Counts | null | undefined;
   return (
@@ -430,50 +441,70 @@ function TypeMachine({ ctx, table, machine, picked }: { ctx: Ctx; table: TableIn
         details={ctx.overview.details[machine]}
         path={pathOf(ctx.config, machine)}
         counts={counts}
-        selected={picked}
-        // Picking the picked state again lets it go.
-        onSelect={(kind) => (window.location.hash = link.type(table.table, picked === kind ? undefined : { machine, kind }))}
+        pinned={pins.filter((pin) => pin.machine === machine).map((pin) => pin.kind)}
+        // This machine's pins, beside any another machine on the type has.
+        onPin={(kinds) => (window.location.hash = link.type(table.table, [...pins.filter((pin) => pin.machine !== machine), ...kinds.map((kind) => ({ machine, kind }))]))}
       />
     </section>
   );
 }
 
-/** The rows in the picked state, or with none picked the type's newest rows. */
-function RowList({ ctx, table, picked }: { ctx: Ctx; table: TableInfo; picked?: { machine: string; kind: string } }) {
+/**
+ * The rows in the pinned states, or with none pinned the type's newest rows. Several pinned: one `rows` query
+ * per state, merged newest first, so the backend's query stays the one-state one it is (and an app's older
+ * backend still answers).
+ */
+function RowList({ ctx, table, pins }: { ctx: Ctx; table: TableInfo; pins: Pin[] }) {
   const [limit, setLimit] = useState(25);
-  const key = `${table.table}:${picked?.machine}:${picked?.kind}`;
+  const key = `${table.table}:${pins.map((pin) => `${pin.machine}.${pin.kind}`).join(",")}`;
   useEffect(() => setLimit(25), [key]);
-  const found = useQuery(ctx.functions.rows, { table: table.table, ...(picked ?? {}), limit }) as Rows | null | undefined;
+  const asks = pins.length ? pins : [undefined];
+  const lists = useQueries(useMemo(() => Object.fromEntries(asks.map((pin, index) => [String(index), { query: ctx.functions.rows, args: { table: table.table, ...(pin ?? {}), limit } }])), [key, limit, ctx.functions.rows])); // eslint-disable-line react-hooks/exhaustive-deps
+  const answers = asks.map((_, index) => lists[String(index)] as Rows | null | undefined | Error);
+  // Each row with the machine whose pinned state it was found in, for the state it shows.
+  const found = answers.some((answer) => answer === undefined) ? undefined : answers.some((answer) => answer === null) ? null : merge(answers as Rows[], asks.map((pin) => pin?.machine ?? table.machines[0]), limit);
   // While the next page loads, the last one stays.
-  const [last, setLast] = useState<{ key: string; rows: Rows } | null>(null);
+  const [last, setLast] = useState<{ key: string; rows: Merged } | null>(null);
   useEffect(() => {
     if (found) setLast({ key, rows: found });
-  }, [found, key]);
+  }, [found?.rows.map(({ row }) => row.id).join(","), key]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = found ?? (last?.key === key ? last.rows : undefined);
-  const machine = picked?.machine ?? table.machines[0];
-  const manifest = ctx.overview.machines.find((item) => item.name === machine);
-  const name = namer(ctx, useRows(ctx, (rows?.rows ?? []).flatMap((row) => borrowsFrom(ctx, row))));
-  // How many: in the picked state, or in all of them. The same numbers as on the drawing.
-  const counts = useQuery(ctx.functions.counts, { machine }) as Counts | null | undefined;
-  const count = counts ? (picked ? (counts.counts[picked.kind] ?? 0) : total(counts)) : undefined;
-  const capped = !!counts?.capped && (picked ? (count ?? 0) >= counts.limit : true);
-  const finalOf = (kind: string) => !!manifest?.states.find((item) => item.kind === kind)?.final;
-  // The rows behind the drawing: all of them, or with a state picked on it, the ones in it. The state is
-  // drawn as its box is (picked, as it is on the drawing), so the two read as one.
+  const machines = [...new Set(pins.length ? pins.map((pin) => pin.machine) : [table.machines[0]])];
+  const manifestOf = (machine: string) => ctx.overview.machines.find((item) => item.name === machine);
+  const manifest = manifestOf(machines[0]);
+  const name = namer(ctx, useRows(ctx, (rows?.rows ?? []).flatMap(({ row }) => borrowsFrom(ctx, row))));
+  // How many: in the pinned states, or in all of them. The same numbers as on the drawing.
+  const countsBy = useQueries(useMemo(() => Object.fromEntries(machines.map((machine) => [machine, { query: ctx.functions.counts, args: { machine } }])), [machines.join(","), ctx.functions.counts])); // eslint-disable-line react-hooks/exhaustive-deps
+  const counted = machines.map((machine) => countsBy[machine] as Counts | null | undefined | Error);
+  const ready = counted.every((counts): counts is Counts => !!counts && !(counts instanceof Error));
+  const count = !ready ? undefined : pins.length ? pins.reduce((sum, pin) => sum + ((countsBy[pin.machine] as Counts).counts[pin.kind] ?? 0), 0) : total(counted[0] as Counts);
+  const capped = ready && (pins.length ? pins.some((pin) => { const counts = countsBy[pin.machine] as Counts; return counts.capped && (counts.counts[pin.kind] ?? 0) >= counts.limit; }) : (counted[0] as Counts).capped); // prettier-ignore
+  const finalOf = (machine: string, kind: string) => !!manifestOf(machine)?.states.find((item) => item.kind === kind)?.final;
+  // The rows behind the drawing: all of them, or with states pinned on it, the ones in them. Each state is
+  // drawn as its box is (pinned, as it is on the drawing), so the two read as one. With one pinned, every row
+  // is in it; with none or several, each row says which state it's in.
+  const marked = pins.length !== 1;
+  // A query that failed fails the page as one useQuery would (after the hooks, which mustn't be skipped).
+  const failed = answers.find((answer) => answer instanceof Error);
+  if (failed) throw failed;
   return (
     <aside className="mv-side">
       <header className="mv-side-head">
         <h2>
           {typeName(table.table, ctx.config)}
-          {picked && (
-            <>
-              <span className="mv-side-in">in</span>
-              <StateMark kind={picked.kind} final={finalOf(picked.kind)} picked />
-            </>
-          )}
-          {count !== undefined && <span className="mv-total">{`${count}${capped && count > 0 ? "+" : ""}`}</span>}
+          {pins.length > 0 && <span className="mv-side-in">in</span>}
+          {pins.slice(0, -1).map((pin) => (
+            <StateMark key={`${pin.machine}.${pin.kind}`} kind={pin.kind} final={finalOf(pin.machine, pin.kind)} picked />
+          ))}
+          {/* The last state and the count wrap together, so a narrow panel never leaves the number on a line of its own. */}
+          <span className="mv-side-last">
+            {pins.slice(-1).map((pin) => (
+              <StateMark key={`${pin.machine}.${pin.kind}`} kind={pin.kind} final={finalOf(pin.machine, pin.kind)} picked />
+            ))}
+            {count !== undefined && <span className="mv-total">{`${count}${capped && count > 0 ? "+" : ""}`}</span>}
+          </span>
         </h2>
-        {picked && (
+        {pins.length > 0 && (
           <a className="mv-iconbtn" href={link.type(table.table)} aria-label="Show every state" title="Show every state">
             <Icon name="cross" size={13} />
           </a>
@@ -485,15 +516,15 @@ function RowList({ ctx, table, picked }: { ctx: Ctx; table: TableInfo; picked?: 
         </div>
       ) : (
         <ul className="mv-rows">
-          {rows.rows.map((row) => {
+          {rows.rows.map(({ row, machine }) => {
             const state = row.states[machine];
             return (
               <li key={row.id}>
                 <a href={link.row(row.table, row.id)}>
                   <span className="mv-row-name">{name(row)}</span>
-                  {!picked && state && <StateMark kind={state.kind} final={finalOf(state.kind)} />}
+                  {marked && state && <StateMark kind={state.kind} final={finalOf(machine, state.kind)} />}
                   {state?.timers.map((timer) => (
-                    <Countdown key={timer.event} timer={timer} total={manifest?.states.find((item) => item.kind === state.kind)?.timers.find((item) => item.event === timer.event)?.after} since={state.since} />
+                    <Countdown key={timer.event} timer={timer} total={manifestOf(machine)?.states.find((item) => item.kind === state.kind)?.timers.find((item) => item.event === timer.event)?.after} since={state.since} />
                   ))}
                   <InState at={state?.since} kind={state?.kind} />
                   <Icon name="chevron" size={11} className="mv-row-go" />
@@ -521,6 +552,17 @@ function RowList({ ctx, table, picked }: { ctx: Ctx; table: TableInfo; picked?: 
       )}
     </aside>
   );
+}
+
+type Merged = { rows: { row: RowSummary; machine: string }[]; more: boolean; capped: boolean };
+/** Several states' rows as one list: newest first, each once, cut to `limit`; more if any had more or the cut left some out. */
+function merge(lists: Rows[], machines: string[], limit: number): Merged {
+  const seen = new Set<string>();
+  const all = lists
+    .flatMap((list, index) => list.rows.map((row) => ({ row, machine: machines[index] })))
+    .sort((p, q) => q.row.createdAt - p.row.createdAt)
+    .filter(({ row }) => !seen.has(row.id) && !!seen.add(row.id));
+  return { rows: all.slice(0, limit), more: all.length > limit || lists.some((list) => list.more), capped: lists.some((list) => list.capped) };
 }
 
 /** A state, drawn small the way its box is on the drawing: a rounded box, double-bordered if it's final. */

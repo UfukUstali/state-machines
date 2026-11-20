@@ -5,7 +5,7 @@
 //
 //   http://localhost:5191/            the example, live
 //   http://localhost:5191/#/static/kyc   rules only, no backend: a big machine from the coordination example
-//   http://localhost:5191/#/fixture/postEmail?s=sent   a fixture's machine (src/viewer/fixtures), a state picked by clicking it
+//   http://localhost:5191/#/fixture/postEmail?s=sent,failed   a fixture's machine (src/viewer/fixtures), the states pinned by clicking them
 import { ConvexReactClient } from "convex/react";
 import { anyApi } from "convex/server";
 import { StrictMode, useEffect, useState } from "react";
@@ -30,8 +30,8 @@ function App() {
   }, []);
   // #/static shows every machine in the saved manifests, #/static/<name> one of them.
   const fixed = hash.match(/^#\/static(?:\/(\w+))?/);
-  // #/fixture/<name>?s=<kind>: a fixture's machine as a type's page draws it, picking a state as that does.
-  const fixture = hash.match(/^#\/fixture\/(\w+)(?:\?s=(\w+))?/);
+  // #/fixture/<name>?s=<kind>,<kind>: a fixture's machine as a type's page draws it, pinning states as that does.
+  const fixture = hash.match(/^#\/fixture\/(\w+)(?:\?s=([\w,]+))?/);
   const manifest = fixture && (blog as unknown as Manifest[]).find((item) => item.name === fixture[1]);
   if (fixture && manifest)
     return (
@@ -43,7 +43,7 @@ function App() {
               <Legend />
               <SettingsMenu />
             </header>
-            <Diagram manifest={manifest} all={[manifest]} selected={fixture[2] ?? null} onSelect={(kind) => (window.location.hash = `#/fixture/${manifest.name}${fixture[2] === kind ? "" : `?s=${kind}`}`)} />
+            <Diagram manifest={manifest} all={[manifest]} pinned={fixture[2]?.split(",") ?? []} onPin={(kinds) => (window.location.hash = `#/fixture/${manifest.name}${kinds.length ? `?s=${kinds.join(",")}` : ""}`)} />
           </section>
         </div>
       </WithSettings>
