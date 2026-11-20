@@ -93,7 +93,11 @@ type Rect = { l: number; t: number; r: number; b: number };
 const overlap = (p: Rect, q: Rect) => Math.max(0, Math.min(p.r, q.r) - Math.max(p.l, q.l)) * Math.max(0, Math.min(p.b, q.b) - Math.max(p.t, q.t));
 const around = (at: Pt, w: number, h: number): Rect => ({ l: at.x - w / 2, t: at.y - h / 2, r: at.x + w / 2, b: at.y + h / 2 });
 const boxRect = (box: Box, pad = 0): Rect => ({ l: box.x - pad, t: box.y - pad, r: box.x + box.w + pad, b: box.y + box.h + pad });
-const LABEL_LINE = 13;
+// An arrow's names are pills, one an event, so two events on one arrow read as two things (Mike picked
+// this over a dot between them or icons, 20 Nov). A line is a pill and the gap under it.
+const PILL_H = 18;
+const PILL_PAD = 8;
+const LABEL_LINE = PILL_H + 4;
 /** An arrow as thin rectangles, one per run: what a name or a card shouldn't sit on. */
 const runs = (edge: Edge, pad = 2): Rect[] => edge.poly.slice(1).map((p, i) => ({ l: Math.min(p.x, edge.poly[i].x) - pad, t: Math.min(p.y, edge.poly[i].y) - pad, r: Math.max(p.x, edge.poly[i].x) + pad, b: Math.max(p.y, edge.poly[i].y) + pad }));
 /** How far a name keeps from an arrow's bend (its corner is rounded 12 out from the turn), and from its ends. */
@@ -433,7 +437,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
       if (same) same.edges.push(edge);
       else groups.push({ role, lines, edges: [edge] });
     }
-    const size = (lines: string[]) => ({ w: Math.max(...lines.map((text) => lineWidth(text, fs))) + 10, h: lines.length * line + 4 });
+    const size = (lines: string[]) => ({ w: Math.max(...lines.map((text) => lineWidth(text, fs))) + 2 * PILL_PAD * k + 4, h: lines.length * line + 2 });
     // Names that belong to the hub's state, the one they'd stack beside.
     const touches = (group: { edges: Edge[] }) => !!focus && group.edges.some((edge) => edge.from === focus || edge.to === focus);
     const placed: Rect[] = [];
@@ -504,7 +508,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     const placed: Rect[] = [];
     const out: { key: string; edges: Edge[]; lines: string[]; at: Pt; rect: Rect }[] = [];
     for (const group of groups) {
-      const w = Math.max(...group.lines.map((text) => lineWidth(text, fs))) + 10;
+      const w = Math.max(...group.lines.map((text) => lineWidth(text, fs))) + 2 * PILL_PAD * k + 4;
       const h = group.lines.length * line + 4;
       const edge = group.edges[0];
       let candidates: Pt[];
@@ -804,21 +808,23 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
                   if (!text.startsWith(GUARD))
                     return (
                       (() => {
-                        // On an arrow several events take (Failed, Stuck), each name can be hovered for that event's card alone.
+                        // On an arrow several events take (Failed, Stuck), each pill can be hovered for that event's card alone.
                         const edge = lay.byId[key.slice(key.indexOf(":") + 1)];
                         const event = edge && edge.events.length > 1 ? edge.events.find((item) => human(item) === text) : undefined;
+                        const w = lineWidth(text, 11.5 * k) + 2 * PILL_PAD * k;
+                        const left = anchor === "middle" ? -w / 2 : anchor === "start" ? 0 : -w;
                         return (
-                          <text
+                          <g
                             key={index}
-                            className={`mv-label ${role} ${event ? "pick" : ""} ${event && hover?.on === "edge" && hover.event === event ? "picked" : ""}`}
-                            x={0}
-                            y={y}
-                            style={{ textAnchor: anchor }}
+                            className={`mv-label-pill ${role} ${event ? "pick" : ""} ${event && hover?.on === "edge" && hover.event === event ? "picked" : ""}`}
                             onMouseEnter={event ? () => setHover({ on: "edge", id: edge.id, event }) : undefined}
                             onMouseLeave={event ? () => setHover(null) : undefined}
                           >
-                            {text}
-                          </text>
+                            <rect x={left} y={y - 4 * k - (PILL_H * k) / 2} width={w} height={PILL_H * k} rx={(PILL_H * k) / 2} />
+                            <text className={`mv-label ${role}`} x={left + w / 2} y={y} style={{ textAnchor: "middle" }}>
+                              {text}
+                            </text>
+                          </g>
                         );
                       })()
                     );

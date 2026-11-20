@@ -332,8 +332,13 @@
 .mv-card-section:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 /* An arrow several events take: what the card's blocks are, and its names hoverable one by one. */
 .mv-card.transition > .mv-card-many { margin: 0 0 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
-.mv-label.pick { pointer-events: all; cursor: default; }
-.mv-label.pick.picked { text-decoration: underline; text-underline-offset: 2px; }
+.mv-label-pill rect { fill: var(--panel); stroke: var(--line2); stroke-width: 1; }
+.mv-label-pill.in rect { stroke: color-mix(in srgb, var(--in) 45%, var(--panel)); }
+.mv-label-pill.out rect { stroke: color-mix(in srgb, var(--out) 45%, var(--panel)); }
+.mv-label-pill.pick { pointer-events: all; cursor: default; }
+.mv-label-pill.pick.picked rect { stroke-width: 1.6; }
+.mv-label-pill.pick.in.picked rect { stroke: var(--in); }
+.mv-label-pill.pick.out.picked rect { stroke: var(--out); }
 .mv-card-label { margin: 0 0 5px; font-size: 11px; font-weight: 500; color: var(--muted); }
 /* What it means, in the rules' own words: plain prose. */
 .mv-card .mv-card-about, .mv-state-body .mv-card-about { margin: 0; color: var(--ink); font-size: 12.5px; line-height: 1.45; white-space: normal; }
