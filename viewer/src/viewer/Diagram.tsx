@@ -533,9 +533,13 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   }, [detailed, lay, doors, k, token]); // eslint-disable-line react-hooks/exhaustive-deps
   const hoverNamed = new Set(labels.flatMap((label) => (label.key.startsWith("hub:") ? [] : [label.key.slice(label.key.indexOf(":") + 1)])));
   const restShown = resting.filter((label) => !label.edges.some((edge) => hoverNamed.has(edge.id) || named.some((item) => item.edge === edge)) && !labels.some((other) => overlap(label.rect, other.rect) > 0));
+  // A name's element is known by its arrow, not its role: hovering a pill makes its arrow "lit", and a key
+  // that changed with the role swapped the pill's element out from under the pointer, which fired leave, then
+  // enter, over and over (the flicker in Mike's third recording, 20 Nov).
+  const steady = (key: string) => (key.startsWith("rest") ? key : `name:${key.slice(key.indexOf(":") + 1)}`);
   // In a steady order: placing puts the hovered arrow's name first, and React moving a name's element to the
   // front re-inserts it, which restarts its fade-in. Names flickered as the pointer crossed pills (20 Nov).
-  const allLabels = [...labels, ...restShown.map((label) => ({ ...label, role: "rest", anchor: "middle" as const }))].sort((p, q) => (p.key < q.key ? -1 : p.key > q.key ? 1 : 0));
+  const allLabels = [...labels, ...restShown.map((label) => ({ ...label, role: "rest", anchor: "middle" as const }))].sort((p, q) => (steady(p.key) < steady(q.key) ? -1 : steady(p.key) > steady(q.key) ? 1 : 0));
 
   async function fire(event: string, payload: Record<string, unknown> = {}) {
     if (!row?.send || pending) return;
@@ -836,7 +840,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
             {allLabels.map(({ key, lines, rect }) => lines.length > 1 && <rect key={`bg:${key}`} className="mv-label-bg mv-move" style={moveTo(rect.l, rect.t)} width={rect.r - rect.l} height={rect.b - rect.t} rx={4} />)}
             {allLabels.map(({ key, role, at, lines, anchor }) => (
               // Drawn from its own middle, so it glides along with its arrow.
-              <g key={key} className={`mv-label-lines ${role} mv-move`} style={moveTo(at.x, at.y)}>
+              <g key={steady(key)} className={`mv-label-lines ${role} mv-move`} style={moveTo(at.x, at.y)}>
                 {lines.map((text, index) => {
                   const y = 4 - ((lines.length - 1) * LABEL_LINE * k) / 2 + index * LABEL_LINE * k;
                   if (!text.startsWith(GUARD))
