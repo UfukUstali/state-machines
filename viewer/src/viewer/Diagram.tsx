@@ -442,6 +442,14 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     const cost = (rect: Rect, own: Edge[] = []) =>
       [...blocks, ...placed, ...looks.filter(({ edge }) => !own.includes(edge)).flatMap(({ edge }) => runs(edge))].reduce((sum, other) => sum + overlap(rect, other), 0);
 
+    // Several states focused (pinned, or pinned and hovered): no hub column, which stacked one state's names in a
+    // tall pile once the others' open boxes crowded its arrows (Content set + Failed, 20 Nov). Each name goes on its
+    // own arrow, and one with no spot off every box, door and other name is left off (the hovered arrow's first,
+    // so it's always named): fewer names, never a pile. Its card still names it when the arrow is hovered.
+    const several = focused.size > 1;
+    const sure = (group: (typeof groups)[number]) => group.role === "lit" || group.edges.some((edge) => edge.id === hotEdge);
+    if (several) groups.sort((p, q) => Number(sure(q)) - Number(sure(p)));
+    const solid = (rect: Rect) => [...blocks, ...placed].every((other) => overlap(rect, other) === 0);
     // Each name on its own arrow, off every box, door, other name and other arrow. Returns whether a name by the hovered state had nowhere clear to go.
     const onLines = (skip: (group: (typeof groups)[number]) => boolean) => {
       let crowded = false;
@@ -464,7 +472,8 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
         }
         const clear = candidates.find((at) => cost(around(at, w, h), group.edges) === 0);
         if (!clear && touches(group)) crowded = true;
-        const best = clear ?? candidates.reduce((p, q) => (cost(around(q, w, h), group.edges) < cost(around(p, w, h), group.edges) ? q : p));
+        const best = clear ?? (several ? candidates.find((at) => solid(around(at, w, h))) : undefined) ?? candidates.reduce((p, q) => (cost(around(q, w, h), group.edges) < cost(around(p, w, h), group.edges) ? q : p));
+        if (several && !clear && !sure(group) && !solid(around(best, w, h))) continue;
         placed.push(around(best, w, h));
         out.push({ key: `${group.role}:${edge.id}`, role: group.role, lines: group.lines, at: best, anchor: "middle", rect: around(best, w, h) });
       }
@@ -472,7 +481,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     };
     const crowded = onLines(() => false);
     // A hub whose names collide along its arrows: they go in a column beside it instead, and the rest stay on their arrows.
-    if (crowded && focus && lay.boxes[focus] && groups.filter(touches).length > HUB) {
+    if (crowded && !several && focus && lay.boxes[focus] && groups.filter(touches).length > HUB) {
       [placed, out] = [[], []];
       // In first, then out, then what keeps it where it is. Where it crosses least: beside the state, else under or over it.
       const order = (role: string) => (role === "in" ? 0 : 1);
@@ -506,7 +515,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
       onLines(touches);
     }
     return out;
-  }, [looks.map(({ edge, role }) => `${role}:${edge.id}`).join(","), lay, doors, k, focus, [...focused].join(","), detailed]);
+  }, [looks.map(({ edge, role }) => `${role}:${edge.id}`).join(","), lay, doors, k, focus, [...focused].join(","), hotEdge, detailed]);
 
   // Detailed: a name on every other arrow, at rest. Worked out once, not on every hover, so they hold still:
   // the shortest arrows' first, each on its own arrow where it covers no box, door or other name and crosses at
