@@ -254,8 +254,9 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   }, [row, token, trail.length, lay, manifest]);
 
   const hovered = hover?.on === "state" ? hover.kind : undefined;
-  // The state whose arrows in and out are drawn: the one under the pointer, or else the one picked.
-  const focus = hovered ?? (hover ? undefined : (selected ?? undefined));
+  // The state whose arrows in and out are drawn: only the one under the pointer. A picked state keeps its
+  // outline and filters the list, but doesn't keep its arrows lit: Mike read standing blue arrows as noise.
+  const focus = hovered;
   // From the token to the hovered state: the fewest steps, as the events to send.
   const route = useMemo(() => (token && hovered && hovered !== token ? shortest(manifest, token, hovered) : []), [manifest, token, hovered]);
   const routeEdges = new Set(route.map((step) => `${step.from}>${step.to}`));
