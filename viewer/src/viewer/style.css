@@ -164,6 +164,11 @@
 .mv-map { display: block; overflow: visible; user-select: none; }
 .mv-start { fill: var(--faint); }
 
+/* Hovering a state: everything not tied to it fades almost away, so its arrows in and out stand alone. */
+.mv-state, .mv-edge, .mv-label-lines, .mv-trail { transition: opacity 0.2s; }
+.mv-map.focusing .mv-state:not(.related) { opacity: 0.2; }
+.mv-map.focusing .mv-edge:not(.in):not(.out):not(.route):not(.lit) { opacity: 0.06; }
+.mv-map.focusing .mv-label-lines:not(.in):not(.out):not(.route):not(.lit) { opacity: 0.06; }
 .mv-state-box { fill: var(--panel); stroke: var(--line); stroke-width: 1; transition: stroke 0.25s, fill 0.25s; }
 .mv-state-inner { fill: none; stroke: var(--line); stroke-width: 1; transition: stroke 0.25s; pointer-events: none; }
 .mv-state-name { font: 500 calc(13px * var(--k, 1)) var(--sans); fill: var(--faint); text-anchor: middle; transition: fill 0.25s; pointer-events: none; }

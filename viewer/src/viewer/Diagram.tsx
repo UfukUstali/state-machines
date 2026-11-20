@@ -494,7 +494,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
     <div className="mv-diagram" ref={frame}>
       {/* What floats is placed in the drawing's own pixels, so it shares this box with the drawing. Vertical, the box is centred: a tall, narrow drawing. */}
       <div className={`mv-drawing ${dir}`}>
-        <svg className="mv-map" width={view.width * scale} height={view.height * scale} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} style={{ "--k": k } as CSSProperties}>
+        <svg className={`mv-map ${focus ? "focusing" : ""}`} width={view.width * scale} height={view.height * scale} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} style={{ "--k": k } as CSSProperties}>
           {/* History under everything: the arrows this row took, warm. */}
           <g className="mv-trails">
             {before.map((edge) => (
@@ -520,11 +520,13 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
             const box = lay.boxes[kind];
             const lit = kind === token || kind === focus || kind === selected || hoverDoor?.to === kind || neighbours.has(kind) || routeEdges.has(`${route.find((step) => step.to === kind)?.from}>${kind}`);
             const near = !lit && leadsTo.has(kind);
+            // While a state is hovered, only it, the states it connects to, and the way there from the row stay clear; the rest fade.
+            const related = kind === focus || neighbours.has(kind) || kind === token || route.some((step) => step.to === kind);
             const count = counts?.counts[kind];
             return (
               <g
                 key={kind}
-                className={`mv-state ${kind === token ? "token" : ""} ${lit ? "lit" : near ? "near" : ""} ${box.final ? "final" : ""} ${kind === selected ? "picked" : ""} ${onSelect ? "can" : ""}`}
+                className={`mv-state ${kind === token ? "token" : ""} ${lit ? "lit" : near ? "near" : ""} ${box.final ? "final" : ""} ${kind === selected ? "picked" : ""} ${related ? "related" : ""} ${onSelect ? "can" : ""}`}
                 onMouseEnter={() => setHover({ on: "state", kind })}
                 onMouseLeave={() => setHover(null)}
                 onClick={() => onSelect?.(kind)}
