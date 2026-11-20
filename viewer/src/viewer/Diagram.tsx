@@ -1645,7 +1645,7 @@ function StateSections({ manifest, kind, about, only, whole, children }: { manif
                     <span className="out">{tos.length ? tos.map((to) => human(to)).join(" or ") : "where its rules say"}</span>.
                   </span>
                 </p>
-                {timer.description?.trim() && <p className="why"><Prose text={timer.description} /></p>}
+                {/* No note under it: the sentence says it, and the arrow it fires says why (Mike, 20 Nov). */}
               </div>
             );
           })}
