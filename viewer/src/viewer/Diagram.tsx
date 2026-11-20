@@ -846,9 +846,11 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
                         return (
                           <g
                             key={index}
-                            className={`mv-label-pill ${role} ${event ? "pick" : ""} ${event && hover?.on === "edge" && hover.event === event ? "picked" : ""}`}
-                            onMouseEnter={event ? () => setHover({ on: "edge", id: edge.id, event }) : undefined}
-                            onMouseLeave={event ? () => setHover(null) : undefined}
+                            // Every pill is hoverable for its arrow's card (it sits over the line, so it would otherwise block it);
+                            // on an arrow several events take, for its own event's card.
+                            className={`mv-label-pill ${role} ${edge ? "pick" : ""} ${event && hover?.on === "edge" && hover.event === event ? "picked" : ""}`}
+                            onMouseEnter={edge ? () => setHover(event ? { on: "edge", id: edge.id, event } : { on: "edge", id: edge.id }) : undefined}
+                            onMouseLeave={edge ? () => setHover(null) : undefined}
                           >
                             <rect x={left} y={y - 4 * k - (PILL_H * k) / 2} width={w} height={PILL_H * k} rx={(PILL_H * k) / 2} />
                             <text className={`mv-label ${role}`} x={left + w / 2} y={y} style={{ textAnchor: "middle" }}>
