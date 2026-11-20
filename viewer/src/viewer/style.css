@@ -166,6 +166,23 @@
 
 /* Hovering a state: everything not tied to it fades almost away, so its arrows in and out stand alone. */
 .mv-state, .mv-edge, .mv-label-lines, .mv-trail { transition: opacity 0.2s; }
+/* Opening or closing a state, the drawing makes room: everything placed by a translate glides to its new place,
+   the open box grows, and arrows whose routes keep their shape tween. (Those that don't cross-fade, in Diagram.) */
+.mv-map.gliding { --glide: 0.23s cubic-bezier(0.33, 1, 0.68, 1); }
+.mv-map.gliding .mv-state, .mv-map.gliding .mv-label-lines { transition: opacity 0.2s, transform var(--glide); }
+.mv-map.gliding .mv-move, .mv-map.gliding .mv-door { transition: opacity 0.2s, transform var(--glide); }
+.mv-map.gliding .mv-state-box { transition: stroke 0.25s, fill 0.25s, width var(--glide), height var(--glide); }
+.mv-map.gliding .mv-state-inner { transition: stroke 0.25s, width var(--glide), height var(--glide); }
+.mv-map.gliding .mv-edge-line, .mv-map.gliding .mv-edge-head, .mv-map.gliding .mv-trail { transition: opacity 0.2s, d var(--glide); }
+.mv-map.gliding .mv-token { transition: transform var(--glide); }
+/* Names new to the drawing wait for their arrows to arrive. */
+.mv-map.gliding .mv-label, .mv-map.gliding .mv-label-guard, .mv-map.gliding .mv-label-bg { animation-delay: 0.12s; }
+.mv-ghost { pointer-events: none; }
+.mv-ghost .mv-edge-line, .mv-ghost .mv-edge-head { animation: none; }
+.mv-drawing.gliding { transition: height 0.23s cubic-bezier(0.33, 1, 0.68, 1); }
+@media (prefers-reduced-motion: reduce) {
+  .mv-map.gliding *, .mv-drawing.gliding { transition-duration: 0s !important; animation-delay: 0s !important; }
+}
 .mv-map.focusing .mv-state:not(.related) { opacity: 0.2; }
 .mv-map.focusing .mv-edge:not(.in):not(.out):not(.route):not(.lit) { opacity: 0.06; }
 .mv-map.focusing .mv-label-lines:not(.in):not(.out):not(.route):not(.lit) { opacity: 0.06; }
@@ -179,15 +196,32 @@
 .mv-state.token .mv-state-box { fill: var(--raised); stroke: var(--ink); stroke-width: 1.4; }
 .mv-state.token .mv-state-inner { stroke: var(--muted); }
 .mv-state.token .mv-state-name { font-weight: 600; }
+.mv-state.open .mv-state-box { stroke: var(--muted); fill: var(--raised); }
 .mv-state.picked .mv-state-box { stroke: var(--ink); stroke-width: 1.4; fill: var(--raised); }
 .mv-state.can { cursor: pointer; }
 /* Picked and opened: its description, state and timers in its box under its name, set as the card sets them,
    scaled by --k with the drawing's other words. Measured first, off screen (.mv-measure), to size the box. */
 .mv-state-open { overflow: visible; }
 .mv-state-body { box-sizing: border-box; min-width: 250px; padding: 9px 14px 12px; border-top: 1px solid var(--line); transform-origin: 0 0; font: 12px/1.45 var(--sans); color: var(--text); text-align: left; animation: mv-fade 0.2s both; }
+/* Opening, its words wait until its box has mostly grown around them. */
+.mv-map.gliding .mv-state-body { animation: mv-reveal 0.23s cubic-bezier(0.33, 1, 0.68, 1) both, mv-fade 0.18s both; }
+/* Closing, its words stay while its box shrinks, cut to it, and fade. */
+.mv-map .mv-state-body.leaving { pointer-events: none; animation: mv-conceal 0.23s cubic-bezier(0.33, 1, 0.68, 1) both, mv-fade-out 0.16s both; }
+@keyframes mv-conceal { from { clip-path: inset(0 0 0 0); } to { clip-path: inset(0 calc(100% - var(--reveal-w, 100%)) 100% 0); } }
+@keyframes mv-fade-out { to { opacity: 0; } }
+@keyframes mv-reveal { from { clip-path: inset(0 calc(100% - var(--reveal-w, 100%)) 100% 0); } to { clip-path: inset(0 0 0 0); } }
 .mv-state-body.mv-measure { position: absolute; left: 0; top: 0; width: max-content; max-width: 372px; visibility: hidden; pointer-events: none; animation: none; }
 .mv-state-body .mv-card-section:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .mv-state-body .mv-card-object { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
+/* The pin, top right of an open state: an outline until it's on, then filled and lit. */
+.mv-pin { color: var(--muted); cursor: pointer; outline: none; animation: mv-fade 0.16s both; }
+.mv-map.gliding .mv-pin { animation-delay: 0.15s; }
+.mv-pin-hit { fill: transparent; transition: fill 0.15s; }
+.mv-pin:hover, .mv-pin:focus-visible { color: var(--ink); }
+.mv-pin:hover .mv-pin-hit, .mv-pin:focus-visible .mv-pin-hit { fill: var(--line); }
+.mv-pin .mv-pin-head { transition: fill 0.15s; }
+.mv-pin.on { color: var(--ink); }
+.mv-pin.on .mv-pin-head { fill: currentColor; }
 /* While another state is hovered, the opened one stays a little clearer than the rest: it's where you'll come back to. */
 .mv-map.focusing .mv-state.open:not(.related) { opacity: 0.35; }
 /* In the rules and type views there's no token, so every state reads at full strength. */

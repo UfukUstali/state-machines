@@ -12,7 +12,7 @@
 // arrow faintly with its event (and a shield with each guard's name), each
 // state's timer and the names of its data, and every count, zeros too. Names
 // that can't find a clear spot are left off, the longest arrows' first.
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { Info, Ring, Spinner, timerLeft, useDismiss, useNow, useRoomBelow, useWidth } from "./bits";
 
 // The most a small drawing is scaled up to fill its room: about 18px words at most.
@@ -60,7 +60,11 @@ export type DiagramProps = {
   row?: RowOnDiagram;
 };
 
-type Hover = { on: "state"; kind: string } | { on: "door"; event: string } | { on: "edge"; id: string } | null;
+type Hover = { on: "door"; event: string } | { on: "edge"; id: string } | null;
+/** Placed at (x, y) by a CSS translate, which glides when the drawing makes room for an open state. */
+const moveTo = (x: number, y: number): CSSProperties => ({ transform: `translate(${x}px, ${y}px)` });
+/** A path's shape as CSS too, so it can tween as the drawing makes room (where the browser can). */
+const pathStyle = (d: string) => ({ d: `path("${d}")` }) as CSSProperties;
 type Door = { key: string; event: SurveyedEvent; edge: Edge; to: string | null; sender: Sender; label: string; asks: boolean; timer?: Timer; total?: number; w: number; at: Pt; shut: boolean; can: boolean; href?: string };
 
 // Text is measured, not guessed, so a pill or a label is always as wide as its words: nothing is cut off.
@@ -219,37 +223,55 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   const [refusal, setRefusal] = useState<{ event: string; reasons: string[] } | null>(null);
 
   const token = row?.survey.kind;
-  // The picked state: one at a time, opened in place to show its description, state and timers. Picked by
-  // the page (the URL) when it passes `onSelect`; else, off a row's page, kept here.
+  // The pinned state: one at a time, kept open in place to show its description, state and timers. Pinned by
+  // the page (the URL) when it passes `onSelect`; else kept here.
   const [ownPick, setOwnPick] = useState<string | null>(null);
-  const canPick = !!onSelect || !row;
-  const pickedKind = onSelect ? (selected ?? null) : row ? null : ownPick;
-  const sel = pickedKind && manifest.states.some((state) => state.kind === pickedKind) ? pickedKind : null;
+  const pickedKind = onSelect ? (selected ?? null) : ownPick;
+  const sel = pickedKind && pickedKind !== token && manifest.states.some((state) => state.kind === pickedKind) ? pickedKind : null;
   const pick = (kind: string | null) => {
     if (onSelect) {
       // The page's onSelect toggles: the picked one again lets it go.
       if (kind ?? sel) onSelect((kind ?? sel)!);
     } else setOwnPick(kind);
   };
-  // Escape lets the picked state go.
+  // The state under the pointer, once it has rested there (`OPEN_AFTER`): opened in place, as a pinned one is.
+  // Pinned, another state isn't opened (it would shove the pinned one about): its arrows are lit, as a preview.
+  const [peek, setPeek] = useState<string | null>(null);
+  const hoverOn = useHoverIntent(peek, setPeek);
+  // Escape lets the pinned state go, and the hovered one close.
   const unpick = useRef(() => {});
-  unpick.current = () => sel && pick(null);
+  unpick.current = () => {
+    hoverOn.reset();
+    setPeek(null);
+    if (sel) pick(null);
+  };
   useEffect(() => {
-    if (!sel) return;
+    if (!sel && !peek) return;
     const key = (event: KeyboardEvent) => event.key === "Escape" && unpick.current();
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  }, [sel]);
+  }, [sel, peek]);
+  // The open state: the pinned one, else the hovered one. Never the token's, whose box holds its row's data.
+  const peeked = peek && peek !== token && manifest.states.some((state) => state.kind === peek) ? peek : null;
+  const want = sel ?? peeked;
   // Its body is measured as the page sets it (natural size, before `k`), so its box is as big as its words.
+  // Sizes are kept by state, so going back to one doesn't measure it twice.
   const measurer = useRef<HTMLDivElement>(null);
-  const [body, setBody] = useState<{ kind: string; w: number; h: number } | null>(null);
+  const bodyKey = `${manifest.name}:${token ?? ""}`;
+  const [bodies, setBodies] = useState<{ key: string; sizes: Record<string, { w: number; h: number }> }>({ key: bodyKey, sizes: {} });
+  const sizes = bodies.key === bodyKey ? bodies.sizes : {};
   useLayoutEffect(() => {
     const el = measurer.current;
-    if (!sel || !el) return;
+    if (!want || !el) return;
     const size = { w: Math.ceil(el.offsetWidth), h: Math.ceil(el.offsetHeight) };
-    if (body?.kind !== sel || body.w !== size.w || body.h !== size.h) setBody({ kind: sel, ...size });
+    const had = sizes[want];
+    if (!had || had.w !== size.w || had.h !== size.h) setBodies({ key: bodyKey, sizes: { ...sizes, [want]: size } });
   });
-  const opened = sel && body?.kind === sel ? body : null;
+  // The state laid out open. One not measured yet keeps the last one open for the moment it's measured in
+  // (before the page is painted), so the drawing doesn't close and reopen on its way from one to the next.
+  const lastLaid = useRef<string | null>(null);
+  const laid = want ? (sizes[want] ? want : lastLaid.current && sizes[lastLaid.current] ? lastLaid.current : null) : null;
+  const opened = laid ? { kind: laid, ...sizes[laid] } : null;
   // The token's state shows its data: the fields this state has, with this row's values.
   const data = useMemo(() => (row ? Object.entries(row.survey.state).filter(([field]) => field !== "kind") : []), [row]);
   const shown = data.slice(0, data.length > MAX_DATA ? MAX_DATA - 1 : MAX_DATA);
@@ -260,11 +282,12 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   const texts = useMemo(() => (row && token ? shown.map(([field, value]) => dataText(value, details?.ids[token]?.[field], row.ref, Date.now()).text) : []), [row, token, shown, details]);
   // Detailed: every other state's timer and data names, under its name. Its box grows to hold them.
   const inner = widthOf(manifest) - 28;
-  const detailsAt = (kk: number) => Object.fromEntries(detailed ? manifest.states.filter((state) => state.kind !== token && state.kind !== sel).map((state) => [state.kind, detailOf(state, kk, inner)]) : []);
-  // The picked state's box holds its body, set `kk` times its natural size, under its name. Only it grows wider.
-  const grown = (kk: number): Extra => ({
-    ...Object.fromEntries(Object.entries(detailsAt(kk)).flatMap(([kind, said]) => (said.count ? [[kind, { h: Math.ceil(said.count * DETAIL_LINE * kk) + 6, ...(said.about.length ? { w: ABOUT_W } : {}) }]] : []))),
-    ...(opened && sel !== token ? { [sel!]: { h: BODY_TOP - H + Math.ceil(opened.h * kk) + 2, w: Math.ceil((opened.w * kk) / 8) * 8, alone: true } } : {}),
+  const detailsAt = (kk: number, open = laid) => Object.fromEntries(detailed ? manifest.states.filter((state) => state.kind !== token && state.kind !== open).map((state) => [state.kind, detailOf(state, kk, inner)]) : []);
+  // The open state's box holds its body, set `kk` times its natural size, under its name. Only it grows wider.
+  // `rest`: as if none were open, for the word size, which mustn't change as states open and close.
+  const grown = (kk: number, rest = false): Extra => ({
+    ...Object.fromEntries(Object.entries(detailsAt(kk, rest ? null : laid)).flatMap(([kind, said]) => (said.count ? [[kind, { h: Math.ceil(said.count * DETAIL_LINE * kk) + 6, ...(said.about.length ? { w: ABOUT_W } : {}) }]] : []))),
+    ...(opened && !rest ? { [opened.kind]: { h: BODY_TOP - H + Math.ceil(opened.h * kk) + 2, w: Math.ceil((opened.w * kk) / 8) * 8, alone: true } } : {}),
   });
   // The token's description, under its name: Detailed, as for any state. Quiet, only if it fits in two lines
   // of the box its data makes; else it's in the card when the token is hovered.
@@ -276,16 +299,17 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
     return !detailed && said.cut ? { lines: [] as string[], cut: true } : said;
   };
   const dataWOf = (kk: number) => (shown.length ? Math.min(MAX_BOX, Math.max(...shown.map(([field], index) => textWidth(human(field), 11 * kk, 400) + 18 + textWidth(texts[index], 11 * kk))) * 1.04 + 28) : 0);
-  const sized = (kk: number) => {
+  const sized = (kk: number, rest = false) => {
     const dataW = dataWOf(kk);
     const about = tokenAbout(kk, dataW).lines.length;
     const w = Math.max(dataW, about && detailed ? ABOUT_W : 0);
-    return layout(manifest, { ...grown(kk), ...(token && (lines || about) ? { [token]: { h: Math.ceil(lines * DATA_LINE * kk + about * DETAIL_LINE * kk) + 6, w: Math.ceil(w / 8) * 8 } } : {}) }, path, dir);
+    return layout(manifest, { ...grown(kk, rest), ...(token && (lines || about) ? { [token]: { h: Math.ceil(lines * DATA_LINE * kk + about * DETAIL_LINE * kk) + 6, w: Math.ceil(w / 8) * 8 } } : {}) }, path, dir);
   };
   const kOf = (drawing: { width: number }) => Math.round(Math.min(1.25, 1 / (width ? Math.min(1, width / drawing.width) : 1)) * 20) / 20;
-  const k = kOf(sized(kOf(layout(manifest, grown(1), path, dir))));
+  // The word size is the closed drawing's: opening a state moves the others aside, it doesn't zoom them.
+  const k = kOf(sized(kOf(layout(manifest, grown(1, true), path, dir)), true));
   const lay = sized(k);
-  const said = useMemo(() => detailsAt(k), [manifest, token, sel, detailed, k]); // eslint-disable-line react-hooks/exhaustive-deps
+  const said = useMemo(() => detailsAt(k), [manifest, token, laid, detailed, k]); // eslint-disable-line react-hooks/exhaustive-deps
   const ownAbout = tokenAbout(k, dataWOf(k));
   // Where the token's data starts: under its description, if that's shown.
   const dataTop = ownAbout.lines.length * DETAIL_LINE * k;
@@ -341,9 +365,9 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
     return [];
   }, [row, token, trail.length, lay, manifest]);
 
-  const hovered = hover?.on === "state" ? hover.kind : undefined;
-  // The state whose arrows in and out are drawn: the one under the pointer, else the picked one. Picked, a
-  // state is opened and says what it is, so its lit arrows are explained (unexplained, Mike read them as noise).
+  const hovered = peek && manifest.states.some((state) => state.kind === peek) ? peek : undefined;
+  // The state whose arrows in and out are drawn: the one under the pointer, else the pinned one. Open, a
+  // state says what it is, so its lit arrows are explained (unexplained, Mike read them as noise).
   const focus = hovered ?? sel ?? undefined;
   // From the token to the hovered state: the fewest steps, as the events to send.
   const route = useMemo(() => (token && hovered && hovered !== token ? shortest(manifest, token, hovered) : []), [manifest, token, hovered]);
@@ -560,7 +584,14 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   // huge: a machine is the point of the page, and shouldn't sit in a thin strip on a big screen.
   const fitWidth = width ? width / view.width : 1;
   const grow = Math.min(fitWidth, room / view.height, MAX_GROW);
-  const scale = width ? (grow > 1 ? grow : Math.min(1, fitWidth)) : 1;
+  // With a state open, the drawing keeps the scale it had closed (it grows taller, not smaller), unless
+  // it would no longer fit across. Then it's held at the smallest it took while states are open, so moving
+  // from one to the next doesn't zoom out and in again.
+  const restScale = useRef<{ width: number; room: number; scale: number; held: number } | null>(null);
+  let scale = width ? (grow > 1 ? grow : Math.min(1, fitWidth)) : 1;
+  const rest = restScale.current;
+  if (!laid) restScale.current = { width, room, scale, held: scale };
+  else if (rest && rest.width === width && rest.room === room) scale = rest.held = Math.min(rest.held, fitWidth);
 
   const neighbours = new Set(focus ? lay.edges.filter((edge) => edge.from === focus || edge.to === focus).flatMap((edge) => [edge.from, edge.to]) : []);
   const leadsTo = new Set(doors.filter((door) => !door.shut && door.to).map((door) => door.to!));
@@ -573,82 +604,186 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
   const avoid = [
     ...doors.map((door) => ({ rect: doorRect(door), weight: 8 })),
     ...(tokenBox ? [{ rect: toPx(boxRect(tokenBox)), weight: 8 }] : []),
-    ...(sel && lay.boxes[sel] ? [{ rect: toPx(boxRect(lay.boxes[sel])), weight: 8 }] : []),
+    ...(laid && lay.boxes[laid] ? [{ rect: toPx(boxRect(lay.boxes[laid])), weight: 8 }] : []),
     ...lay.kinds.map((kind) => ({ rect: toPx(boxRect(lay.boxes[kind])), weight: 1.5 })),
     ...allLabels.map((label) => ({ rect: toPx(label.rect), weight: label.role === "rest" ? 2 : 14 })),
     ...looks.flatMap(({ edge }) => runs(edge).map((rect) => ({ rect: toPx(rect), weight: 3 }))),
   ];
   const bounds = { w: view.width * scale, h: view.height * scale };
-  // A click on the drawing's background lets the picked state go.
+  // A click on the drawing's background lets the pinned state go.
   const background = (event: MouseEvent) => {
     if (sel && !(event.target as Element).closest(".mv-state, .mv-edge, .mv-door, .mv-float")) pick(null);
   };
-  const selState = sel ? manifest.states.find((state) => state.kind === sel) : undefined;
+  // A click on a state (or its pin) pins it, at once; on the pinned one, lets it go (it stays open while hovered).
+  const toggle = (kind: string) => {
+    if (kind === token) return;
+    hoverOn.settle(kind);
+    pick(kind === sel ? null : kind);
+  };
+  // Where the pointer really is: a state's box (an open one's whole box, pin and all), or one of the open
+  // state's arrows, which keep it open so its arrows' cards can be read.
+  const pointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "touch") return;
+    const target = event.target as Element;
+    const kind = (target.closest?.(".mv-state") as SVGElement | null)?.dataset.kind;
+    const edge = lay.byId[(target.closest?.(".mv-edge") as SVGElement | null)?.dataset.edge ?? ""];
+    hoverOn.move(event.clientX, event.clientY, kind, !!edge && !!peek && (edge.from === peek || edge.to === peek));
+  };
+  const routeTo = (kind: string) => (token && kind !== token ? shortest(manifest, token, kind) : []);
+  /** A state's box's width with none open: where an opening one grows from. */
+  const closedW = (kind: string) => sized(k, true).boxes[kind]?.w;
+
+  // Opening and closing a state glides: the boxes slide to their new places (a CSS transition on each one's
+  // translate, while the drawing has `gliding`), the open one grows, an arrow whose route keeps its shape
+  // tweens its path, and one that changes shape fades out as its new route fades in. The drawing's own origin
+  // and size jump, so the whole of it starts offset by as much (`root`) and eases back, and nothing jumps.
+  const svgRef = useRef<SVGSVGElement>(null);
+  const rootRef = useRef<SVGGElement>(null);
+  const ghostRef = useRef<SVGGElement>(null);
+  const shape = `${manifest.name}|${dir}|${detailed}|${k}|${token ?? ""}`;
+  const snap = useRef<{ shape: string; laid: string | null; left: number; top: number; vx: number; vy: number; scale: number; height: number; edges: Map<string, { d: string; head: string; role: string }>; painted: boolean } | null>(null);
+  const [glideOn, setGlideOn] = useState(false);
+  // The state closing as the drawing glides: its words stay for the glide, clipped to its shrinking box, fading.
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const glideTimer = useRef(0);
+  const gliding = glideOn || (!!snap.current?.painted && snap.current.shape === shape && snap.current.laid !== laid && !stillPlease());
+  useEffect(() => () => clearTimeout(glideTimer.current), []);
+  useLayoutEffect(() => {
+    // Mid-measure: the next render, a moment from now, has the state to open.
+    if (want && laid !== want) return;
+    const [svg, root, ghosts, base] = [svgRef.current, rootRef.current, ghostRef.current, frame.current];
+    if (!svg || !root || !ghosts || !base) return;
+    const at = svg.getBoundingClientRect();
+    const origin = base.getBoundingClientRect();
+    const now = { shape, laid, left: at.left - origin.left, top: at.top - origin.top, vx: view.x, vy: view.y, scale, height: view.height * scale, edges: new Map(looks.map(({ edge, role }) => [edge.id, { d: edge.d, head: edge.head, role }])), painted: false };
+    const was = snap.current;
+    snap.current = now;
+    lastLaid.current = laid;
+    setTimeout(() => (now.painted = true), 0);
+    if (!was?.painted || was.shape !== shape || was.laid === laid || stillPlease()) return;
+    setGlideOn(true);
+    setLeaving(was.laid);
+    clearTimeout(glideTimer.current);
+    glideTimer.current = window.setTimeout(() => {
+      setGlideOn(false);
+      setLeaving(null);
+    }, GLIDE + 120);
+    // The whole drawing, from where it was on the page (mid-glide, where it is now) back to its place.
+    const m = matrixOf(root);
+    for (const each of root.getAnimations()) each.cancel();
+    const ratio = was.scale / scale;
+    const sx = m.a * ratio;
+    const tx = (was.left - now.left) / scale + view.x + (m.e - was.vx) * ratio;
+    const ty = (was.top - now.top) / scale + view.y + (m.f - was.vy) * ratio;
+    if (Math.abs(sx - 1) > 0.001 || Math.abs(tx) > 0.3 || Math.abs(ty) > 0.3) root.animate([{ transform: `matrix(${sx}, 0, 0, ${sx}, ${tx}, ${ty})` }, { transform: "matrix(1, 0, 0, 1, 0, 0)" }], { duration: GLIDE, easing: GLIDE_EASE });
+    // Arrows that can't tween: the old route fades out as the new one fades in.
+    for (const [id, old] of was.edges) {
+      const next = now.edges.get(id);
+      if (next && next.d === old.d) continue;
+      if (next && shapeOf(next.d) === shapeOf(old.d) && shapeOf(next.head) === shapeOf(old.head)) continue;
+      const ghost = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      ghost.setAttribute("class", `mv-edge ${old.role} mv-ghost`);
+      for (const [className, d] of [["mv-edge-line", old.d], ["mv-edge-head", old.head]]) {
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("class", className);
+        path.setAttribute("d", d);
+        ghost.appendChild(path);
+      }
+      ghosts.appendChild(ghost);
+      ghost.animate([{ opacity: 0 }], { duration: GLIDE * 0.6, easing: "ease-out", fill: "forwards" }).finished.then(() => ghost.remove(), () => ghost.remove());
+      if (next) for (const path of svg.querySelectorAll(`.mv-edges [data-edge="${CSS.escape(id)}"] :is(.mv-edge-line, .mv-edge-head)`)) path.animate([{ opacity: 0 }, { opacity: 1 }], { duration: GLIDE, easing: "ease-in" });
+    }
+  });
 
   return (
-    <div className="mv-diagram" ref={frame} onClick={background}>
-      {selState && (
+    <div className="mv-diagram" ref={frame} onClick={background} onPointerMove={pointerMove} onPointerLeave={() => hoverOn.leave()}>
+      {want && (
         <div ref={measurer} className="mv-state-body mv-measure" aria-hidden>
-          <StateSections manifest={manifest} kind={selState.kind} about whole />
+          <StateSections manifest={manifest} kind={want} about whole>
+            <RouteSection manifest={manifest} all={all} route={routeTo(want)} />
+          </StateSections>
         </div>
       )}
       {/* What floats is placed in the drawing's own pixels, so it shares this box with the drawing. Vertical, the box is centred: a tall, narrow drawing. */}
-      <div className={`mv-drawing ${dir}`}>
-        <svg className={`mv-map ${focus ? "focusing" : ""}`} width={view.width * scale} height={view.height * scale} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} style={{ "--k": k } as CSSProperties}>
+      <div className={`mv-drawing ${dir} ${gliding ? "gliding" : ""}`} style={{ height: view.height * scale }}>
+        <svg ref={svgRef} className={`mv-map ${focus ? "focusing" : ""} ${gliding ? "gliding" : ""}`} width={view.width * scale} height={view.height * scale} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} style={{ "--k": k } as CSSProperties}>
+          <g ref={rootRef}>
           {/* History under everything: the arrows this row took, warm. */}
           <g className="mv-trails">
             {before.map((edge) => (
-              <path key={`before:${edge.id}`} className="mv-trail before" d={edge.d}>
+              <path key={`before:${edge.id}`} className="mv-trail before" d={edge.d} style={pathStyle(edge.d)}>
                 <title>Already in this state when its history begins</title>
               </path>
             ))}
             {trail.map(({ edge, times, last }, index) => (
-              <path key={`${edge.id}:${times}`} className={`mv-trail ${last ? "last" : ""}`} d={edge.d} pathLength={1} style={{ animationDelay: `${Math.min(index * 90, 900)}ms` }} />
+              <path key={`${edge.id}:${times}`} className={`mv-trail ${last ? "last" : ""}`} d={edge.d} pathLength={1} style={{ ...pathStyle(edge.d), animationDelay: `${Math.min(index * 90, 900)}ms` }} />
             ))}
           </g>
-          <circle className="mv-start" cx={lay.start.x} cy={lay.start.y} r={4} />
+          <circle className="mv-start mv-move" r={4} style={moveTo(lay.start.x, lay.start.y)} />
+          {/* Arrows on their way out, as a state opens or closes (drawn here by the glide, not by React). */}
+          <g ref={ghostRef} className="mv-ghosts" />
           <g className="mv-edges">
             {looks.map(({ edge, role, hot }) => (
               <g key={edge.id} className={`mv-edge ${role} ${hot ? "hot" : ""}`} data-edge={edge.id} onMouseEnter={() => setHover({ on: "edge", id: edge.id })} onMouseLeave={() => setHover(null)}>
                 <path className="mv-edge-hit" d={edge.d} />
-                <path className="mv-edge-line" d={edge.d} />
-                <path className="mv-edge-head" d={edge.head} />
+                <path className="mv-edge-line" d={edge.d} style={pathStyle(edge.d)} />
+                <path className="mv-edge-head" d={edge.head} style={pathStyle(edge.head)} />
               </g>
             ))}
           </g>
           {lay.kinds.map((kind) => {
             const box = lay.boxes[kind];
+            // Everything in a state is drawn from its own top left, so the state moves as one piece; what
+            // sits by its middle or its right side moves with those as the box grows.
+            const own: Box = { ...box, x: 0, y: 0, cx: box.w / 2, cy: H / 2 };
             const lit = kind === token || kind === focus || kind === sel || hoverDoor?.to === kind || neighbours.has(kind) || routeEdges.has(`${route.find((step) => step.to === kind)?.from}>${kind}`);
             const near = !lit && leadsTo.has(kind);
             // While a state is hovered, only it, the states it connects to, and the way there from the row stay clear; the rest fade.
             const related = kind === focus || neighbours.has(kind) || kind === token || route.some((step) => step.to === kind);
-            const open = kind === sel && opened && kind !== token;
+            const open = kind === laid;
             const count = counts?.counts[kind];
             return (
               <g
                 key={kind}
-                className={`mv-state ${kind === token ? "token" : ""} ${lit ? "lit" : near ? "near" : ""} ${box.final ? "final" : ""} ${kind === sel ? "picked" : ""} ${open ? "open" : ""} ${related ? "related" : ""} ${canPick ? "can" : ""}`}
-                onMouseEnter={() => setHover({ on: "state", kind })}
-                onMouseLeave={() => setHover(null)}
-                onClick={() => canPick && pick(kind === sel ? null : kind)}
+                data-kind={kind}
+                className={`mv-state ${kind === token ? "token" : "can"} ${lit ? "lit" : near ? "near" : ""} ${box.final ? "final" : ""} ${kind === sel ? "picked" : ""} ${open ? "open" : ""} ${related ? "related" : ""}`}
+                style={moveTo(box.x, box.y)}
+                onClick={() => toggle(kind)}
               >
-                <rect className="mv-state-box" x={box.x} y={box.y} width={box.w} height={box.h} rx={10} />
-                {box.final && <rect className="mv-state-inner" x={box.x + 3} y={box.y + 3} width={box.w - 6} height={box.h - 6} rx={7.5} />}
-                <text className="mv-state-name" x={box.cx} y={box.cy + 4.5}>
-                  {human(kind)}
-                </text>
+                <rect className="mv-state-box" width={box.w} height={box.h} rx={10} style={{ width: box.w, height: box.h }} />
+                {box.final && <rect className="mv-state-inner" x={3} y={3} width={box.w - 6} height={box.h - 6} rx={7.5} style={{ width: box.w - 6, height: box.h - 6 }} />}
+                <g className="mv-move" style={moveTo(own.cx, 0)}>
+                  <text className="mv-state-name" x={0} y={own.cy + 4.5}>
+                    {human(kind)}
+                  </text>
+                </g>
                 {open && (
-                  // Opened: its description, state and timers, in the box under its name, at the drawing's word size.
-                  <foreignObject className="mv-state-open" x={box.x} y={box.y + BODY_TOP} width={box.w} height={box.h - BODY_TOP}>
-                    <div className="mv-state-body" style={{ width: box.w / k, transform: `scale(${k})` }}>
-                      <StateSections manifest={manifest} kind={kind} about whole />
+                  // Open: its description, state and timers (and the way there from the row), in the box under its name, at the drawing's word size.
+                  <>
+                    <foreignObject className="mv-state-open" x={0} y={BODY_TOP} width={box.w} height={box.h - BODY_TOP}>
+                      {/* Gliding open, it's revealed from its closed box's width, as its box grows, so its words never spill past it. */}
+                      <div className="mv-state-body" style={{ width: box.w / k, transform: `scale(${k})`, "--reveal-w": `${(closedW(kind) ?? box.w) / k}px` } as CSSProperties}>
+                        <StateSections manifest={manifest} kind={kind} about whole>
+                          <RouteSection manifest={manifest} all={all} route={routeTo(kind)} />
+                        </StateSections>
+                      </div>
+                    </foreignObject>
+                    <Pin x={box.w - 24 - (H - 24) / 2} on={kind === sel} toggle={() => toggle(kind)} />
+                  </>
+                )}
+                {kind === leaving && !open && sizes[kind] && (
+                  <foreignObject className="mv-state-open" x={0} y={BODY_TOP} width={Math.ceil((sizes[kind].w * k) / 8) * 8} height={Math.ceil(sizes[kind].h * k) + 2} aria-hidden>
+                    <div className="mv-state-body leaving" style={{ width: Math.ceil((sizes[kind].w * k) / 8) * 8 / k, transform: `scale(${k})`, "--reveal-w": `${box.w / k}px` } as CSSProperties}>
+                      <StateSections manifest={manifest} kind={kind} about whole>
+                        <RouteSection manifest={manifest} all={all} route={routeTo(kind)} />
+                      </StateSections>
                     </div>
                   </foreignObject>
                 )}
                 {kind === token && ownAbout.lines.length > 0 && (
                   <g className="mv-detail">
                     {ownAbout.lines.map((text, index) => (
-                      <text key={index} className="mv-detail-about" x={box.cx} y={box.cy + H / 2 + 6 + index * DETAIL_LINE * k}>
+                      <text key={index} className="mv-detail-about" x={own.cx} y={own.cy + H / 2 + 6 + index * DETAIL_LINE * k}>
                         {text}
                       </text>
                     ))}
@@ -656,34 +791,35 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
                 )}
                 {kind === token &&
                   shown.map(([field, value], index) => (
-                    <DataLine key={field} box={box} index={index} top={dataTop} k={k} field={field} value={value} table={details?.ids[kind]?.[field]} refOf={row!.ref} />
+                    <DataLine key={field} box={own} index={index} top={dataTop} k={k} field={field} value={value} table={details?.ids[kind]?.[field]} refOf={row!.ref} />
                   ))}
                 {kind === token && data.length > shown.length && (
-                  <text className="mv-data-key" x={box.x + 13} y={box.cy + H / 2 + 8 + dataTop + shown.length * DATA_LINE * k}>
+                  <text className="mv-data-key" x={13} y={own.cy + H / 2 + 8 + dataTop + shown.length * DATA_LINE * k}>
                     +{data.length - shown.length}
                   </text>
                 )}
-                {kind !== token && said[kind]?.count > 0 && <StateDetail box={box} k={k} said={said[kind]} names={manifest.states.find((state) => state.kind === kind)?.data ?? []} />}
-                {counts && (!!count || detailed) && <CountBadge box={box} text={countText(count ?? 0, counts)} zero={!count} />}
+                {kind !== token && said[kind]?.count > 0 && <StateDetail box={own} k={k} said={said[kind]} names={manifest.states.find((state) => state.kind === kind)?.data ?? []} />}
+                {counts && (!!count || detailed) && <CountBadge box={own} text={countText(count ?? 0, counts)} zero={!count} />}
               </g>
             );
           })}
           <g className="mv-labels">
             {/* A name of two lines or more sits on a card of the panel's colour, so no line runs between its lines. */}
-            {allLabels.map(({ key, lines, rect }) => lines.length > 1 && <rect key={`bg:${key}`} className="mv-label-bg" x={rect.l} y={rect.t} width={rect.r - rect.l} height={rect.b - rect.t} rx={4} />)}
+            {allLabels.map(({ key, lines, rect }) => lines.length > 1 && <rect key={`bg:${key}`} className="mv-label-bg mv-move" style={moveTo(rect.l, rect.t)} width={rect.r - rect.l} height={rect.b - rect.t} rx={4} />)}
             {allLabels.map(({ key, role, at, lines, anchor }) => (
-              <g key={key} className={`mv-label-lines ${role}`}>
+              // Drawn from its own middle, so it glides along with its arrow.
+              <g key={key} className={`mv-label-lines ${role} mv-move`} style={moveTo(at.x, at.y)}>
                 {lines.map((text, index) => {
-                  const y = at.y + 4 - ((lines.length - 1) * LABEL_LINE * k) / 2 + index * LABEL_LINE * k;
+                  const y = 4 - ((lines.length - 1) * LABEL_LINE * k) / 2 + index * LABEL_LINE * k;
                   if (!text.startsWith(GUARD))
                     return (
-                      <text key={index} className={`mv-label ${role}`} x={at.x} y={y} style={{ textAnchor: anchor }}>
+                      <text key={index} className={`mv-label ${role}`} x={0} y={y} style={{ textAnchor: anchor }}>
                         {text}
                       </text>
                     );
                   // A guard: its shield, then its name, set as one piece wherever the label is anchored.
                   const w = lineWidth(text, 11.5 * k);
-                  const left = anchor === "middle" ? at.x - w / 2 : anchor === "start" ? at.x : at.x - w;
+                  const left = anchor === "middle" ? -w / 2 : anchor === "start" ? 0 : -w;
                   return (
                     <g key={index} className="mv-label-guard">
                       <Icon name="guard" x={left} y={y - 9 * k} size={10.5 * k} />
@@ -698,7 +834,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
           </g>
           {/* The token: one mark, on the row's state. It moves when the row does. */}
           {tokenBox && <circle className="mv-token" r={4.5} style={{ transform: `translate(${tokenBox.x + 14}px, ${tokenBox.cy}px)` }} />}
-          <g className={`mv-doors ${hover && hover.on !== "door" ? "back" : ""}`}>
+          <g className={`mv-doors ${hover?.on === "edge" || hovered ? "back" : ""}`}>
             {/* Doors that keep the row where it is (a rename, a new number) sit in a row by its loop. Without a
                 word they read as stray buttons, so the row says what they share: it stays in this state. */}
             {(() => {
@@ -707,7 +843,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
               const left = Math.min(...stays.map((door) => door.at.x - door.w / 2));
               const top = Math.min(...stays.map((door) => door.at.y - DOOR_H / 2));
               return (
-                <text className="mv-stays-caption" x={left + 4} y={top - 6}>
+                <text className="mv-stays-caption mv-move" x={4} y={-6} style={moveTo(left, top)}>
                   {`Without leaving ${human(token)}`}
                 </text>
               );
@@ -720,7 +856,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
                   key={`${token}:${door.key}`}
                   href={door.href}
                   className={`mv-door ${door.sender} ${door.shut ? "shut" : ""} ${door.can ? "can" : ""} ${door.href ? "goes" : ""} ${busy ? "busy" : ""} ${pending && !busy ? "wait" : ""} ${hoverDoor === door || route[0]?.event === door.key ? "hover" : ""}`}
-                  transform={`translate(${door.at.x - door.w / 2}, ${door.at.y - DOOR_H / 2})`}
+                  style={moveTo(door.at.x - door.w / 2, door.at.y - DOOR_H / 2)}
                   onMouseEnter={() => setHover({ on: "door", event: door.key })}
                   onMouseLeave={() => setHover(null)}
                   onClick={() => press(door)}
@@ -739,6 +875,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
               );
             })}
           </g>
+          </g>
         </svg>
 
         {/* A door's card waits while its refusal is up: the refusal says the same, and the two would stack. */}
@@ -752,10 +889,10 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
             <TransitionCard manifest={manifest} all={all} from={lay.byId[hover.id].from} events={lay.byId[hover.id].events} to={lay.byId[hover.id].stay ? null : lay.byId[hover.id].to} tone={hotTone} />
           </Floating>
         )}
-        {hovered && hovered !== sel && (hovered !== token || ownAbout.cut) && lay.boxes[hovered] && (
-          // The token's own card is only for a description its box had no room for.
-          <Floating key={`state:${hovered}`} anchor={toPx(boxRect(lay.boxes[hovered]))} avoid={avoid} bounds={bounds}>
-            <StateCard manifest={manifest} all={all} kind={hovered} route={route} about={hovered === token ? true : !said[hovered]?.about.length || said[hovered].cut} only={hovered === token} />
+        {hovered && hovered === token && ownAbout.cut && lay.boxes[token] && (
+          // The token's box holds its row's data, so it doesn't open: a description it had no room for is in a card.
+          <Floating key={`state:${token}`} anchor={toPx(boxRect(lay.boxes[token]))} avoid={avoid} bounds={bounds}>
+            <StateCard manifest={manifest} kind={token} />
           </Floating>
         )}
         {formDoor && (
@@ -780,7 +917,7 @@ export function Diagram({ manifest, all, details, path, counts, selected, onSele
 function CountBadge({ box, text, zero }: { box: Box; text: string; zero?: boolean }) {
   const w = Math.max(22, textWidth(text, 11.5) + 14);
   return (
-    <g className={`mv-count ${zero ? "zero" : ""}`} transform={`translate(${box.x + box.w - w + 8}, ${box.y - 11})`}>
+    <g className={`mv-count mv-move ${zero ? "zero" : ""}`} style={moveTo(box.x + box.w - w + 8, box.y - 11)}>
       <rect width={w} height={20} rx={10} />
       <text x={w / 2} y={14}>
         {text}
@@ -896,6 +1033,118 @@ const SvgSpinner = ({ cx, cy }: { cx: number; cy: number }) => (
     <animateTransform attributeName="transform" type="rotate" from={`0 ${cx} ${cy}`} to={`360 ${cx} ${cy}`} dur="0.8s" repeatCount="indefinite" />
   </path>
 );
+
+/** How long the pointer rests on a state before it opens; less when moving on from an open one. */
+const OPEN_AFTER = 180;
+const SWITCH_AFTER = 120;
+/** How long an open state waits after the pointer leaves it, so the pointer can cross a gap or reach its pin. */
+const CLOSE_AFTER = 260;
+/** How long the drawing takes to make room for an open state, and to give it back. */
+const GLIDE = 230;
+const GLIDE_EASE = "cubic-bezier(0.33, 1, 0.68, 1)";
+const stillPlease = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/**
+ * Which state the pointer means, from where it really moves. A state opens once the pointer rests on it, and
+ * closes a little after it leaves (and not while it's on one of its arrows). Only real movement counts: when
+ * the drawing makes room, boxes slide under a pointer that hasn't moved, and that mustn't open or close
+ * anything, or a state would open, slide away, close, slide back.
+ */
+function useHoverIntent(peek: string | null, setPeek: (kind: string | null) => void) {
+  const now = useRef(peek);
+  now.current = peek;
+  const t = useRef<{ intent: { kind: string; timer: number } | null; close: number; last: { x: number; y: number } | null }>({ intent: null, close: 0, last: null });
+  const cancelIntent = () => {
+    if (t.current.intent) clearTimeout(t.current.intent.timer);
+    t.current.intent = null;
+  };
+  const cancelClose = () => {
+    clearTimeout(t.current.close);
+    t.current.close = 0;
+  };
+  const closeSoon = () => {
+    if (!now.current || t.current.close) return;
+    t.current.close = window.setTimeout(() => {
+      t.current.close = 0;
+      setPeek(null);
+    }, CLOSE_AFTER);
+  };
+  useEffect(() => () => {
+    cancelIntent();
+    cancelClose();
+  }, []);
+  return {
+    /** The pointer is at (x, y), over `kind`'s box or none; `keep`: on something of the open state's own (an arrow). */
+    move(x: number, y: number, kind: string | undefined, keep: boolean) {
+      const last = t.current.last;
+      t.current.last = { x, y };
+      if (last && last.x === x && last.y === y) return;
+      if (kind) {
+        cancelClose();
+        if (kind === now.current) return cancelIntent();
+        if (t.current.intent?.kind === kind) return;
+        cancelIntent();
+        const timer = window.setTimeout(() => {
+          t.current.intent = null;
+          setPeek(kind);
+        }, now.current ? SWITCH_AFTER : OPEN_AFTER);
+        t.current.intent = { kind, timer };
+        return;
+      }
+      cancelIntent();
+      if (keep) cancelClose();
+      else closeSoon();
+    },
+    /** The pointer left the drawing. */
+    leave() {
+      t.current.last = null;
+      cancelIntent();
+      closeSoon();
+    },
+    /** A click on a state: it's meant now, no waiting. */
+    settle(kind: string) {
+      cancelIntent();
+      cancelClose();
+      setPeek(kind);
+    },
+    reset() {
+      cancelIntent();
+      cancelClose();
+    },
+  };
+}
+
+/** An open state's pin, top right: click it (or the state) to keep the state open, again to let it close. */
+function Pin({ x, on, toggle }: { x: number; on: boolean; toggle: () => void }) {
+  const label = on ? "Kept open: click to let it close" : "Keep open";
+  return (
+    <g
+      className={`mv-pin ${on ? "on" : ""}`}
+      style={{ transform: `translate(${x}px, ${(H - 24) / 2}px)` }}
+      role="button"
+      tabIndex={0}
+      aria-label={label}
+      aria-pressed={on}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        toggle();
+      }}
+    >
+      <title>{label}</title>
+      <rect className="mv-pin-hit" width={24} height={24} rx={6} />
+      <Icon name="pin" x={5} y={5} size={14} />
+    </g>
+  );
+}
+
+/** The current CSS transform of an element mid-animation, as a matrix (none: the identity). */
+function matrixOf(el: Element) {
+  const text = getComputedStyle(el).transform;
+  return text && text !== "none" ? new DOMMatrix(text) : new DOMMatrix();
+}
+/** A path's commands without their numbers: two paths alike in this can be tweened, point by point. */
+const shapeOf = (d: string) => d.replace(/-?[\d.]+(e-?\d+)?/g, "#").replace(/[\s,]+/g, "");
 
 /**
  * Something floating over the drawing (a card, a form), beside what it's about. It measures itself, then
@@ -1222,37 +1471,34 @@ function Links({ item, inline }: { item: Transition; inline?: boolean }) {
   );
 }
 
-/**
- * A hovered state's card: what it means (unless its box already says it whole), the way there from the token
- * as a row of doors, across machines where a link is needed, then its data fields and timers. `only`: just
- * what it means (the token's own, when its box had no room).
- */
-function StateCard({ manifest, all, kind, route, about, only }: { manifest: Manifest; all: Manifest[]; kind: string; route: Transition[]; about?: boolean; only?: boolean }) {
-  const state = manifest.states.find((item) => item.kind === kind);
-  const meaning = about ? state?.description?.trim() : undefined;
-  if (!state || (only && !meaning) || (!meaning && !route.length && !state.data.length && !state.timers.length)) return null;
+/** The token's card: what its state means, when its box (which holds the row's data) had no room to say it. */
+function StateCard({ manifest, kind }: { manifest: Manifest; kind: string }) {
+  if (!manifest.states.find((item) => item.kind === kind)?.description?.trim()) return null;
   return (
-    <div className={`mv-card state ${meaning ? "about" : ""}`}>
-      <StateSections manifest={manifest} kind={kind} about={about} only={only}>
-        {!only && route.length > 0 && (
-          // The doors that would bring the row from where it is now to this state, in order, named as the doors are.
-          <Section label="To get here">
-            <p className="mv-route">
-              {route.map((step, index) => {
-                const { sender, name } = senderOf(manifest, step.from, step.event);
-                const cause = sender === "link" ? causesOf(all, manifest, name, step.event)[0] : undefined;
-                return (
-                  <span key={index} className="mv-route-step">
-                    {index > 0 && <Icon name="chevron" size={11} className="mv-route-then" />}
-                    <span className="mv-chip">{cause ? `${human(cause.machine.name)}: ${lower(cause.event)}` : human(step.event)}</span>
-                  </span>
-                );
-              })}
-            </p>
-          </Section>
-        )}
-      </StateSections>
+    <div className="mv-card state about">
+      <StateSections manifest={manifest} kind={kind} about only />
     </div>
+  );
+}
+
+/** The doors that would bring the row from where it is now to a state, in order, named as the doors are. */
+function RouteSection({ manifest, all, route }: { manifest: Manifest; all: Manifest[]; route: Transition[] }) {
+  if (!route.length) return null;
+  return (
+    <Section label="To get here">
+      <p className="mv-route">
+        {route.map((step, index) => {
+          const { sender, name } = senderOf(manifest, step.from, step.event);
+          const cause = sender === "link" ? causesOf(all, manifest, name, step.event)[0] : undefined;
+          return (
+            <span key={index} className="mv-route-step">
+              {index > 0 && <Icon name="chevron" size={11} className="mv-route-then" />}
+              <span className="mv-chip">{cause ? `${human(cause.machine.name)}: ${lower(cause.event)}` : human(step.event)}</span>
+            </span>
+          );
+        })}
+      </p>
+    </Section>
   );
 }
 
@@ -1451,7 +1697,9 @@ export function Legend({ row, send }: { row?: boolean; send?: boolean }) {
           </Section>
         )}
         <Section label="Hover and click">
-          <p>{row ? "Hover a state, an arrow or a pill for what it means, and a state for the way there from here." : "Hover a state or an arrow for what it means. Click a state to open it in place; click it again, or press Escape, to close it."}</p>
+          <p>
+            {row ? "Hover an arrow or a pill for what it means, and a state to open it in place, with the way there from here." : "Hover an arrow for what it means, and a state to open it in place."} Click a state, or its pin, to keep it open; click it again, or press Escape, to let it close.
+          </p>
         </Section>
       </div>
     </Info>

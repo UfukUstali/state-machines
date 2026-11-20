@@ -45,6 +45,8 @@ const paths: Record<string, ReactNode> = {
   // An event that asks for something before it's sent: its door opens a form.
   input: <path d="M3.2 12.8h2.4l6.8-6.8-2.4-2.4-6.8 6.8zM9 4.6l2.4 2.4" />,
   payload: <path d="M5.8 2.4c-1.7 0-1.9 1-1.9 2.2 0 1.5.1 2.7-1.5 3.4 1.6.7 1.5 1.9 1.5 3.4 0 1.2.2 2.2 1.9 2.2M10.2 2.4c1.7 0 1.9 1 1.9 2.2 0 1.5-.1 2.7 1.5 3.4-1.6.7-1.5 1.9-1.5 3.4 0 1.2-.2 2.2-1.9 2.2" />,
+  // An open state kept open. Its head is filled when it's on.
+  pin: <path className="mv-pin-head" d="M5.6 2.2h4.8M6.5 2.2v3.9L4 9.1h8L9.5 6.1V2.2M8 9.1v4.9" />,
   // The page's own.
   home: <path d="M2.6 7.4 8 2.8l5.4 4.6M4.2 6.4v6.4h7.6V6.4" />,
   chevron: <path d="m6 3.6 4.4 4.4L6 12.4" />,
