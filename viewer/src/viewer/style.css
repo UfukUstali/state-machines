@@ -173,7 +173,7 @@
 /* The board: dots under the drawing to the panel's edges, moving with it as it's dragged (like the comparison
    window's canvas). The panel clips a drawing dragged past its edge. */
 .mv-panel:has(> .mv-diagram) { overflow: clip; }
-.mv-diagram::before { content: ""; position: absolute; z-index: -1; inset: -4px -16px -16px; border-radius: 0 0 13px 13px; pointer-events: none; background-image: radial-gradient(circle, color-mix(in srgb, var(--line2) 45%, var(--panel)) 1px, transparent 1.5px); background-size: 24px 24px; background-position: calc(12px + var(--pan-x, 0px)) calc(12px + var(--pan-y, 0px)); }
+.mv-diagram::before { content: ""; position: absolute; z-index: -1; inset: -4px -16px -16px; border-radius: 0 0 13px 13px; pointer-events: none; background-image: radial-gradient(circle, color-mix(in srgb, var(--line2) 25%, var(--panel)) 1px, transparent 1.5px); background-size: 24px 24px; background-position: calc(12px + var(--pan-x, 0px)) calc(12px + var(--pan-y, 0px)); }
 .mv-diagram:not(.has-pins) { cursor: grab; }
 .mv-diagram.panning, .mv-diagram.panning * { cursor: grabbing !important; user-select: none; }
 .mv-diagram.panning .mv-drawing { pointer-events: none; }
