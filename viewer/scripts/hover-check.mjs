@@ -183,6 +183,125 @@ await open("?s=contentSet");
   if (!page.url().includes("contentSet")) problems.push("letting go of a drag unpinned states");
 }
 
+// 8. With scroll bars that take room (as on Mike's Mac, 23 Nov): a state opened by hover, making the page scroll,
+//    doesn't set the drawing flipping between two sizes. The scroll bar's 15 px counted as a resize and the
+//    drawing re-fit the window with the state open, every frame. Headless hides scroll bars unless told not to.
+{
+  const scrolling = await chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
+  const tab = await scrolling.newPage({ viewport: { width: 1540, height: 1281 }, colorScheme: "dark" });
+  await tab.goto(`${base}/#/fixture/postEmail`);
+  await tab.waitForTimeout(1500);
+  const box = await tab.locator(".mv-state", { hasText: /^Cancelled/ }).first().boundingBox();
+  // From before the hover: one change as it opens (it may widen for the open box), and none after it, as the
+  // scroll bar comes (a cross-lab review found it shrank 15 px a frame later, every hover).
+  const record = () =>
+    tab.evaluate(() => {
+      window.__w = [];
+      const tick = () => (window.__w.push(Math.round(document.querySelector(".mv-map").getBoundingClientRect().width)), requestAnimationFrame(tick));
+      tick();
+    });
+  const changes = async () => (await tab.evaluate(() => window.__w)).filter((value, i, all) => i && value !== all[i - 1]);
+  await record();
+  await tab.mouse.move(box.x + box.width / 2, box.y + 12, { steps: 3 });
+  await tab.waitForTimeout(1600);
+  const sizes = await changes();
+  if (sizes.length > 1) problems.push(`with Cancelled opening under a scroll bar, the drawing changed size ${sizes.length} times: ${sizes.join(" / ")} px wide`);
+  // That only means something if a scroll bar did show (headless hides them unless told not to).
+  if (!(await tab.evaluate(() => innerWidth - document.documentElement.clientWidth > 0))) problems.push("no page scroll bar showed with Cancelled open: the scroll bar checks tested nothing");
+  // A scroll bar wider than usual (a page zoomed out, or a styled one): the same.
+  await tab.addStyleTag({ content: "::-webkit-scrollbar { width: 30px; height: 30px; background: #222 } ::-webkit-scrollbar-thumb { background: #555 }" });
+  await tab.mouse.move(2, 2);
+  await tab.waitForTimeout(900);
+  await record();
+  await tab.mouse.move(box.x + box.width / 2, box.y + 12, { steps: 3 });
+  await tab.waitForTimeout(1600);
+  const wide = await changes();
+  if (wide.length > 1) problems.push(`with a 30 px scroll bar, Cancelled opening changed the drawing's size ${wide.length} times: ${wide.join(" / ")} px wide`);
+
+  // From a cross-lab review of that fix (claude-2, 23 Nov):
+  const size = () => tab.evaluate(() => { const r = document.querySelector(".mv-map").getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height) }; });
+  const setDir = (dir, detail = "quiet") => tab.evaluate(([d, e]) => localStorage.setItem("machines-viewer:settings:v1", JSON.stringify({ direction: d, detail: e })), [dir, detail]);
+  const load = async (hash) => { await tab.goto(`${base}/#/fixture/postEmail${hash}`); await tab.reload(); await tab.waitForTimeout(1500); };
+  const pin = async (name) => { const at = await tab.locator(".mv-state", { hasText: new RegExp(`^${name}`) }).first().boundingBox(); await tab.mouse.click(at.x + at.width / 2, at.y + 12); await tab.mouse.move(2, 2); await tab.waitForTimeout(900); };
+  // - Loaded with Cancelled pinned, the drawing is the size it is when Cancelled is pinned after loading. (It
+  //   saved the closed size before the width was known, and loaded about 10% bigger.)
+  //   Detailed too, where names on every arrow stick out past the boxes.
+  for (const detail of ["quiet", "detailed"]) {
+    await setDir("vertical", detail);
+    await load("?s=cancelled");
+    const linked = await size();
+    await load("");
+    await pin("Cancelled");
+    const clicked = await size();
+    if (Math.abs(linked.w - clicked.w) > 1 || Math.abs(linked.h - clicked.h) > 1) problems.push(`${detail}, loaded with Cancelled pinned the drawing is ${linked.w}x${linked.h}, pinned after loading ${clicked.w}x${clicked.h}`);
+  }
+  await setDir("vertical");
+  // - With Cancelled open, the frame narrowing by a scroll bar's 15 px (a page whose scroll bar isn't the
+  //   window's) changes neither the word size nor, beyond those 15 px, the drawing.
+  await load("?s=cancelled");
+  const word = () => tab.evaluate(() => getComputedStyle(document.querySelector(".mv-state-name")).fontSize);
+  const [w0, s0] = [await word(), await size()];
+  await tab.setViewportSize({ width: 1540 - 15, height: 1281 });
+  await tab.waitForTimeout(600);
+  const [w1, s1] = [await word(), await size()];
+  await tab.setViewportSize({ width: 1540, height: 1281 });
+  if (w0 !== w1 || s0.w - s1.w > 16) problems.push(`15 px narrower with Cancelled open: words ${w0} to ${w1}, drawing ${s0.w} to ${s1.w} px wide`);
+  // - Switching direction with Cancelled pinned gives the size that switching first, then pinning, does.
+  await setDir("horizontal");
+  await load("?s=cancelled");
+  const switched = await size();
+  await load("");
+  await pin("Cancelled");
+  const fresh = await size();
+  if (Math.abs(switched.w - fresh.w) > 1 || Math.abs(switched.h - fresh.h) > 1) problems.push(`switched to horizontal with Cancelled pinned the drawing is ${switched.w}x${switched.h}, pinned after switching ${fresh.w}x${fresh.h}`);
+  await setDir("vertical");
+  // - Resting 2 px inside Cancelled's left and right edges, it stays open and the drawing stays put.
+  for (const [name, edge] of [["Cancelled", "left"], ["Cancelled", "right"], ["Already emailed", "left"], ["Already emailed", "right"]]) {
+    await load("");
+    const at = await tab.locator(".mv-state", { hasText: new RegExp(`^${name}`) }).first().boundingBox();
+    await tab.mouse.move(edge === "left" ? at.x + 2 : at.x + at.width - 2, at.y + 12, { steps: 3 });
+    await tab.waitForTimeout(800);
+    await tab.evaluate(() => {
+      window.__s = [];
+      const tick = () => (window.__s.push(`${document.querySelectorAll(".mv-state.open").length}@${Math.round(document.querySelector(".mv-map").getBoundingClientRect().x)}`), requestAnimationFrame(tick));
+      tick();
+    });
+    await tab.waitForTimeout(2000);
+    const seen = [...new Set(await tab.evaluate(() => window.__s))];
+    if (seen.length > 1 || !seen[0]?.startsWith("1@")) problems.push(`resting inside ${name}'s ${edge} edge, open states @ drawing x went ${seen.join(" / ")}`);
+  }
+  // - A page that scrolls in an inner pane, not the window (its bar isn't the window's): Cancelled opening
+  //   settles, rather than resizing every frame.
+  await load("");
+  await tab.addStyleTag({ content: "html, body { overflow: hidden } .mv-page { height: 100vh; overflow-y: auto; box-sizing: border-box }" });
+  await tab.waitForTimeout(600);
+  {
+    const at = await tab.locator(".mv-state", { hasText: /^Cancelled/ }).first().boundingBox();
+    await tab.mouse.move(at.x + at.width / 2, at.y + 12, { steps: 3 });
+    await tab.waitForTimeout(1200);
+    await record();
+    await tab.waitForTimeout(800);
+    const late = await changes();
+    if (late.length) problems.push(`in an inner scrolling pane, with Cancelled open the drawing kept changing size: ${late.join(" / ")} px wide`);
+  }
+  // - Narrowing the window a pixel at a time, nothing open, horizontal (a wide drawing that fills its frame):
+  //   the drawing is never wider than its frame.
+  await setDir("horizontal");
+  await load("");
+  for (let step = 0; step < 30; step++) {
+    await tab.setViewportSize({ width: 1540 - step, height: 1281 });
+    await tab.waitForTimeout(60);
+    const over = await tab.evaluate(() => document.querySelector(".mv-map").getBoundingClientRect().width - document.querySelector(".mv-diagram").clientWidth);
+    if (over > 0.5) {
+      problems.push(`narrowed to ${1540 - step} px, the drawing is ${Math.round(over)} px wider than its frame`);
+      break;
+    }
+  }
+  await tab.setViewportSize({ width: 1540, height: 1281 });
+  await setDir("vertical");
+  await scrolling.close();
+}
+
 await browser.close();
 if (problems.length) {
   console.error(`Hover check failed:\n- ${problems.join("\n- ")}`);

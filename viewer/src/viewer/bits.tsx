@@ -124,6 +124,53 @@ export function useRoomBelow(ref: { current: HTMLElement | null }, min = 360) {
   return room;
 }
 
+/**
+ * A box's width as the page gives it with a scroll bar showing, whether one is or not: what a drawing is sized
+ * for, so a scroll bar coming or going doesn't resize it. With scroll bars always shown, a state opened by hover
+ * made the page scroll, the bar narrowed the box, the drawing shrank, the page fit, the bar went, and round it
+ * went every frame (Mike, 23 Nov). The bar's width is measured (a hidden box that always scrolls: 0 for overlay
+ * scroll bars, wider at a lower zoom), and so is the page's own bar, if it has one. A box in a pane that scrolls
+ * itself isn't covered: its bar narrows the box as it comes.
+ */
+export function useWidthBesideScrollbar<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [size, setSize] = useState({ width: 0, bar: 0 });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // A plain scroll bar's width, from a box that always scrolls: put in, read and taken out at once, fixed so it
+    // adds nothing to the page's scrolling (at -9999px it scrolled a right-to-left page sideways). Again on
+    // resize, which zoom fires too. A page bar wider than that (styled on the page) is learned when it shows.
+    let bar = 0;
+    const plain = () => {
+      const probe = document.createElement("div");
+      probe.style.cssText = "position:fixed;top:0;left:0;width:100px;height:100px;overflow:scroll;visibility:hidden;pointer-events:none;border:0;padding:0";
+      document.body.appendChild(probe);
+      bar = probe.offsetWidth - probe.clientWidth;
+      probe.remove();
+    };
+    const measure = () => {
+      const showing = Math.max(0, window.innerWidth - document.documentElement.clientWidth);
+      bar = Math.max(bar, showing);
+      setSize((now) => {
+        const next = { width: Math.max(0, el.clientWidth + showing - bar), bar };
+        return now.width === next.width && now.bar === next.bar ? now : next;
+      });
+    };
+    plain();
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    const resized = () => (plain(), measure());
+    addEventListener("resize", resized);
+    return () => {
+      watch.disconnect();
+      removeEventListener("resize", resized);
+    };
+  }, []);
+  return [ref, size.width, size.bar] as const;
+}
+
 /** A box's width, as it changes. */
 export function useWidth<T extends HTMLElement>() {
   const ref = useRef<T>(null);

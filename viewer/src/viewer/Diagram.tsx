@@ -13,7 +13,7 @@
 // state's timer and the names of its data, and every count, zeros too. Names
 // that can't find a clear spot are left off, the longest arrows' first.
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
-import { Info, Ring, Spinner, timerLeft, useDismiss, useNow, useRoomBelow, useWidth } from "./bits";
+import { Info, Ring, Spinner, timerLeft, useDismiss, useNow, useRoomBelow, useWidthBesideScrollbar } from "./bits";
 
 // The most a small drawing is scaled up to fill its room: about 18px words at most.
 const MAX_GROW = 1.45;
@@ -223,7 +223,12 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   const dir = settings.direction;
   const showIn = settings.arrowsIn === "on";
   const showOut = settings.arrowsOut === "on";
-  const [frame, width] = useWidth<HTMLDivElement>();
+  // Sized as if the page's scroll bar is always showing, so one coming or going doesn't resize the drawing.
+  const [frame, width, bar] = useWidthBesideScrollbar<HTMLDivElement>();
+  // While a state is open, a width within a scroll bar of the one it opened at counts as the same: where the page
+  // isn't what scrolls (an inner pane), or the box doesn't narrow by just the bar (a centred column, a share of a
+  // grid), a bar coming or going still moves the width, and resizing with it looped (a cross-lab review, 23 Nov).
+  const sameWidth = (other: number) => Math.abs(other - width) <= bar + 2;
   const room = useRoomBelow(frame);
   /** How much a drawing is shrunk to fit: across, to the width it has; down, to the window, but by no more than FIT_DOWN. */
   const fitOf = (drawing: { width: number; height: number }) => Math.min(1, width / drawing.width, Math.max(FIT_DOWN, room / drawing.height));
@@ -341,8 +346,16 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   // The words grow by as much as the drawing is shrunk to fit (across, or down: `fitOf`), so they're read at the same size.
   const kOf = (drawing: { width: number; height: number }) => Math.round(Math.min(1.25, 1 / (width ? fitOf(drawing) : 1)) * 20) / 20;
   // The word size is the closed drawing's: opening a state moves the others aside, it doesn't zoom them.
-  const k = kOf(sized(kOf(layout(manifest, grown(1, true), path, dir)), true));
+  // The word size is held while a state is open, the same way, so a bar can't re-lay the drawing out.
+  const kHeld = useRef<{ key: string; width: number; k: number } | null>(null);
+  const kKey = `${manifest.name}|${dir}|${detailed}|${token ?? ""}|${room}|${lines}`;
+  let k = kOf(sized(kOf(layout(manifest, grown(1, true), path, dir)), true));
+  if (want.length && kHeld.current?.key === kKey && sameWidth(kHeld.current.width)) k = kHeld.current.k;
+  else if (width) kHeld.current = { key: kKey, width, k };
+  // The drawing with nothing open, at this word size: where an opening state grows from, and (by its size) which
+  // closed drawing a remembered scale was for.
   const lay = sized(k);
+  const shut = laidList.length ? sized(k, true) : lay;
   const said = useMemo(() => detailsAt(k), [manifest, token, laidKey, detailed, k]); // eslint-disable-line react-hooks/exhaustive-deps
   const ownAbout = tokenAbout(k, dataWOf(k));
   // Where the token's data starts: under its description, if that's shown.
@@ -616,17 +629,32 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   // width and the window's height below it) up to MAX_GROW, so its words stay readable rather than
   // huge: a machine is the point of the page, and shouldn't sit in a thin strip on a big screen.
   const fitWidth = width ? width / view.width : 1;
-  const grow = Math.min(fitWidth, room / view.height, MAX_GROW);
-  // With a state open, the drawing keeps the scale it had closed (it grows taller, not smaller), unless
-  // it would no longer fit across. Then it's held at the smallest it took while states are open, so moving
-  // from one to the next doesn't zoom out and in again.
-  const restScale = useRef<{ width: number; room: number; scale: number; held: number } | null>(null);
-  // One a little taller than the window shrinks to fit it, so the page doesn't scroll for the last few rows
-  // (Mike, 23 Nov: a scroll bar for 20 px); a much taller one scrolls, rather than shrink its words past reading.
-  let scale = width ? (grow > 1 ? grow : fitOf(view)) : 1;
-  const rest = restScale.current;
-  if (!laidList.length) restScale.current = { width, room, scale, held: scale };
-  else if (rest && rest.width === width && rest.room === room) scale = rest.held = Math.min(rest.held, fitWidth);
+  /** The scale for the drawing closed, `w` by `h`: grown to fill the room, or shrunk to fit it (by no more than FIT_DOWN down). */
+  const closedScale = (w: number, h: number) => {
+    if (!width) return 1;
+    const grow = Math.min(width / w, room / h, MAX_GROW);
+    return grow > 1 ? grow : fitOf({ width: w, height: h });
+  };
+  // With a state open, the drawing keeps the scale it has closed (it grows taller, not smaller), unless it would
+  // no longer fit across. Then it's held at the smallest it took while states are open, so moving from one to the
+  // next doesn't zoom out and in again. The closed scale is the one last drawn closed, for the same closed drawing
+  // (its layout's size: another machine, direction, detail or row's data is another drawing) at the same width
+  // and room. Fitted to the drawing with a state open, it flipped between two sizes every frame (Mike, 23 Nov).
+  // Only with no closed scale to go by (a link that opens with states pinned, or a setting changed while they
+  // are) is it worked out from the closed layout, with the open drawing's room for doors and names.
+  const restKey = `${manifest.name}|${dir}|${detailed}|${token ?? ""}|${Math.round(shut.width)}x${Math.round(shut.height)}|${room}`;
+  const restScale = useRef<{ key: string; width: number; closed: number; held: number } | null>(null);
+  const rest = restScale.current?.key === restKey && sameWidth(restScale.current.width) ? restScale.current : null;
+  let scale: number;
+  if (!laidList.length) {
+    scale = closedScale(view.width, view.height);
+    if (width) restScale.current = { key: restKey, width, closed: scale, held: scale };
+  } else if (rest) scale = rest.held = Math.min(rest.held, rest.closed, fitWidth);
+  else {
+    const closed = closedScale(shut.width + view.width - lay.width, shut.height + view.height - lay.height);
+    scale = Math.min(closed, fitWidth);
+    if (width) restScale.current = { key: restKey, width, closed, held: scale };
+  }
 
   // The states at the other end of a focused state's lit arrows stay clear: where it can go, and (with arrows in
   // on) where it can be reached from.
@@ -718,7 +746,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   };
   const routeTo = (kind: string) => (token && kind !== token ? shortest(manifest, token, kind) : []);
   /** A state's box's width with none open: where an opening one grows from. */
-  const closedW = (kind: string) => sized(k, true).boxes[kind]?.w;
+  const closedW = (kind: string) => shut.boxes[kind]?.w;
 
   // Opening and closing a state glides: the boxes slide to their new places (a CSS transition on each one's
   // translate, while the drawing has `gliding`), the open one grows, an arrow whose route keeps its shape
