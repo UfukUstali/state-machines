@@ -36,10 +36,13 @@ const open = async (hash) => {
       requestAnimationFrame(tick);
     };
     tick();
+    // A re-insert is an element taken out and put back in one update: the same kind of thing, same words. A
+    // name newly shown (a faint arrow hovered: its name appears) is an insert, not a re-insert.
+    const sign = (node) => `${node.getAttribute("class")}|${node.textContent}`;
+    const watched = (node) => node.nodeType === 1 && node.matches?.(".mv-label-lines, .mv-state, .mv-edge");
     new MutationObserver((records) => {
-      for (const record of records)
-        for (const node of record.addedNodes)
-          if (node.nodeType === 1 && node.matches?.(".mv-label-lines, .mv-state, .mv-edge")) window.__added.push(node.getAttribute("class"));
+      const removed = new Set(records.flatMap((record) => [...record.removedNodes].filter(watched).map(sign)));
+      for (const record of records) for (const node of record.addedNodes) if (watched(node) && removed.has(sign(node))) window.__added.push(sign(node));
     }).observe(document.querySelector(".mv-map"), { subtree: true, childList: true });
   });
 };
@@ -61,7 +64,9 @@ const centres = (selector, pattern) =>
 const runs = (values) => values.reduce((all, value) => (all.length && all.at(-1)[0] === value ? (all.at(-1)[1]++, all) : [...all, [value, 1]]), []);
 
 // 1. Two states pinned: sweep slowly over every pill by them and back. No card flashes and none blinks out
-//    between two, nothing in the drawing is re-inserted, and nothing moves.
+//    between two, nothing in the drawing is re-inserted, and nothing moves. (Headless, each pointer step takes
+//    50-70 ms, so the pointer can rest on a faint arrow long enough to light it and show its name: that's
+//    meant, and not counted.)
 await open("?s=creatingCampaign,contentSet");
 {
   const pills = (await centres(".mv-label-pill", "Failed|Stuck|Cancel|Content set|Sending")).sort((p, q) => p.y - q.y || p.x - q.x);
@@ -105,7 +110,10 @@ await open("");
 {
   const [state] = await centres(".mv-state", "^Checking live");
   await page.mouse.move(state.x, state.y, { steps: 4 });
-  await page.waitForTimeout(500);
+  // Its pills are where they'll stay once it's open and done gliding: measured mid-glide, the pointer aimed at
+  // where a pill was and landed on the board.
+  await page.waitForFunction(() => document.querySelector(".mv-state.open") && !document.querySelector(".mv-map.gliding"));
+  await page.waitForTimeout(300);
   const [stuck] = await centres(".mv-label-pill", "^Stuck$");
   await page.mouse.move(stuck.x, stuck.y, { steps: 8 });
   await reset();
@@ -154,6 +162,25 @@ await open("?s=creatingCampaign,contentSet");
   await page.mouse.click(pill.x, pill.y);
   await page.waitForTimeout(400);
   if (!page.url().includes("creatingCampaign") || !page.url().includes("contentSet")) problems.push(`clicking the Sending pill unpinned states (url ${page.url()})`);
+}
+
+// 7. Dragging the board from its background moves the drawing, and the dots with it. Passing over states on
+//    the way opens none, and letting go keeps the pinned states pinned.
+await open("?s=contentSet");
+{
+  await page.mouse.move(150, 700);
+  await page.mouse.down();
+  const [queued] = await centres(".mv-state", "^Queued");
+  await page.mouse.move(queued.x, queued.y + 300, { steps: 20 });
+  await page.waitForTimeout(500);
+  const during = await page.evaluate(() => document.querySelectorAll(".mv-state.open").length);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  const after = await page.evaluate(() => ({ moved: document.querySelector(".mv-drawing").style.translate, dots: getComputedStyle(document.querySelector(".mv-diagram"), "::before").backgroundPosition }));
+  if (during !== 1) problems.push(`dragging the board over states opened them (${during} open)`);
+  if (!after.moved || after.moved === "0px") problems.push("dragging the board didn't move the drawing");
+  if (after.dots.startsWith("12px 12px")) problems.push("dragging the board left its dots behind");
+  if (!page.url().includes("contentSet")) problems.push("letting go of a drag unpinned states");
 }
 
 await browser.close();

@@ -59,6 +59,14 @@ const paths: Record<string, ReactNode> = {
       <path d="M8 7.3v3.6M8 5h.01" />
     </>
   ),
+  // Put a moved drawing back where it started.
+  recentre: (
+    <>
+      <circle cx="8" cy="8" r="4.2" />
+      <path d="M8 1.6v2.2M8 12.2v2.2M1.6 8h2.2M12.2 8h2.2" />
+      <circle cx="8" cy="8" r="0.9" fill="currentColor" />
+    </>
+  ),
   rows: <path d="M2.8 4.2h10.4M2.8 8h10.4M2.8 11.8h10.4" />,
   settings: (
     <>

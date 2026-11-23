@@ -168,14 +168,27 @@
 .mv-mini a:hover .mv-mini-name { fill: var(--ink); }
 
 /* ---------- the drawing ---------- */
-.mv-diagram { min-width: 0; }
+.mv-diagram { min-width: 0; position: relative; isolation: isolate; }
 .mv-drawing { position: relative; }
+/* The board: dots under the drawing to the panel's edges, moving with it as it's dragged (like the comparison
+   window's canvas). The panel clips a drawing dragged past its edge. */
+.mv-panel:has(> .mv-diagram) { overflow: clip; }
+.mv-diagram::before { content: ""; position: absolute; z-index: -1; inset: -4px -16px -16px; border-radius: 0 0 13px 13px; pointer-events: none; background-image: radial-gradient(circle, var(--line2) 1.1px, transparent 1.6px); background-size: 24px 24px; background-position: calc(12px + var(--pan-x, 0px)) calc(12px + var(--pan-y, 0px)); }
+.mv-diagram:not(.has-pins) { cursor: grab; }
+.mv-diagram.panning, .mv-diagram.panning * { cursor: grabbing !important; user-select: none; }
+.mv-diagram.panning .mv-drawing { pointer-events: none; }
+/* Back to the middle: eased, where a drag follows the pointer. */
+.mv-diagram:not(.panning) .mv-drawing:not(.gliding) { transition: translate 0.2s cubic-bezier(0.33, 1, 0.68, 1); }
+.mv-diagram:not(.panning)::before { transition: background-position 0.2s cubic-bezier(0.33, 1, 0.68, 1); }
+.mv-recentre-at { position: sticky; z-index: 9; top: calc(var(--mv-top, 0px) + var(--mv-bar-h, 0px) + 50px); height: 0; }
+.mv-recentre { position: absolute; right: 0; top: 6px; background: var(--raised); border-color: var(--line2); animation: mv-fade 0.15s both; }
+.mv-recentre:hover { color: var(--ink); }
 .mv-drawing.vertical { width: max-content; margin: 0 auto; }
 .mv-map { display: block; overflow: visible; user-select: none; }
 .mv-start { fill: var(--faint); }
 
 /* Hovering a state: everything not tied to it fades almost away, so its arrows in and out stand alone. */
-.mv-state, .mv-edge, .mv-label-lines, .mv-trail { transition: opacity 0.12s; }
+.mv-state, .mv-state > *, .mv-edge, .mv-label-lines, .mv-trail { transition: opacity 0.12s; }
 /* Opening or closing a state, the drawing makes room: everything placed by a translate glides to its new place,
    the open box grows, and arrows whose routes keep their shape tween. (Those that don't cross-fade, in Diagram.) */
 .mv-map.gliding { --glide: 0.13s cubic-bezier(0.33, 1, 0.68, 1); }
@@ -193,10 +206,12 @@
 @media (prefers-reduced-motion: reduce) {
   .mv-map.gliding *, .mv-drawing.gliding { transition-duration: 0s !important; animation-delay: 0s !important; }
 }
-.mv-map.focusing .mv-state:not(.related) { opacity: 0.2; }
+/* A faded state fades its outline and words, not its fill: see-through, the board's dots showed in it. */
+.mv-map.focusing .mv-state:not(.related) > :not(.mv-state-box) { opacity: 0.2; }
+.mv-map.focusing .mv-state:not(.related) > .mv-state-box { stroke-opacity: 0.2; }
 .mv-map.focusing .mv-edge:not(.in):not(.out):not(.route):not(.lit) { opacity: 0.06; }
 .mv-map.focusing .mv-label-lines:not(.in):not(.out):not(.route):not(.lit) { opacity: 0.06; }
-.mv-state-box { fill: var(--panel); stroke: var(--line); stroke-width: 1; transition: stroke 0.15s, fill 0.15s; }
+.mv-state-box { fill: var(--panel); stroke: var(--line); stroke-width: 1; transition: stroke 0.15s, fill 0.15s, stroke-opacity 0.12s; }
 .mv-state-inner { fill: none; stroke: var(--line); stroke-width: 1; transition: stroke 0.15s; pointer-events: none; }
 .mv-state-name { font: 500 calc(13px * var(--k, 1)) var(--sans); fill: var(--faint); text-anchor: middle; transition: fill 0.15s; pointer-events: none; }
 .mv-state.near .mv-state-name { fill: var(--muted); }
@@ -215,7 +230,7 @@
 .mv-state.can { cursor: var(--cur-pin); }
 .mv-state.can.picked { cursor: var(--cur-unpin); }
 .mv-diagram.has-pins { cursor: var(--cur-clear); }
-.mv-diagram.has-pins :is(.mv-edge, .mv-label-pill, .mv-float, .mv-panel-head) { cursor: default; }
+.mv-diagram :is(.mv-edge, .mv-label-pill, .mv-float, .mv-panel-head) { cursor: default; }
 /* Picked and opened: its description, state and timers in its box under its name, set as the card sets them,
    scaled by --k with the drawing's other words. Measured first, off screen (.mv-measure), to size the box. */
 .mv-state-open { overflow: visible; }
@@ -246,7 +261,8 @@
   .mv-pin-glyph, .mv-pin .mv-pin-head { transition: none; }
 }
 /* While another state is hovered, the opened one stays a little clearer than the rest: it's where you'll come back to. */
-.mv-map.focusing .mv-state.open:not(.related) { opacity: 0.35; }
+.mv-map.focusing .mv-state.open:not(.related) > :not(.mv-state-box) { opacity: 0.35; }
+.mv-map.focusing .mv-state.open:not(.related) > .mv-state-box { stroke-opacity: 0.35; }
 /* In the rules and type views there's no token, so every state reads at full strength. */
 .mv-map:not(:has(.mv-token)) .mv-state-name { fill: var(--text); }
 .mv-map:not(:has(.mv-token)) .mv-state-box, .mv-map:not(:has(.mv-token)) .mv-state-inner { stroke: var(--line2); }

@@ -625,9 +625,56 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     ...looks.flatMap(({ edge }) => runs(edge).map((rect) => ({ rect: toPx(rect), weight: 3 }))),
   ];
   const bounds = { w: view.width * scale, h: view.height * scale };
+  // The drawing sits on a dotted board and drags around it like a canvas (Mike, 23 Nov): a drag that starts on
+  // the background moves the whole drawing, cards and all, and the dots with it. A press that doesn't move is
+  // still a click. Kept per machine; a new one starts in the middle.
+  const [pan, setPan] = useState({ of: manifest.name, x: 0, y: 0 });
+  const moved = pan.of === manifest.name ? pan : { x: 0, y: 0 };
+  const drag = useRef<{ id: number; x: number; y: number; from: { x: number; y: number }; on: boolean } | null>(null);
+  const [panning, setPanning] = useState(false);
+  // A drag ends in a click on the background, which mustn't also let the pinned states go.
+  const dragged = useRef(false);
+  /** The drawing's offset, held so at least `KEEP` px of it stays on the board. */
+  const panTo = (x: number, y: number) => {
+    const [w, h] = [bounds.w - KEEP, bounds.h - KEEP];
+    const sx = Math.max(w, (width + bounds.w) / 2 - KEEP);
+    setPan({ of: manifest.name, x: Math.round(Math.max(-sx, Math.min(sx, x))), y: Math.round(Math.max(-h, Math.min(h, y))) });
+  };
+  const onBackground = (target: EventTarget) => !(target as Element).closest(".mv-state, .mv-edge, .mv-label-pill, .mv-door, .mv-float, .mv-recentre");
+  const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    dragged.current = false;
+    if (event.button !== 0 || event.pointerType === "touch" || !onBackground(event.target)) return;
+    // No text selection as it drags.
+    event.preventDefault();
+    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, from: moved, on: false };
+  };
+  const dragMove = (event: PointerEvent<HTMLDivElement>) => {
+    const now = drag.current;
+    if (!now || now.id !== event.pointerId) return false;
+    const [dx, dy] = [event.clientX - now.x, event.clientY - now.y];
+    if (!now.on) {
+      if (Math.hypot(dx, dy) < DRAG_FROM) return true;
+      // Off it goes: whatever was hovered lets go, and nothing under the pointer opens on the way.
+      now.on = true;
+      setPanning(true);
+      clearTimeout(settle.current);
+      setHoverNow(null);
+      hoverOn.leave();
+      frame.current?.setPointerCapture(event.pointerId);
+    }
+    panTo(now.from.x + dx, now.from.y + dy);
+    return true;
+  };
+  const pointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    if (drag.current?.id !== event.pointerId) return;
+    dragged.current = drag.current.on;
+    drag.current = null;
+    setPanning(false);
+  };
   // A click on the drawing's background lets every pinned state go.
   const background = (event: MouseEvent) => {
-    if (pins.length && !(event.target as Element).closest(".mv-state, .mv-edge, .mv-label-pill, .mv-door, .mv-float")) setPins([]);
+    if (dragged.current) return void (dragged.current = false);
+    if (pins.length && onBackground(event.target)) setPins([]);
   };
   // A click on a state (or its pin) pins it, at once, beside any others; on a pinned one, lets it go (it stays
   // open while hovered).
@@ -639,7 +686,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   // Where the pointer really is: a state's box (an open one's whole box, pin and all), or one of the open
   // state's arrows, which keep it open so its arrows' cards can be read.
   const pointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === "touch") return;
+    if (event.pointerType === "touch" || dragMove(event)) return;
     const target = event.target as Element;
     const kind = (target.closest?.(".mv-state") as SVGElement | null)?.dataset.kind;
     // An arrow's line or its name's pill: the pill sits over the line, and leaving the open state for it closed
@@ -744,7 +791,25 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   });
 
   return (
-    <div className={`mv-diagram ${pins.length ? "has-pins" : ""}`} ref={frame} onClick={background} onPointerMove={pointerMove} onPointerLeave={() => (hoverOn.leave(), setHover(null))}>
+    <div
+      className={`mv-diagram ${pins.length ? "has-pins" : ""} ${panning ? "panning" : ""}`}
+      ref={frame}
+      style={{ "--pan-x": `${moved.x}px`, "--pan-y": `${moved.y}px` } as CSSProperties}
+      onClick={background}
+      onPointerDown={pointerDown}
+      onPointerMove={pointerMove}
+      onPointerUp={pointerUp}
+      onPointerCancel={pointerUp}
+      onPointerLeave={() => drag.current?.on || (hoverOn.leave(), setHover(null))}
+    >
+      {/* Back to the middle once dragged: kept in view under the panel's name as a tall drawing scrolls. */}
+      <div className="mv-recentre-at">
+        {!!(moved.x || moved.y) && (
+          <button className="mv-iconbtn mv-recentre" aria-label="Back to the middle" title="Back to the middle" onClick={() => panTo(0, 0)}>
+            <Icon name="recentre" size={15} />
+          </button>
+        )}
+      </div>
       {want.map((kind) => (
         <div
           key={kind}
@@ -761,7 +826,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
         </div>
       ))}
       {/* What floats is placed in the drawing's own pixels, so it shares this box with the drawing. Vertical, the box is centred: a tall, narrow drawing. */}
-      <div className={`mv-drawing ${dir} ${gliding ? "gliding" : ""}`} style={{ height: view.height * scale }}>
+      <div className={`mv-drawing ${dir} ${gliding ? "gliding" : ""}`} style={{ height: view.height * scale, translate: `${moved.x}px ${moved.y}px` }}>
         <svg ref={svgRef} className={`mv-map ${focused.size ? "focusing" : ""} ${gliding ? "gliding" : ""}`} width={view.width * scale} height={view.height * scale} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} style={{ "--k": k } as CSSProperties}>
           <g ref={rootRef}>
           {/* History under everything: the arrows this row took, warm. */}
@@ -1127,6 +1192,10 @@ const CLOSE_AFTER = 180;
 const GLIDE = 130;
 /** How long a card waits before switching to another target, or going: longer than a pointer takes to cross a gap. */
 const HOVER_SETTLE = 90;
+/** How far a press on the background moves, in px, before it's a drag rather than a click. */
+const DRAG_FROM = 4;
+/** How much of a dragged drawing stays on the board, in px. */
+const KEEP = 120;
 /** How long a focused state's arrows take to grow out of it. */
 const DRAW = 180;
 const GLIDE_EASE = "cubic-bezier(0.33, 1, 0.68, 1)";
