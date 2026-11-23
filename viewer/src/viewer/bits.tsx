@@ -97,19 +97,30 @@ export function Info({ children, side = "left" }: { children: ReactNode; side?: 
 /**
  * How much of the window is left below a box's top, as the window resizes: the height a
  * drawing can grow into before the page has to scroll. Never less than `min`.
+ *
+ * Less what closes the box off below it: the bottom padding, border and margin of each box it ends
+ * (its panel's, the page's). A fixed 40 px guess was 25 px short of the viewer's own page, so a
+ * drawing that fit the window still scrolled it (Mike, 23 Nov). Content after it doesn't count: the
+ * drawing fills the window, and what follows is scrolled to.
  */
-export function useRoomBelow(ref: { current: HTMLElement | null }, min = 360, gap = 40) {
+export function useRoomBelow(ref: { current: HTMLElement | null }, min = 360) {
   const [room, setRoom] = useState(min);
   useLayoutEffect(() => {
     const measure = () => {
       const el = ref.current;
       if (!el) return;
-      setRoom(Math.max(min, window.innerHeight - (el.getBoundingClientRect().top + window.scrollY) - gap));
+      let below = 0;
+      for (let child: HTMLElement = el, box = el.parentElement; box && box !== document.documentElement; child = box, box = box.parentElement) {
+        if (box.lastElementChild !== child) break;
+        const style = getComputedStyle(box);
+        below += parseFloat(style.paddingBottom) + parseFloat(style.borderBottomWidth) + parseFloat(style.marginBottom);
+      }
+      setRoom(Math.max(min, Math.floor(window.innerHeight - (el.getBoundingClientRect().top + window.scrollY) - below)));
     };
     measure();
     addEventListener("resize", measure);
     return () => removeEventListener("resize", measure);
-  }, [ref, min, gap]);
+  }, [ref, min]);
   return room;
 }
 

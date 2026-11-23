@@ -17,6 +17,8 @@ import { Info, Ring, Spinner, timerLeft, useDismiss, useNow, useRoomBelow, useWi
 
 // The most a small drawing is scaled up to fill its room: about 18px words at most.
 const MAX_GROW = 1.45;
+/** The most a drawing taller than the window shrinks to fit it, before the page scrolls instead. */
+const FIT_DOWN = 0.8;
 import { Icon } from "./icons";
 import { DOOR_H, H, along, layout, placeDoors, widthOf, type Box, type Edge, type Extra, type Pt, type Side } from "./layout";
 import { useSettings } from "./settings";
@@ -223,6 +225,8 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   const showOut = settings.arrowsOut === "on";
   const [frame, width] = useWidth<HTMLDivElement>();
   const room = useRoomBelow(frame);
+  /** How much a drawing is shrunk to fit: across, to the width it has; down, to the window, but by no more than FIT_DOWN. */
+  const fitOf = (drawing: { width: number; height: number }) => Math.min(1, width / drawing.width, Math.max(FIT_DOWN, room / drawing.height));
   const [hover, setHoverNow] = useState<Hover>(null);
   // Arrows, pills and doors sit close together, with gaps between them that are background or another
   // arrow's line. Set on every enter and leave, the card blinked off and on, or flashed a neighbour's card,
@@ -334,7 +338,8 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     const w = Math.max(dataW, about && detailed ? ABOUT_W : 0);
     return layout(manifest, { ...grown(kk, rest), ...(token && (lines || about) ? { [token]: { h: Math.ceil(lines * DATA_LINE * kk + about * DETAIL_LINE * kk) + 6, w: Math.ceil(w / 8) * 8 } } : {}) }, path, dir);
   };
-  const kOf = (drawing: { width: number }) => Math.round(Math.min(1.25, 1 / (width ? Math.min(1, width / drawing.width) : 1)) * 20) / 20;
+  // The words grow by as much as the drawing is shrunk to fit (across, or down: `fitOf`), so they're read at the same size.
+  const kOf = (drawing: { width: number; height: number }) => Math.round(Math.min(1.25, 1 / (width ? fitOf(drawing) : 1)) * 20) / 20;
   // The word size is the closed drawing's: opening a state moves the others aside, it doesn't zoom them.
   const k = kOf(sized(kOf(layout(manifest, grown(1, true), path, dir)), true));
   const lay = sized(k);
@@ -608,7 +613,9 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   // it would no longer fit across. Then it's held at the smallest it took while states are open, so moving
   // from one to the next doesn't zoom out and in again.
   const restScale = useRef<{ width: number; room: number; scale: number; held: number } | null>(null);
-  let scale = width ? (grow > 1 ? grow : Math.min(1, fitWidth)) : 1;
+  // One a little taller than the window shrinks to fit it, so the page doesn't scroll for the last few rows
+  // (Mike, 23 Nov: a scroll bar for 20 px); a much taller one scrolls, rather than shrink its words past reading.
+  let scale = width ? (grow > 1 ? grow : fitOf(view)) : 1;
   const rest = restScale.current;
   if (!laidList.length) restScale.current = { width, room, scale, held: scale };
   else if (rest && rest.width === width && rest.room === room) scale = rest.held = Math.min(rest.held, fitWidth);
