@@ -296,6 +296,7 @@
 .mv-edge.in .mv-edge-line, .mv-edge.in .mv-edge-head { stroke: var(--in); stroke-width: 1.5; }
 /* Out is green, not white: white (ink) already means the row's own state and a hovered arrow. Not red: red means refused. */
 .mv-edge.out .mv-edge-line, .mv-edge.out .mv-edge-head { stroke: var(--out); stroke-width: 1.5; }
+.mv-edge.in .mv-edge-line, .mv-edge.in .mv-edge-head { stroke: var(--in); stroke-width: 1.5; }
 .mv-edge.route .mv-edge-line { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 0.5 5; }
 .mv-edge.route .mv-edge-head { stroke: var(--ink); stroke-width: 1.6; }
 .mv-edge.lit .mv-edge-line, .mv-edge.lit .mv-edge-head { stroke: var(--ink); stroke-width: 1.7; stroke-dasharray: none; stroke-opacity: 1; }
@@ -304,6 +305,7 @@
 .mv-label { font: 500 calc(11.5px * var(--k, 1)) var(--sans); text-anchor: middle; fill: var(--ink); paint-order: stroke; stroke: var(--panel); stroke-width: 6px; stroke-linejoin: round; pointer-events: none; animation: mv-fade 0.2s both; }
 .mv-label.in { fill: var(--in); }
 .mv-label.out { fill: var(--out); }
+.mv-label.in { fill: var(--in); }
 /* Detailed, at rest: every arrow's name, quiet. A guard under it with its shield, quieter still. */
 .mv-label.rest { fill: var(--muted); font-weight: 400; }
 .mv-label.guard { font-size: calc(10.4px * var(--k, 1)); font-weight: 400; fill: var(--muted); }
@@ -359,6 +361,7 @@
 .mv-label-pill rect { fill: var(--panel); stroke: var(--line2); stroke-width: 1; }
 .mv-label-pill.in rect { stroke: color-mix(in srgb, var(--in) 45%, var(--panel)); }
 .mv-label-pill.out rect { stroke: color-mix(in srgb, var(--out) 45%, var(--panel)); }
+.mv-label-pill.in rect { stroke: color-mix(in srgb, var(--in) 45%, var(--panel)); }
 .mv-label-pill.pick { pointer-events: all; cursor: default; }
 /* The pill under the pointer is lit white, as a hovered arrow is. */
 .mv-label-pill.pick.picked rect { stroke: var(--ink); stroke-width: 1.4; }
@@ -379,6 +382,7 @@
 /* Where it goes, in its arrow's colour: green out of the focused state, blue into it. */
 .mv-card-target { color: var(--ink); font-weight: 500; }
 .mv-card-target.out { color: var(--out); }
+.mv-card-target.in { color: var(--in); }
 .mv-card-target.in { color: var(--in); }
 .mv-card-target.stays { color: var(--text); font-weight: 400; }
 .mv-card-guard + .mv-card-guard { margin-top: 6px; }
@@ -423,6 +427,7 @@
 .mv-swatch path { fill: none; stroke-width: 2; stroke-linecap: round; }
 .mv-swatch.in path { stroke: var(--in); }
 .mv-swatch.out path { stroke: var(--out); }
+.mv-swatch.in path { stroke: var(--in); }
 .mv-swatch.trail path { stroke: var(--trail); stroke-width: 3; }
 .mv-swatch.no path { stroke: var(--no); stroke-dasharray: 3 3; stroke-linecap: butt; }
 /* The settings: one segmented control per setting, nothing else. */
@@ -432,6 +437,12 @@
 .mv-segments button { flex: 1; padding: 4px 12px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--muted); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .mv-segments button:hover { color: var(--ink); }
 .mv-segments button.on { background: var(--raised); border-color: var(--line2); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+/* The arrows switches: each one's colour as a dot, filled when it's on. */
+.mv-segments button[aria-pressed] { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.mv-arrow-dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; opacity: 0.6; }
+.mv-arrow-dot.in { color: var(--in); }
+.mv-arrow-dot.out { color: var(--out); }
+button[aria-pressed="true"] .mv-arrow-dot { background: currentColor; opacity: 1; }
 .mv-form form { display: grid; gap: 9px; min-width: 210px; }
 .mv-field { display: grid; gap: 3px; }
 .mv-field > span { font-size: 11.5px; color: var(--muted); }

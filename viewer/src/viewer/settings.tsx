@@ -11,12 +11,15 @@ export const CHOICES = {
   detail: ["quiet", "detailed"],
   direction: ["horizontal", "vertical"],
   theme: ["system", "dark", "light"],
+  // Which of a hovered or pinned state's arrows light up: its ways in (blue), its ways out (green), each on its own.
+  arrowsIn: ["on", "off"],
+  arrowsOut: ["on", "off"],
 } as const;
 type Choices = { [K in keyof typeof CHOICES]: (typeof CHOICES)[K][number] };
 export type Settings = Choices & { side: number };
 /** The side panel's width, in px: one for the type and row pages. */
 export const SIDE = { min: 220, max: 640, step: 16 };
-export const DEFAULTS: Settings = { detail: "quiet", direction: "vertical", theme: "system", side: 288 };
+export const DEFAULTS: Settings = { detail: "quiet", direction: "vertical", theme: "system", arrowsIn: "on", arrowsOut: "on", side: 288 };
 export const KEY = "machines-viewer:settings:v1";
 
 /** Only the fields that hold one of their choices: anything missing, garbled or from another version is left out. */
@@ -75,17 +78,23 @@ export function WithSettings({ defaults, children }: { defaults?: Partial<Settin
   );
 }
 
-const LABELS: Record<keyof Choices, string> = { detail: "Detail", direction: "Direction", theme: "Theme" };
+const LABELS: Record<keyof Choices, string> = { detail: "Detail", direction: "Direction", theme: "Theme", arrowsIn: "In", arrowsOut: "Out" };
 const WORDS: { [K in keyof Choices]: Record<Settings[K], string> } = {
   detail: { quiet: "Quiet", detailed: "Detailed" },
   direction: { horizontal: "Horizontal", vertical: "Vertical" },
   theme: { system: "System", dark: "Dark", light: "Light" },
+  arrowsIn: { on: "On", off: "Off" },
+  arrowsOut: { on: "On", off: "Off" },
 };
 const HINTS: { [K in keyof Choices]: Record<Settings[K], string> } = {
   detail: { quiet: "Only what's needed: the rest shows on hover", detailed: "Every arrow and its event, guards, timers and each state's data" },
   direction: { horizontal: "The happy path runs left to right", vertical: "The happy path runs top to bottom" },
   theme: { system: "Follow the system", dark: "Always dark", light: "Always light" },
+  arrowsIn: { on: "Light up the arrows into a hovered or pinned state, in blue", off: "Leave the arrows into it faint" },
+  arrowsOut: { on: "Light up the arrows out of a hovered or pinned state, in green", off: "Leave the arrows out of it faint" },
 };
+/** Set as one row of switches, not a row each. */
+const ARROWS = ["arrowsIn", "arrowsOut"] as const;
 
 /** The settings button, beside the ⓘ: a small popover of segmented controls. A pick applies at once. */
 export function SettingsMenu() {
@@ -100,7 +109,7 @@ export function SettingsMenu() {
       {open && (
         <div className="mv-pop mv-info-pop mv-settings" role="dialog" aria-label="Settings">
           {/* Each control under a small label, as a card's sections are: three bare rows of words didn't say what they set. */}
-          {(Object.keys(CHOICES) as (keyof Choices)[]).map((name) => (
+          {(Object.keys(CHOICES) as (keyof Choices)[]).filter((name) => !(ARROWS as readonly string[]).includes(name)).map((name) => (
             <div className="mv-setting" key={name}>
               <h4 className="mv-card-label">{LABELS[name]}</h4>
               <div className="mv-segments" role="radiogroup" aria-label={LABELS[name]}>
@@ -112,6 +121,18 @@ export function SettingsMenu() {
               </div>
             </div>
           ))}
+          {/* Which arrows light up on a hovered or pinned state: two switches, each on or off by itself. */}
+          <div className="mv-setting">
+            <h4 className="mv-card-label">Arrows</h4>
+            <div className="mv-segments" role="group" aria-label="Arrows">
+              {ARROWS.map((name) => (
+                <button key={name} aria-pressed={settings[name] === "on"} className={settings[name] === "on" ? `on ${name === "arrowsIn" ? "in" : "out"}` : ""} title={HINTS[name][settings[name] === "on" ? "off" : "on"]} onClick={() => set(name, settings[name] === "on" ? "off" : "on")}>
+                  <span className={`mv-arrow-dot ${name === "arrowsIn" ? "in" : "out"}`} />
+                  {LABELS[name]}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       )}
     </span>

@@ -219,6 +219,8 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   const { settings } = useSettings();
   const detailed = settings.detail === "detailed";
   const dir = settings.direction;
+  const showIn = settings.arrowsIn === "on";
+  const showOut = settings.arrowsOut === "on";
   const [frame, width] = useWidth<HTMLDivElement>();
   const room = useRoomBelow(frame);
   const [hover, setHoverNow] = useState<Hover>(null);
@@ -405,7 +407,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   const hoverDoor = hover?.on === "door" ? doors.find((door) => door.key === hover.event) : undefined;
 
   // Each arrow's part in the picture, or none: hidden.
-  type Role = "faint" | "spine" | "door" | "shut" | "out" | "route" | "lit";
+  type Role = "faint" | "spine" | "door" | "shut" | "in" | "out" | "route" | "lit";
   const hotEdge = hover?.on === "edge" ? hover.id : hoverDoor?.edge.id;
   const looks = lay.edges.flatMap((edge) => {
     let role: Role | undefined;
@@ -416,16 +418,19 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     if (!row && edge.spine) role = "spine";
     const door = doors.filter((item) => item.edge === edge);
     if (door.length) role = door.every((item) => item.shut) ? "shut" : "door";
-    // Only a focused state's ways out light up, not its ways in: Mike wants to see where it can go (20 Nov).
-    if (focused.has(edge.from) && !(edge.from === token && doorEdges.has(edge.id))) role = "out";
+    // A focused state's ways in light blue and its ways out green, each one switched off or on in the settings
+    // (Mike, 23 Nov: out only for a while, then he wanted the ways in back, with a switch for each).
+    if (showIn && focused.has(edge.to) && !edge.stay) role = "in";
+    if (showOut && focused.has(edge.from) && !(edge.from === token && doorEdges.has(edge.id))) role = "out";
     if (routeEdges.has(edge.id)) role = "route";
     // A hovered arrow is lit. One of the focused state's keeps its colour (and its name where it is), drawn bolder.
     const hot = hotEdge === edge.id;
-    if (hot && role !== "out") role = "lit";
+    if (hot && role !== "in" && role !== "out") role = "lit";
     return role ? [{ edge, role, hot }] : [];
   });
-  // A hovered arrow's card says where it goes in the arrow's own colour: green out of a focused state.
-  const hotTone = looks.find((look) => look.hot)?.role === "out" ? ("out" as const) : undefined;
+  // A hovered arrow's card says where it goes in the arrow's own colour: green out of a focused state, blue into one.
+  const hotRole = looks.find((look) => look.hot)?.role;
+  const hotTone = hotRole === "in" || hotRole === "out" ? hotRole : undefined;
   // An arrow is named by its events, one per line. A name several arrows share (seven states all take
   // Suspend) is written once, where they meet: by the hovered state. A name of its own sits in the middle
   // of its arrow's longest straight run, and slides along its straight runs (never onto a bend, where it
@@ -438,7 +443,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
       const guards = [...new Set(manifest.transitions.filter((item) => item.from === edge.from && item.event === event && (edge.stay ? item.to === null || item.to === item.from : item.to === edge.to)).flatMap((item) => item.guards))];
       return [human(event), ...guards.map((guard) => GUARD + human(guard))];
     });
-  const named = looks.filter(({ edge, role }) => (role === "out" || (role === "lit" && hover?.on === "edge")) && !(edge.from === token && doorEdges.has(edge.id)));
+  const named = looks.filter(({ edge, role }) => (role === "in" || role === "out" || (role === "lit" && hover?.on === "edge")) && !(edge.from === token && doorEdges.has(edge.id)));
   const labels = useMemo(() => {
     const fs = 11.5 * k;
     const line = LABEL_LINE * k;
@@ -448,9 +453,10 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     // Out of it, they share a name only if they leave by one run (a bus: Lift to seven states): arrows that
     // fan out to different states on their own lines are each named, or which is which can't be told.
     const meet = (edge: Edge) => {
-      const p = edge.poly[0];
+      const p = roleOf(edge) === "in" ? edge.poly[edge.poly.length - 1] : edge.poly[0];
       return `${Math.round(p.x)},${Math.round(p.y)}`;
     };
+    const roleOf = (edge: Edge) => named.find((item) => item.edge === edge)?.role;
     for (const { edge, role } of named) {
       const lines = linesOf(edge);
       const same = groups.find((group) => group.role === role && group.lines.join("\n") === lines.join("\n") && (role !== "out" || meet(group.edges[0]) === meet(edge)));
@@ -607,8 +613,9 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   if (!laidList.length) restScale.current = { width, room, scale, held: scale };
   else if (rest && rest.width === width && rest.room === room) scale = rest.held = Math.min(rest.held, fitWidth);
 
-  // The states a focused state can go to stay clear; the ones that lead into it fade with the rest.
-  const neighbours = new Set(lay.edges.filter((edge) => focused.has(edge.from)).map((edge) => edge.to));
+  // The states at the other end of a focused state's lit arrows stay clear: where it can go, and (with arrows in
+  // on) where it can be reached from.
+  const neighbours = new Set(lay.edges.flatMap((edge) => [...(showOut && focused.has(edge.from) ? [edge.to] : []), ...(showIn && focused.has(edge.to) ? [edge.from] : [])]));
   const leadsTo = new Set(doors.filter((door) => !door.shut && door.to).map((door) => door.to!));
   const formDoor = doors.find((door) => door.key === form);
   const refusedDoor = doors.find((door) => door.key === refusal?.event);
@@ -765,7 +772,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   const drawnFrom = useRef<Set<string>>(new Set());
   useLayoutEffect(() => {
     const svg = svgRef.current;
-    const lit = new Set(looks.filter(({ role }) => role === "out").map(({ edge, role }) => `${role}:${edge.id}`));
+    const lit = new Set(looks.filter(({ role }) => role === "in" || role === "out").map(({ edge, role }) => `${role}:${edge.id}`));
     const fresh = [...lit].filter((key) => !drawnFrom.current.has(key));
     drawnFrom.current = lit;
     if (!svg || !fresh.length || stillPlease()) return;
@@ -1852,9 +1859,16 @@ export function Legend({ row, send }: { row?: boolean; send?: boolean }) {
         </Section>
         <Section label="Colours">
           <ul>
-            <li>
-              <Swatch tone="out" /> Where the hovered or pinned state can go
-            </li>
+            {settings.arrowsIn === "on" && (
+              <li>
+                <Swatch tone="in" /> Ways into the hovered or pinned state
+              </li>
+            )}
+            {settings.arrowsOut === "on" && (
+              <li>
+                <Swatch tone="out" /> Where the hovered or pinned state can go
+              </li>
+            )}
             {row && (
               <>
                 <li>
