@@ -415,27 +415,46 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
     }
     const bus = busOf.get(raw.id);
     const down = boxes[raw.to].lane > boxes[raw.from].lane;
-    // Arrows that turn into the same side of a state from the same way (Suspend, from three states
-    // above) end on one run along its lane: they join it, and share its port.
-    const joins = raw.how === "elbow" ? `${raw.to}|${raw.t}|${Math.sign(boxes[raw.from].cy - boxes[raw.to].cy)}` : undefined;
+    // Arrows that turn into the same side of a state from the same way (Cancel, from three states) each come
+    // in at a point of their own. They used to join one run and share its port, and the names on that shared
+    // run looked like every arrow's, with the rest unnamed (Mike, 23 Nov: "every arrow its own line").
     (ends[`${raw.from}|${raw.s}`] ??= []).push({ raw, other: boxes[raw.to], end: "s", bus: bus && !down ? bus : undefined });
-    (ends[`${raw.to}|${raw.t}`] ??= []).push({ raw, other: boxes[raw.from], end: "t", bus: bus && down ? bus : joins });
+    (ends[`${raw.to}|${raw.t}`] ??= []).push({ raw, other: boxes[raw.from], end: "t", bus: bus && down ? bus : undefined });
   }
   const offset = new Map<string, number>();
   for (const [key, list] of Object.entries(ends)) {
     const [kind, side] = key.split("|") as [string, Side];
     const box = boxes[kind];
     if (side === "left" || side === "right") {
-      // An arrow along the lane stays on its centre line. The others step away from it, toward where they come from.
-      for (const sign of [-1, 1]) {
-        const group = list.filter((item) => Math.sign(item.other.cy - box.cy) === sign).sort((p, q) => Math.abs(p.other.cy - box.cy) - Math.abs(q.other.cy - box.cy));
+      // An arrow along the lane stays on its centre line. The others step away from it, toward where they come
+      // from: the nearest across first, and of those as near, the one from furthest along, so its run along the
+      // lane passes beyond the others' drops into it rather than across them. With arrows from one way only and
+      // none on the centre line, they spread over the whole side. Vertical, the side is a box's width: room to
+      // set them a track apart.
+      const room = box.h;
+      const sides = [-1, 1].map((sign) => {
+        const group = list
+          .filter((item) => Math.sign(item.other.cy - box.cy) === sign)
+          .sort((p, q) => Math.abs(p.other.cy - box.cy) - Math.abs(q.other.cy - box.cy) || Math.abs(q.other.cx - box.cx) - Math.abs(p.other.cx - box.cx));
         const slots: End[][] = [];
         for (const item of group) {
           const slot = item.bus ? slots.find((other) => other[0].bus === item.bus) : undefined;
           if (slot) slot.push(item);
           else slots.push([item]);
         }
-        const step = Math.min(9, (H * 0.36) / Math.max(1, slots.length));
+        return { sign, slots };
+      });
+      const lone = !list.some((item) => Math.sign(item.other.cy - box.cy) === 0) && sides.filter(({ slots }) => slots.length).length === 1;
+      const most = vertical ? TRACK + 4 : 9;
+      for (const { sign, slots } of sides) {
+        if (!slots.length) continue;
+        if (lone) {
+          const step = Math.min(most, (room * 0.7) / slots.length);
+          // Centred on the side: the first (nearest across) furthest from where they come from.
+          slots.forEach((slot, index) => slot.forEach((item) => offset.set(`${item.raw.id}|${item.end}`, -sign * ((slots.length - 1) / 2 - index) * step)));
+          continue;
+        }
+        const step = Math.min(most, (room * 0.36) / slots.length);
         slots.forEach((slot, index) => slot.forEach((item) => offset.set(`${item.raw.id}|${item.end}`, sign * (index + 1) * step)));
       }
       continue;
@@ -563,7 +582,7 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
   // nearest a turn is the arrow that turns there. An arc takes part by its frame: its ends and its
   // height, so arcs over one another nest.
   const fixed = (edge: Edge) => edge.stay || edge.from === "start" || (edge.how === "straight" && edge.side === "right");
-  if (!rough) nudge(edges, boxes, fixed);
+  if (!rough) nudge(edges, boxes, fixed, vertical);
   for (const edge of edges) {
     if (edge.how !== "arc") continue;
     const [p0, c1, c2, p1] = edge.poly;
@@ -618,6 +637,8 @@ function compute(m: Manifest, extra: Extra, path: string[] | undefined, dir: Dir
 
 /** How far apart two arrows run side by side: far enough to tell apart, and to follow each. */
 const TRACK = 12;
+/** How far apart arrows into one long side of a state are set, at most, when the side has room. */
+const SPREAD = 28;
 /** One straight run of an arrow: constant in `axis`, from `lo` to `hi` along the other. A run from a port is held to its side. */
 type Run = { edge: Edge; i: number; at: number; lo: number; hi: number; fixed: boolean; ports: { key: string; lo: number; hi: number }[] };
 
@@ -630,7 +651,7 @@ type Run = { edge: Edge; i: number; at: number; lo: number; hi: number; fixed: b
  * loops) hold still, and the others are set around them. Runs along the path first (an arc's top, a
  * trunk), then across it (ports, drops), twice.
  */
-function nudge(edges: Edge[], boxes: Record<string, Box>, fixed: (edge: Edge) => boolean) {
+function nudge(edges: Edge[], boxes: Record<string, Box>, fixed: (edge: Edge) => boolean, vertical = false) {
   const movable = edges.filter((edge) => !fixed(edge));
   // An arc's frame keeps its four points: it's turned back into a curve from them.
   for (const edge of movable) if (edge.how !== "arc") edge.poly = simplify(edge.poly);
@@ -653,9 +674,12 @@ function nudge(edges: Edge[], boxes: Record<string, Box>, fixed: (edge: Edge) =>
         const run: Run = { edge, i, at: a[axis], lo: Math.min(a[other], b[other]), hi: Math.max(a[other], b[other]), fixed: fixed(edge), ports: [] };
         for (const [box, pt] of [[i === 0 ? boxes[edge.from] : undefined, a], [i === p.length - 2 ? boxes[edge.to] : undefined, b]] as const) {
           if (!box) continue;
-          // Along a top or bottom, anywhere but the corners. Along a left or right, near the name's row.
-          // A short side (a box's end, vertical) uses all of it but its rounded corners.
-          const [lo, hi] = axis === "x" ? (box.w < 60 ? [box.x + 5, box.x + box.w - 5] : [box.x + 10, box.x + box.w - 10]) : [box.cy - 15, box.cy + 15];
+          // Along a top or bottom, anywhere but the corners. Along a left or right, near the name's row; vertical,
+          // that side is the box's width across the page, so anywhere but its corners. (Held to ±15 px, arrows
+          // into one side of a state ended up 7 px apart, one bundle: Mike, 23 Nov.) A short side (a box's
+          // end, vertical) uses all of it but its rounded corners.
+          const reach = vertical ? Math.max(15, box.h / 2 - 12) : 15;
+          const [lo, hi] = axis === "x" ? (box.w < 60 ? [box.x + 5, box.x + box.w - 5] : [box.x + 10, box.x + box.w - 10]) : [box.cy - reach, box.cy + reach];
           const side = axis === "x" ? (pt.y < box.cy ? "top" : "bottom") : pt.x < box.cx ? "left" : "right";
           run.ports.push({ key: `${box.kind}|${side}`, lo, hi });
         }
@@ -697,6 +721,10 @@ function nudge(edges: Edge[], boxes: Record<string, Box>, fixed: (edge: Edge) =>
           sides.set(port.key, { ...seen, n: seen.n + 1 });
         }
       for (const { n, room } of sides.values()) if (n > 1) step = Math.min(step, room / (n - 1));
+      // Arrows that all come into (or leave) one long side, with nothing else in the group, spread out along it, up
+      // to SPREAD apart, so each reads as its own arrow with room for its own name, not one bundle.
+      const [only] = sides.size === 1 ? [...sides.values()] : [];
+      if (only && only.n === units.length && only.room >= 60 && !units.some((unit) => unit.some((run) => run.fixed || run.edge.how === "arc"))) step = Math.min(SPREAD, only.room / (only.n - 1));
       const anchor = units.findIndex((unit) => unit.some((run) => run.fixed));
       const centre = units.reduce((sum, unit) => sum + unit[0].at, 0) / units.length;
       // Runs between boxes (not from a port) stay in the gap they run in: closer together if they must.

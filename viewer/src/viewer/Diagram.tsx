@@ -454,9 +454,10 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     const line = LABEL_LINE * k;
     const blocks: Rect[] = [...lay.kinds.map((kind) => boxRect(lay.boxes[kind], 3)), ...doors.map((door) => around(door.at, door.w + 4, DOOR_H + 4))];
     const groups: { role: string; lines: string[]; edges: Edge[] }[] = [];
-    // Arrows into the hovered state that share their events share one name, written by it (four Deletes).
-    // Out of it, they share a name only if they leave by one run (a bus: Lift to seven states): arrows that
-    // fan out to different states on their own lines are each named, or which is which can't be told.
+    // Arrows share a name only where they share a line: into the hovered state by one port (a bus: four
+    // Deletes down one trunk), or out of it by one run (Lift to seven states). Arrows on lines of their own are
+    // each named on their own line, or which is which can't be told: one "Cancel" stood for three arrows into
+    // Cancelled and the other two had none (Mike, 23 Nov).
     const meet = (edge: Edge) => {
       const p = roleOf(edge) === "in" ? edge.poly[edge.poly.length - 1] : edge.poly[0];
       return `${Math.round(p.x)},${Math.round(p.y)}`;
@@ -464,7 +465,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     const roleOf = (edge: Edge) => named.find((item) => item.edge === edge)?.role;
     for (const { edge, role } of named) {
       const lines = linesOf(edge);
-      const same = groups.find((group) => group.role === role && group.lines.join("\n") === lines.join("\n") && (role !== "out" || meet(group.edges[0]) === meet(edge)));
+      const same = groups.find((group) => group.role === role && group.lines.join("\n") === lines.join("\n") && meet(group.edges[0]) === meet(edge));
       if (same) same.edges.push(edge);
       else groups.push({ role, lines, edges: [edge] });
     }
@@ -473,8 +474,11 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     const touches = (group: { edges: Edge[] }) => !!focus && group.edges.some((edge) => edge.from === focus || edge.to === focus);
     const placed: Rect[] = [];
     const out: { key: string; role: string; lines: string[]; at: Pt; anchor: "middle" | "start" | "end"; rect: Rect }[] = [];
+    // A name may sit over a faint arrow (its pill hides a little of it), not over a lit one or the happy path:
+    // with every arrow drawn faintly, no spot was clear of them all, and names fell back to the middle of
+    // their arrow, on a crossing with another lit arrow (23 Nov).
     const cost = (rect: Rect, own: Edge[] = []) =>
-      [...blocks, ...placed, ...looks.filter(({ edge }) => !own.includes(edge)).flatMap(({ edge }) => runs(edge))].reduce((sum, other) => sum + overlap(rect, other), 0);
+      [...blocks, ...placed, ...looks.filter(({ edge, role }) => role !== "faint" && !own.includes(edge)).flatMap(({ edge }) => runs(edge))].reduce((sum, other) => sum + overlap(rect, other), 0);
 
     // No hub column: a busy state's names used to stack in a list beside it, cut off from their arrows, and Mike
     // found it hard to follow (20 Nov). Each name goes on its own arrow, and one with no spot off every box, door
@@ -509,7 +513,11 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
         }
         const clear = candidates.find((at) => cost(around(at, w, h), group.edges) === 0);
         if (!clear && touches(group)) crowded = true;
-        const best = clear ?? (several ? candidates.find((at) => solid(around(at, w, h))) : undefined) ?? candidates.reduce((p, q) => (cost(around(q, w, h), group.edges) < cost(around(p, w, h), group.edges) ? q : p));
+        // No spot clear of every line (two arrows running side by side, a name on one always covers the other):
+        // of the spots off every box and name, the one that covers least, not the first. The first was often
+        // on a crossing, beside another arrow's name (23 Nov).
+        const least = (list: Pt[]) => (list.length ? list.reduce((p, q) => (cost(around(q, w, h), group.edges) < cost(around(p, w, h), group.edges) ? q : p)) : undefined);
+        const best = clear ?? (several ? least(candidates.filter((at) => solid(around(at, w, h)))) : undefined) ?? least(candidates)!;
         if (several && !clear && !sure(group) && !solid(around(best, w, h))) continue;
         placed.push(around(best, w, h));
         out.push({ key: `${group.role}:${edge.id}`, role: group.role, lines: group.lines, at: best, anchor: "middle", rect: around(best, w, h) });

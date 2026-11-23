@@ -5,12 +5,14 @@
 //
 //   http://localhost:5191/            the example, live
 //   http://localhost:5191/#/static/kyc   rules only, no backend: a big machine from the coordination example
-//   http://localhost:5191/#/fixture/postEmail?s=sent,failed   a fixture's machine (src/viewer/fixtures), the states pinned by clicking them
+//   http://localhost:5191/#/fixture/postEmail?s=sent,failed   a fixture's machine (src/viewer/fixtures, or any the layout tests draw), the states pinned by clicking them
 import { ConvexReactClient } from "convex/react";
 import { anyApi } from "convex/server";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import business from "../../prototypes/machine-viz/data/business.manifests.json";
 import coordination from "../../prototypes/machine-viz/data/coordination.manifests.json";
+import letsBuildIt from "../../prototypes/machine-viz/data/lets-build-it.manifests.json";
 import blog from "./viewer/fixtures/blog.manifests.json";
 import { MachineRules, MachinesViewer } from "./viewer";
 import { Diagram, Legend } from "./viewer/Diagram";
@@ -32,7 +34,8 @@ function App() {
   const fixed = hash.match(/^#\/static(?:\/(\w+))?/);
   // #/fixture/<name>?s=<kind>,<kind>: a fixture's machine as a type's page draws it, pinning states as that does.
   const fixture = hash.match(/^#\/fixture\/(\w+)(?:\?s=([\w,]+))?/);
-  const manifest = fixture && (blog as unknown as Manifest[]).find((item) => item.name === fixture[1]);
+  // Every machine the layout tests draw, so a change to the layout can be looked at on each.
+  const manifest = fixture && ([...blog, ...business, ...coordination, ...letsBuildIt] as unknown as Manifest[]).find((item) => item.name === fixture[1]);
   if (fixture && manifest)
     return (
       <WithSettings>
