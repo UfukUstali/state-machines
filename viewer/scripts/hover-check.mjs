@@ -299,6 +299,17 @@ await open("?s=contentSet");
   }
   await tab.setViewportSize({ width: 1540, height: 1281 });
   await setDir("vertical");
+  // - Beside a side panel, as a type's page draws it, a drawing that fits the window at rest leaves no page
+  //   scroll bar: the page's padding under the panels counts, though the drawing isn't its last child.
+  for (const height of [950, 1100, 1281]) {
+    await tab.setViewportSize({ width: 1540, height });
+    await tab.goto(`${base}/#/fixture-split/postEmail`);
+    await tab.reload();
+    await tab.waitForTimeout(1200);
+    const over = await tab.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+    if (over > 0) problems.push(`beside the side panel at 1540x${height}, nothing open, the page is ${over} px taller than the window`);
+  }
+  await tab.setViewportSize({ width: 1540, height: 1281 });
   await scrolling.close();
 }
 

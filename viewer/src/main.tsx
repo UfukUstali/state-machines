@@ -33,24 +33,40 @@ function App() {
   // #/static shows every machine in the saved manifests, #/static/<name> one of them.
   const fixed = hash.match(/^#\/static(?:\/(\w+))?/);
   // #/fixture/<name>?s=<kind>,<kind>: a fixture's machine as a type's page draws it, pinning states as that does.
-  const fixture = hash.match(/^#\/fixture\/(\w+)(?:\?s=([\w,]+))?/);
+  // #/fixture-split/<name>: the same beside a side panel, as a type's page lays it out.
+  const fixture = hash.match(/^#\/fixture(-split)?\/(\w+)(?:\?s=([\w,]+))?/);
   // Every machine the layout tests draw, so a change to the layout can be looked at on each.
-  const manifest = fixture && ([...blog, ...business, ...coordination, ...letsBuildIt] as unknown as Manifest[]).find((item) => item.name === fixture[1]);
-  if (fixture && manifest)
+  const manifest = fixture && ([...blog, ...business, ...coordination, ...letsBuildIt] as unknown as Manifest[]).find((item) => item.name === fixture[2]);
+  if (fixture && manifest) {
+    const route = `#/fixture${fixture[1] ?? ""}/${manifest.name}`;
+    const panel = (
+      <section className="mv-panel">
+        <header className="mv-panel-head">
+          <h2>{human(manifest.name)}</h2>
+          <Legend />
+          <SettingsMenu />
+        </header>
+        <Diagram manifest={manifest} all={[manifest]} pinned={fixture[3]?.split(",") ?? []} onPin={(kinds) => (window.location.hash = `${route}${kinds.length ? `?s=${kinds.join(",")}` : ""}`)} />
+      </section>
+    );
     return (
       <WithSettings>
-        <div className="mv-page">
-          <section className="mv-panel">
-            <header className="mv-panel-head">
-              <h2>{human(manifest.name)}</h2>
-              <Legend />
-              <SettingsMenu />
-            </header>
-            <Diagram manifest={manifest} all={[manifest]} pinned={fixture[2]?.split(",") ?? []} onPin={(kinds) => (window.location.hash = `#/fixture/${manifest.name}${kinds.length ? `?s=${kinds.join(",")}` : ""}`)} />
-          </section>
-        </div>
+        {fixture[1] ? (
+          <div className="mv-page split">
+            <div className="mv-main">{panel}</div>
+            <div className="mv-divider" />
+            <aside className="mv-side">
+              <div className="mv-side-head">
+                <h2>Rows</h2>
+              </div>
+            </aside>
+          </div>
+        ) : (
+          <div className="mv-page">{panel}</div>
+        )}
       </WithSettings>
     );
+  }
   if (fixed) return <MachineRules manifests={(coordination as unknown as Manifest[]).filter((manifest) => !fixed[1] || manifest.name === fixed[1])} />;
   return <MachinesViewer client={client} functions={{ overview, counts, rows, row, send, create }} />;
 }

@@ -110,8 +110,11 @@ export function useRoomBelow(ref: { current: HTMLElement | null }, min = 360) {
       const el = ref.current;
       if (!el) return;
       let below = 0;
-      for (let child: HTMLElement = el, box = el.parentElement; box && box !== document.documentElement; child = box, box = box.parentElement) {
-        if (box.lastElementChild !== child) break;
+      walk: for (let child: HTMLElement = el, box = el.parentElement; box && box !== document.documentElement; child = box, box = box.parentElement) {
+        // Anything after it in its box has to sit beside it (a split page's side panel), not under it.
+        const bottom = child.getBoundingClientRect().bottom;
+        for (let next = child.nextElementSibling; next; next = next.nextElementSibling)
+          if (getComputedStyle(next).display !== "none" && next.getBoundingClientRect().top >= bottom - 1) break walk;
         const style = getComputedStyle(box);
         below += parseFloat(style.paddingBottom) + parseFloat(style.borderBottomWidth) + parseFloat(style.marginBottom);
       }
