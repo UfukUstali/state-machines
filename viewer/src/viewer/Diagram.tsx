@@ -143,6 +143,40 @@ function straightSpots(edge: Edge, w: number, h: number, step = 7) {
  * arrow, for a name shared by arrows that meet by the hovered state), else the middle of the longest run first.
  * Only an arrow with no straight run long enough (an arc, a short hop) has its name anywhere along it, from `fallback`.
  */
+/** The gap between a name's columns, at k = 1. */
+const LABEL_GAP = 4;
+/**
+ * The widths of a name's columns, its events laid row by row: a name of many events beside a short hop goes in
+ * two or three columns rather than one stack too tall to fit anywhere (Let's Build It's Live to Ended, 24 Nov).
+ */
+function columnsOf(lines: string[], cols: number, k: number) {
+  return Array.from({ length: cols }, (_, col) => Math.max(0, ...lines.filter((_, index) => index % cols === col).map((text) => lineWidth(text, 11.5 * k) + 2 * PILL_PAD * k)));
+}
+
+/**
+ * Spots beside an arrow's runs rather than on them, the pill's edge a few px off the line: for a name too tall
+ * or wide for any run it has (five events on a short hop between two boxes), which would otherwise be left off.
+ */
+function besideSpots(edge: Edge, w: number, h: number, step = 10): Pt[] {
+  const spots: Pt[] = [];
+  let at = 0;
+  for (let i = 1; i < edge.poly.length; i++) {
+    const [a, b] = [edge.poly[i - 1], edge.poly[i]];
+    const size = Math.hypot(b.x - a.x, b.y - a.y);
+    if (size < 4) {
+      at += size;
+      continue;
+    }
+    const level = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y);
+    for (let d = Math.min(size / 2, END_CLEAR); d <= size - Math.min(size / 2, END_CLEAR); d += step) {
+      const p = along(edge.poly, at + d);
+      for (const sign of [-1, 1]) spots.push(level ? { x: p.x, y: p.y + sign * (h / 2 + 5) } : { x: p.x + sign * (w / 2 + 7), y: p.y });
+    }
+    at += size;
+  }
+  return spots;
+}
+
 function spotsFor(edge: Edge, w: number, h: number, near: number | undefined, fallback: number, step = 14): Pt[] {
   const spots = straightSpots(edge, w, h);
   if (spots.length) {
@@ -482,11 +516,14 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
       if (same) same.edges.push(edge);
       else groups.push({ role, lines, edges: [edge] });
     }
-    const size = (lines: string[]) => ({ w: Math.max(...lines.map((text) => lineWidth(text, fs))) + 2 * PILL_PAD * k + 4, h: lines.length * line + 2 });
+    const size = (lines: string[], cols = 1) => {
+      if (cols === 1) return { w: Math.max(...lines.map((text) => lineWidth(text, fs))) + 2 * PILL_PAD * k + 4, h: lines.length * line + 2 };
+      return { w: columnsOf(lines, cols, k).reduce((sum, width) => sum + width, 0) + (cols - 1) * LABEL_GAP * k + 4, h: Math.ceil(lines.length / cols) * line + 2 };
+    };
     // Names that belong to the hub's state, the one they'd stack beside.
     const touches = (group: { edges: Edge[] }) => !!focus && group.edges.some((edge) => edge.from === focus || edge.to === focus);
     const placed: Rect[] = [];
-    const out: { key: string; role: string; lines: string[]; at: Pt; anchor: "middle" | "start" | "end"; rect: Rect }[] = [];
+    const out: { key: string; role: string; lines: string[]; cols?: number; at: Pt; anchor: "middle" | "start" | "end"; rect: Rect }[] = [];
     // A name may sit over a faint arrow (its pill hides a little of it), not over a lit one or the happy path:
     // with every arrow drawn faintly, no spot was clear of them all, and names fell back to the middle of
     // their arrow, on a crossing with another lit arrow (23 Nov).
@@ -530,10 +567,22 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
         // of the spots off every box and name, the one that covers least, not the first. The first was often
         // on a crossing, beside another arrow's name (23 Nov).
         const least = (list: Pt[]) => (list.length ? list.reduce((p, q) => (cost(around(q, w, h), group.edges) < cost(around(p, w, h), group.edges) ? q : p)) : undefined);
-        const best = clear ?? (several ? least(candidates.filter((at) => solid(around(at, w, h)))) : undefined) ?? least(candidates)!;
-        if (several && !clear && !sure(group) && !solid(around(best, w, h))) continue;
-        placed.push(around(best, w, h));
-        out.push({ key: `${group.role}:${edge.id}`, role: group.role, lines: group.lines, at: best, anchor: "middle", rect: around(best, w, h) });
+        let best = clear ?? (several ? least(candidates.filter((at) => solid(around(at, w, h)))) : undefined) ?? least(candidates)!;
+        let [cols, bw, bh] = [1, w, h];
+        // Nowhere on its arrow off every box and name: beside it, then (several events, not Detailed) in two or
+        // three columns, on it or beside it, before leaving it off.
+        if (several && !clear && !solid(around(best, w, h)))
+          for (const tryCols of [1, ...(!detailed && group.lines.length > 2 ? [2, 3] : [])]) {
+            const { w: tw, h: th } = size(group.lines, tryCols);
+            const spots = [...(tryCols > 1 ? spotsFor(edge, tw, th, undefined, edge.len / 2) : []), ...besideSpots(edge, tw, th)].filter((at) => solid(around(at, tw, th)));
+            if (!spots.length) continue;
+            best = spots.reduce((p, q) => (cost(around(q, tw, th), group.edges) < cost(around(p, tw, th), group.edges) ? q : p));
+            [cols, bw, bh] = [tryCols, tw, th];
+            break;
+          }
+        if (several && !clear && !sure(group) && !solid(around(best, bw, bh))) continue;
+        placed.push(around(best, bw, bh));
+        out.push({ key: `${group.role}:${edge.id}`, role: group.role, lines: group.lines, cols, at: best, anchor: "middle", rect: around(best, bw, bh) });
       }
       return crowded;
     };
@@ -977,11 +1026,17 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
           <g className="mv-labels">
             {/* A name of two lines or more sits on a card of the panel's colour, so no line runs between its lines. */}
             {allLabels.map(({ key, lines, rect }) => lines.length > 1 && <rect key={`bg:${steady(key)}`} className="mv-label-bg mv-move" style={moveTo(rect.l, rect.t)} width={rect.r - rect.l} height={rect.b - rect.t} rx={4} />)}
-            {allLabels.map(({ key, role, at, lines, anchor }) => (
+            {allLabels.map(({ key, role, at, lines, anchor, ...label }) => (
               // Drawn from its own middle, so it glides along with its arrow.
               <g key={steady(key)} className={`mv-label-lines ${role} mv-move`} style={moveTo(at.x, at.y)}>
                 {lines.map((text, index) => {
-                  const y = 4 - ((lines.length - 1) * LABEL_LINE * k) / 2 + index * LABEL_LINE * k;
+                  const cols = ("cols" in label && label.cols) || 1;
+                  const [row, col, rows] = [Math.floor(index / cols), index % cols, Math.ceil(lines.length / cols)];
+                  const y = 4 - ((rows - 1) * LABEL_LINE * k) / 2 + row * LABEL_LINE * k;
+                  // In columns, each pill sits in the middle of its column.
+                  const widths = cols > 1 ? columnsOf(lines, cols, k) : [];
+                  const across = widths.reduce((sum, width) => sum + width, 0) + (cols - 1) * LABEL_GAP * k;
+                  const cx = cols > 1 ? -across / 2 + widths.slice(0, col).reduce((sum, width) => sum + width + LABEL_GAP * k, 0) + widths[col] / 2 : 0;
                   if (!text.startsWith(GUARD))
                     return (
                       (() => {
@@ -989,7 +1044,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
                         const edge = lay.byId[key.slice(key.indexOf(":") + 1)];
                         const event = edge && edge.events.length > 1 ? edge.events.find((item) => human(item) === text) : undefined;
                         const w = lineWidth(text, 11.5 * k) + 2 * PILL_PAD * k;
-                        const left = anchor === "middle" ? -w / 2 : anchor === "start" ? 0 : -w;
+                        const left = anchor === "middle" ? cx - w / 2 : anchor === "start" ? 0 : -w;
                         return (
                           <g
                             key={index}

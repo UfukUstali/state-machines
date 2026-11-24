@@ -1,0 +1,313 @@
+[
+ {
+  "callers": {
+   "parent": "Only the parent who started this voice session can finish it."
+  },
+  "description": "One voice conversation a parent's device has with Gemini Live while a kid shapes or edits a project. It costs a credit up front, and gives the credit back only if it ends before the device got its token.",
+  "events": [
+   {
+    "fields": [],
+    "from": "server",
+    "payload": [],
+    "type": "RESERVE"
+   },
+   {
+    "fields": [
+     "expiresAt",
+     "model"
+    ],
+    "from": "server",
+    "payload": [
+     {
+      "name": "expiresAt",
+      "optional": false,
+      "type": "string"
+     },
+     {
+      "name": "model",
+      "optional": false,
+      "type": "string"
+     }
+    ],
+    "type": "TOKEN_ISSUED"
+   },
+   {
+    "fields": [
+     "endedAt",
+     "message"
+    ],
+    "from": "server",
+    "payload": [
+     {
+      "name": "endedAt",
+      "optional": false,
+      "type": "number"
+     },
+     {
+      "name": "message",
+      "optional": false,
+      "type": "string"
+     }
+    ],
+    "type": "MINT_FAILED"
+   },
+   {
+    "fields": [
+     "endedAt"
+    ],
+    "from": "server",
+    "payload": [
+     {
+      "name": "endedAt",
+      "optional": false,
+      "type": "number"
+     }
+    ],
+    "type": "SUPERSEDED"
+   },
+   {
+    "fields": [
+     "now"
+    ],
+    "from": "server",
+    "payload": [
+     {
+      "name": "now",
+      "optional": false,
+      "type": "number"
+     }
+    ],
+    "type": "RECONCILE"
+   },
+   {
+    "fields": [],
+    "from": "server",
+    "payload": [],
+    "type": "CONTENT_SCRUBBED"
+   },
+   {
+    "fields": [
+     "endedAt",
+     "outcome"
+    ],
+    "from": "parent",
+    "payload": [
+     {
+      "name": "endedAt",
+      "optional": false,
+      "type": "number"
+     },
+     {
+      "name": "outcome",
+      "optional": false,
+      "type": "object | object | object | object | object"
+     }
+    ],
+    "type": "FINISH"
+   }
+  ],
+  "field": "state",
+  "guards": {
+   "startupWindowOver": "The token is still being minted: the two minutes it has aren't up yet.",
+   "tokenGraceOver": "The token hasn't expired yet, with its minute of grace, so the device may still finish the session."
+  },
+  "history": true,
+  "name": "liveSession",
+  "states": [
+   {
+    "data": [],
+    "description": "The credit is spent and Gemini is minting a token for the device. Ending now, before the device has a token, gives the credit back.",
+    "fields": [],
+    "final": false,
+    "kind": "reserving",
+    "timers": [
+     {
+      "after": 120000,
+      "description": "Two minutes have passed and no token arrived: the mint died somewhere between Gemini and the server.",
+      "event": "STARTUP_TIMED_OUT"
+     }
+    ]
+   },
+   {
+    "data": [
+     "checkAt"
+    ],
+    "description": "The device has a working Gemini token, which can't be revoked, so the credit stays spent. Only a token that never reached the device gives it back. `checkAt` is the token's expiry plus a minute of grace.",
+    "fields": [
+     {
+      "name": "checkAt",
+      "optional": false,
+      "type": "number"
+     }
+    ],
+    "final": false,
+    "kind": "live",
+    "timers": [
+     {
+      "at": "checkAt",
+      "description": "The token expired a minute ago and the device never finished the session, so the server settles it.",
+      "event": "TOKEN_EXPIRED"
+     }
+    ]
+   },
+   {
+    "data": [
+     "endedAt",
+     "outcome"
+    ],
+    "description": "The session is over, with how it ended and when. After 30 days its conversation text is scrubbed, and retention deletes it.",
+    "fields": [
+     {
+      "name": "endedAt",
+      "optional": false,
+      "type": "number"
+     },
+     {
+      "name": "outcome",
+      "optional": false,
+      "type": "object | object | object | object | object"
+     }
+    ],
+    "final": false,
+    "kind": "ended",
+    "timers": []
+   }
+  ],
+  "table": "liveSessions",
+  "transitions": [
+   {
+    "creates": [],
+    "description": "The parent's device asks for a token: the credit is spent, and the session waits for Gemini to mint one.",
+    "event": "RESERVE",
+    "from": "start",
+    "guards": [],
+    "sends": [],
+    "to": "reserving"
+   },
+   {
+    "creates": [],
+    "description": "Gemini minted the token, and the server is handing it to the device. From here the credit stays spent.",
+    "effect": "goLive",
+    "event": "TOKEN_ISSUED",
+    "from": "reserving",
+    "guards": [],
+    "sends": [],
+    "to": "live"
+   },
+   {
+    "creates": [],
+    "description": "Gemini refused or failed to mint a token, so the session ends as an error and the credit comes back.",
+    "effect": "endWithRefund",
+    "event": "MINT_FAILED",
+    "from": "reserving",
+    "guards": [],
+    "sends": [],
+    "to": "ended"
+   },
+   {
+    "creates": [],
+    "description": "The parent started a newer session before this one got its token: it ends as cleanup and the credit comes back.",
+    "effect": "endWithRefund",
+    "event": "SUPERSEDED",
+    "from": "reserving",
+    "guards": [],
+    "sends": [],
+    "to": "ended"
+   },
+   {
+    "creates": [],
+    "description": "The device finished the session before its token arrived, for example the kid left the screen: the credit comes back.",
+    "effect": "endWithRefund",
+    "event": "FINISH",
+    "from": "reserving",
+    "guards": [],
+    "sends": [],
+    "to": "ended"
+   },
+   {
+    "creates": [],
+    "description": "No token within two minutes: the session ends as an error and the credit comes back.",
+    "effect": "endWithRefund",
+    "event": "STARTUP_TIMED_OUT",
+    "from": "reserving",
+    "guards": [],
+    "sends": [],
+    "to": "ended"
+   },
+   {
+    "creates": [],
+    "description": "The safety-net sweep (a cron, or retention) finds the session still without a token after two minutes, and settles it like the timer would.",
+    "effect": "endWithRefund",
+    "event": "RECONCILE",
+    "from": "reserving",
+    "guards": [
+     "startupWindowOver"
+    ],
+    "sends": [],
+    "to": "ended"
+   },
+   {
+    "creates": [],
+    "description": "The device finished the session: the kid's ready to build, stopped, or the socket closed or failed.",
+    "effect": "end",
+    "event": "FINISH",
+    "from": "live",
+    "guards": [],
+    "sends": [],
+    "to": "ended"
+   },
+   {
+    "creates": [],
+    "description": "The parent started a newer session, which ends this one as cleanup. Its token was already out, so the credit stays spent.",
+    "effect": "end",
+    "event": "SUPERSEDED",
+    "from": "live",
+    "guards": [],
+    "sends": [],
+    "to": "ended"
+   },
+   {
+    "creates": [],
+    "description": "The token ran out and the device went quiet: the session ends as socket closed, and the credit stays spent.",
+    "effect": "end",
+    "event": "TOKEN_EXPIRED",
+    "from": "live",
+    "guards": [],
+    "sends": [],
+    "to": "ended"
+   },
+   {
+    "creates": [],
+    "description": "The safety-net sweep finds the session past its token's expiry and grace, and settles it like the timer would.",
+    "effect": "end",
+    "event": "RECONCILE",
+    "from": "live",
+    "guards": [
+     "tokenGraceOver"
+    ],
+    "sends": [],
+    "to": "ended"
+   },
+   {
+    "creates": [],
+    "description": "The token was recorded but the server couldn't hand it to the device, so the device never had it: the credit comes back.",
+    "effect": "endWithRefund",
+    "event": "MINT_FAILED",
+    "from": "live",
+    "guards": [],
+    "sends": [],
+    "to": "ended"
+   },
+   {
+    "creates": [],
+    "description": "The 30-day privacy scrub replaces any conversation text in the outcome (an error message, a ready-to-build line) with a placeholder.",
+    "effect": "scrubContent",
+    "event": "CONTENT_SCRUBBED",
+    "from": "ended",
+    "guards": [],
+    "sends": [],
+    "to": null
+   }
+  ]
+ }
+]

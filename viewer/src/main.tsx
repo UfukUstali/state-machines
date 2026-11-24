@@ -14,6 +14,7 @@ import business from "../../prototypes/machine-viz/data/business.manifests.json"
 import coordination from "../../prototypes/machine-viz/data/coordination.manifests.json";
 import letsBuildIt from "../../prototypes/machine-viz/data/lets-build-it.manifests.json";
 import blog from "./viewer/fixtures/blog.manifests.json";
+import liveSession from "./viewer/fixtures/liveSession.manifests.json";
 import { MachineRules, MachinesViewer } from "./viewer";
 import { Diagram, Legend } from "./viewer/Diagram";
 import { Split } from "./viewer/Split";
@@ -37,7 +38,7 @@ function App() {
   // #/fixture-split/<name>: the same beside a long side panel, as a type's page lays it out.
   const fixture = hash.match(/^#\/fixture(-split)?\/(\w+)(?:\?s=([\w,]+))?/);
   // Every machine the layout tests draw, so a change to the layout can be looked at on each.
-  const manifest = fixture && ([...blog, ...business, ...coordination, ...letsBuildIt] as unknown as Manifest[]).find((item) => item.name === fixture[2]);
+  const manifest = fixture && ([...blog, ...liveSession, ...business, ...coordination, ...letsBuildIt] as unknown as Manifest[]).find((item) => item.name === fixture[2]);
   if (fixture && manifest) {
     const route = `#/fixture${fixture[1] ?? ""}/${manifest.name}`;
     const panel = (
