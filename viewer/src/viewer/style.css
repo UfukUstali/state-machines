@@ -167,10 +167,13 @@
 .mv-mini-name { font: 11.5px var(--sans); fill: var(--faint); text-anchor: middle; }
 /* A branch down from a state passes behind its name and count, not through them. */
 .mv-mini-name, .mv-mini-count { paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
+.mv-mini-name-back { fill: var(--panel); }
+.mv-mini a:hover .mv-mini-name-back { fill: var(--raised); }
 .mv-mini-state.on .mv-mini-name { fill: var(--text); }
 .mv-mini-hit { fill: transparent; }
 .mv-mini a:hover .mv-mini-hit { fill: var(--raised); }
 .mv-mini a:hover .mv-mini-name { fill: var(--ink); }
+.mv-mini a:hover :is(.mv-mini-name, .mv-mini-count) { stroke: var(--raised); }
 
 /* ---------- the drawing ---------- */
 .mv-diagram { min-width: 0; position: relative; isolation: isolate; }

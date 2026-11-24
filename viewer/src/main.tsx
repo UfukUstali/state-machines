@@ -6,6 +6,7 @@
 //   http://localhost:5191/            the example, live
 //   http://localhost:5191/#/static/kyc   rules only, no backend: a big machine from the coordination example
 //   http://localhost:5191/#/fixture/postEmail?s=sent,failed   a fixture's machine (src/viewer/fixtures, or any the layout tests draw), the states pinned by clicking them
+//   http://localhost:5191/#/fixture-mini/postEmail   the same machine as a home page card draws it small
 import { ConvexReactClient } from "convex/react";
 import { anyApi } from "convex/server";
 import { StrictMode, useEffect, useState } from "react";
@@ -17,6 +18,7 @@ import blog from "./viewer/fixtures/blog.manifests.json";
 import liveSession from "./viewer/fixtures/liveSession.manifests.json";
 import { MachineRules, MachinesViewer } from "./viewer";
 import { Diagram, Legend } from "./viewer/Diagram";
+import { Mini } from "./viewer/Mini";
 import { Split } from "./viewer/Split";
 import { SettingsMenu, WithSettings } from "./viewer/settings";
 import { human } from "./viewer/words";
@@ -36,9 +38,23 @@ function App() {
   const fixed = hash.match(/^#\/static(?:\/(\w+))?/);
   // #/fixture/<name>?s=<kind>,<kind>: a fixture's machine as a type's page draws it, pinning states as that does.
   // #/fixture-split/<name>: the same beside a long side panel, as a type's page lays it out.
-  const fixture = hash.match(/^#\/fixture(-split)?\/(\w+)(?:\?s=([\w,]+))?/);
+  // #/fixture-mini/<name>: the small named drawing a home page card shows.
+  const fixture = hash.match(/^#\/fixture(-split|-mini)?\/(\w+)(?:\?s=([\w,]+))?/);
   // Every machine the layout tests draw, so a change to the layout can be looked at on each.
   const manifest = fixture && ([...blog, ...liveSession, ...business, ...coordination, ...letsBuildIt] as unknown as Manifest[]).find((item) => item.name === fixture[2]);
+  if (fixture && manifest && fixture[1] === "-mini") {
+    return (
+      <WithSettings>
+        <div className="mv-page home">
+          <div className="mv-tiles">
+            <section className="mv-panel mv-tile">
+              <Mini manifest={manifest} names hrefOf={(kind) => `#/fixture/${manifest.name}?s=${kind}`} />
+            </section>
+          </div>
+        </div>
+      </WithSettings>
+    );
+  }
   if (fixture && manifest) {
     const route = `#/fixture${fixture[1] ?? ""}/${manifest.name}`;
     const panel = (

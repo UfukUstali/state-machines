@@ -24,6 +24,9 @@ export function namedWidth(manifest: Manifest, path?: string[]) {
   return NAMED.padX * 2 + Math.max(...kinds.map((kind) => col[kind])) * NAMED.dx;
 }
 
+// About how wide a name is at 11.5px, a little over so no line peeks past its ends.
+const nameWidth = (kind: string) => human(kind).length * 6.4 + 8;
+
 export function Mini({ manifest, path, counts, token, names, hrefOf }: Props) {
   const { kinds, final, spine, col, lane } = plan(manifest, path);
   const [dx, dy, r] = names ? [NAMED.dx, 54, 5.5] : [34, 11, 3.4];
@@ -68,6 +71,10 @@ export function Mini({ manifest, path, counts, token, names, hrefOf }: Props) {
               <text className="mv-mini-count" x={x} y={y - 12}>
                 {text(kind)}
               </text>
+            )}
+            {names && (
+              // A backing the colour of the card, so a line leaving this dot passes behind the whole name, gaps between words too.
+              <rect className="mv-mini-name-back" x={x - nameWidth(kind) / 2} y={y + 11} width={nameWidth(kind)} height={14} rx={3} />
             )}
             {names && (
               <text className="mv-mini-name" x={x} y={y + 21}>
