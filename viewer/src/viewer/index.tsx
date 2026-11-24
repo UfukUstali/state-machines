@@ -391,9 +391,11 @@ function Thumb({ ctx, table, machine }: { ctx: Ctx; table: TableInfo; machine: s
 
 // -------------------------------------------------------------- One type
 
-function crumbsTo(ctx: Ctx, table: string): { label: string; href?: string }[] {
+// `seen` stops a loop of parents from an older backend, which didn't cut them.
+function crumbsTo(ctx: Ctx, table: string, seen: string[] = []): { label: string; href?: string }[] {
   const info = ctx.overview.tables.find((item) => item.table === table);
-  const above = info?.parent && ctx.overview.tables.some((item) => item.table === info.parent!.table) ? crumbsTo(ctx, info.parent.table) : [];
+  const up = info?.parent?.table;
+  const above = up && !seen.includes(up) && up !== table && ctx.overview.tables.some((item) => item.table === up) ? crumbsTo(ctx, up, [...seen, table]) : [];
   return [...above, { label: typeName(table, ctx.config), href: link.type(table) }];
 }
 

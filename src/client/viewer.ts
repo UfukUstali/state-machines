@@ -130,6 +130,26 @@ function describe(name: string, validator: AnyValidator): ViewerField {
   return { name, type, optional };
 }
 
+/**
+ * Parents can't go round in a loop: a book's cover is one of its photos, and each photo is in a book. The page
+ * would find no top-level table and its breadcrumbs would never end. In each loop the weakest link goes: an
+ * optional ID field with no `creates` behind it first, then a required one, then one a `creates` agrees with.
+ */
+export function cutParentLoops(infos: { table: string; parent: { table: string } | null; strength: number }[]) {
+  const at = (table: string) => infos.find((info) => info.table === table);
+  for (const start of infos) {
+    const path: typeof infos = [];
+    let here: (typeof infos)[number] | undefined = start;
+    while (here?.parent && !path.includes(here)) {
+      path.push(here);
+      here = at(here.parent.table);
+    }
+    if (!here || !path.includes(here)) continue;
+    const loop = path.slice(path.indexOf(here));
+    loop.reduce((weakest, info) => (info.strength < weakest.strength ? info : weakest)).parent = null;
+  }
+}
+
 export function makeViewer<DM extends GenericDataModel>({ tables, owned, runs, raw }: ViewerDeps, checks: ViewerChecks<DM>) {
   const byName = new Map(runs.map((run) => [run.name, run]));
   const machineTables = [...new Set(runs.map((run) => run.table))];
@@ -139,7 +159,7 @@ export function makeViewer<DM extends GenericDataModel>({ tables, owned, runs, r
   const indexOn = (table: string, first: string) => tables[table].indexes.find((index) => index.fields[0] === first)?.indexDescriptor;
 
   // A table's parent: where a `creates` and an ID field agree, that. Else what creates it, else its first ID field that names a machine's table.
-  const infos: ViewerTable[] = machineTables.map((table) => {
+  const ranked = machineTables.map((table) => {
     const creators = new Set(
       runs.filter((run) => run.table !== table && run.manifest.transitions.some((item) => item.creates.some((rule) => byName.get(rule.machine)?.table === table))).map((run) => run.table),
     );
@@ -149,8 +169,12 @@ export function makeViewer<DM extends GenericDataModel>({ tables, owned, runs, r
     const made = [...creators][0];
     const parent = refs.find((ref) => creators.has(ref.table)) ?? (made ? { table: made, field: null } : (refs[0] ?? null));
     const own = fieldsOf(table).filter(([field]) => !owned.get(table)?.includes(field));
-    return { table, machines: runsOn(table).map((run) => run.name), parent, fields: own.map(([field, validator]) => describe(field, validator)) };
+    const optional = parent?.field ? tables[table].validator.fields![parent.field].isOptional === "optional" : false;
+    const strength = (parent && creators.has(parent.table) ? 2 : 0) + (optional ? 0 : 1);
+    return { table, machines: runsOn(table).map((run) => run.name), parent, fields: own.map(([field, validator]) => describe(field, validator)), strength };
   });
+  cutParentLoops(ranked);
+  const infos: ViewerTable[] = ranked.map(({ strength: _, ...info }) => info);
   const infoOf = (table: string) => infos.find((info) => info.table === table) ?? refuse("NOT_FOUND", `No machine is on "${table}".`);
   const details = Object.fromEntries(
     runs.map((run) => {
