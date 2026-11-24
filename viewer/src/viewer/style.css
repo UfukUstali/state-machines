@@ -91,7 +91,7 @@
 .mv-page { display: grid; gap: 18px; padding: 22px 24px 48px; }
 .mv-page.split { grid-template-columns: minmax(0, 1fr) 12px var(--side, 288px); column-gap: 3px; align-items: start; }
 /* The divider: a thin line on hover, focus or while dragging, and a resize cursor. Sticky, so it's there wherever the page is scrolled. */
-.mv-divider { position: sticky; top: calc(var(--mv-top, 0px) + 72px); align-self: start; height: calc(var(--mv-height, 100vh) - var(--mv-top, 0px) - 96px); cursor: col-resize; touch-action: none; outline: none; }
+.mv-divider { position: sticky; top: calc(var(--mv-top, 0px) + 72px); align-self: start; height: min(calc(var(--mv-height, 100vh) - var(--mv-top, 0px) - 96px), var(--mv-cap, 100vh)); cursor: col-resize; touch-action: none; outline: none; }
 /* When the viewer is narrow (a laptop window, with an app's sidebar beside it), the list
    beside the diagram would squeeze the machine to under half its size. So below 1180px of
    viewer width the list drops under the diagram, full width, and the divider goes. */
@@ -459,7 +459,7 @@ button[aria-pressed="true"] .mv-arrow-dot { background: currentColor; opacity: 1
 .mv-newrow { position: absolute; top: 36px; right: 0; z-index: 30; }
 
 /* ---------- the side: rows, fields, history ---------- */
-.mv-side { position: sticky; top: calc(var(--mv-top, 0px) + 72px); max-height: calc(var(--mv-height, 100vh) - var(--mv-top, 0px) - 96px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 12px; }
+.mv-side { position: sticky; top: calc(var(--mv-top, 0px) + 72px); max-height: min(calc(var(--mv-height, 100vh) - var(--mv-top, 0px) - 96px), var(--mv-cap, 100vh)); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 12px; }
 .mv-side-head { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 8px; margin-bottom: 4px; }
 .mv-side-head { gap: 8px; }
 .mv-side-head h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; font-size: 14px; font-weight: 600; color: var(--ink); min-width: 0; }
@@ -522,7 +522,7 @@ button[aria-pressed="true"] .mv-arrow-dot { background: currentColor; opacity: 1
 .mv-trail.before { stroke: var(--faint); stroke-width: 1.4; stroke-opacity: 0.8; stroke-dasharray: 3 5; stroke-dashoffset: 0; animation: mv-fade 0.4s both; pointer-events: stroke; }
 
 /* The row page's side: its fields, then its history, each its own panel. */
-.mv-sides { position: sticky; top: calc(var(--mv-top, 0px) + 72px); display: grid; gap: 14px; max-height: calc(var(--mv-height, 100vh) - var(--mv-top, 0px) - 96px); overflow: auto; }
+.mv-sides { position: sticky; top: calc(var(--mv-top, 0px) + 72px); display: grid; gap: 14px; max-height: min(calc(var(--mv-height, 100vh) - var(--mv-top, 0px) - 96px), var(--mv-cap, 100vh)); overflow: auto; }
 .mv-side-part { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
 .mv-side-part .mv-fields { padding: 2px 6px; margin: 0; border: 0; gap: 7px; }
 .mv-side-part .mv-fields > div { display: grid; grid-template-columns: minmax(64px, 38%) minmax(0, 1fr); gap: 12px; align-items: baseline; justify-content: stretch; }

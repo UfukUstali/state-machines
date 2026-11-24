@@ -16,6 +16,7 @@ import letsBuildIt from "../../prototypes/machine-viz/data/lets-build-it.manifes
 import blog from "./viewer/fixtures/blog.manifests.json";
 import { MachineRules, MachinesViewer } from "./viewer";
 import { Diagram, Legend } from "./viewer/Diagram";
+import { Split } from "./viewer/Split";
 import { SettingsMenu, WithSettings } from "./viewer/settings";
 import { human } from "./viewer/words";
 import type { Manifest } from "./viewer/types";
@@ -33,7 +34,7 @@ function App() {
   // #/static shows every machine in the saved manifests, #/static/<name> one of them.
   const fixed = hash.match(/^#\/static(?:\/(\w+))?/);
   // #/fixture/<name>?s=<kind>,<kind>: a fixture's machine as a type's page draws it, pinning states as that does.
-  // #/fixture-split/<name>: the same beside a side panel, as a type's page lays it out.
+  // #/fixture-split/<name>: the same beside a long side panel, as a type's page lays it out.
   const fixture = hash.match(/^#\/fixture(-split)?\/(\w+)(?:\?s=([\w,]+))?/);
   // Every machine the layout tests draw, so a change to the layout can be looked at on each.
   const manifest = fixture && ([...blog, ...business, ...coordination, ...letsBuildIt] as unknown as Manifest[]).find((item) => item.name === fixture[2]);
@@ -52,15 +53,21 @@ function App() {
     return (
       <WithSettings>
         {fixture[1] ? (
-          <div className="mv-page split">
-            <div className="mv-main">{panel}</div>
-            <div className="mv-divider" />
-            <aside className="mv-side">
-              <div className="mv-side-head">
-                <h2>Rows</h2>
-              </div>
-            </aside>
-          </div>
+          <Split
+            main={panel}
+            side={
+              <aside className="mv-side">
+                <div className="mv-side-head">
+                  <h2>Rows</h2>
+                </div>
+                {Array.from({ length: 40 }, (_, index) => (
+                  <p key={index} style={{ padding: "6px 8px", margin: 0 }}>
+                    Row {index + 1}
+                  </p>
+                ))}
+              </aside>
+            }
+          />
         ) : (
           <div className="mv-page">{panel}</div>
         )}

@@ -301,14 +301,28 @@ await open("?s=contentSet");
   await setDir("vertical");
   // - Beside a side panel, as a type's page draws it, a drawing that fits the window at rest leaves no page
   //   scroll bar: the page's padding under the panels counts, though the drawing isn't its last child.
-  for (const height of [950, 1100, 1281]) {
-    await tab.setViewportSize({ width: 1540, height });
-    await tab.goto(`${base}/#/fixture-split/postEmail`);
-    await tab.reload();
-    await tab.waitForTimeout(1200);
-    const over = await tab.evaluate(() => document.documentElement.scrollHeight - innerHeight);
-    if (over > 0) problems.push(`beside the side panel at 1540x${height}, nothing open, the page is ${over} px taller than the window`);
-  }
+  //   The same under an app's own 160 px header: the side panel's long list and the divider don't make it taller.
+  for (const header of [0, 160])
+    for (const height of [950, 1100, 1281]) {
+      await tab.setViewportSize({ width: 1540, height });
+      await tab.goto(`${base}/#/fixture-split/postEmail`);
+      await tab.reload();
+      if (header)
+        await tab.evaluate((px) => {
+          document.body.insertAdjacentHTML("afterbegin", `<div style="height:${px}px"></div>`);
+          document.querySelector(".mv").style.minHeight = "0"; // the dev page's own full-window height, which an app's page doesn't have
+          dispatchEvent(new Event("resize"));
+        }, header);
+      await tab.waitForTimeout(1200);
+      // Where the drawing can't shrink enough to fit (FIT_DOWN), the page may scroll, but only as far as the drawing's column needs.
+      const [over, fits] = await tab.evaluate(() => {
+        const page = document.querySelector(".mv-page");
+        const column = document.querySelector(".mv-main").getBoundingClientRect().bottom + scrollY + parseFloat(getComputedStyle(page).paddingBottom);
+        return [document.documentElement.scrollHeight - Math.max(innerHeight, Math.ceil(column)), column <= innerHeight];
+      });
+      if (over > 0) problems.push(`beside the side panel at 1540x${height}${header ? ` under a ${header} px header` : ""}, nothing open, the side panel or divider makes the page ${over} px taller`);
+      if (!fits && height > 1000) problems.push(`beside the side panel at 1540x${height}${header ? ` under a ${header} px header` : ""}, nothing open, the drawing doesn't fit the window`);
+    }
   await tab.setViewportSize({ width: 1540, height: 1281 });
   await scrolling.close();
 }

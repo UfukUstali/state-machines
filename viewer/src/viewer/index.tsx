@@ -27,12 +27,13 @@
 //   `config.settings.theme`, so the viewer starts in it; a person's own pick still wins.
 import { ConvexProvider, useMutation, useQueries, useQuery } from "convex/react";
 import { getFunctionName } from "convex/server";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Countdown, Info, Spinner, useNow } from "./bits";
 import { Diagram, FieldInput, Legend, PayloadForm, type RowOnDiagram } from "./Diagram";
 import { Icon } from "./icons";
 import { Mini } from "./Mini";
-import { SIDE, SettingsMenu, WithSettings, useSettings } from "./settings";
+import { SettingsMenu, WithSettings } from "./settings";
+import { Split } from "./Split";
 import type { Counts, CreateResult, Field, HistoryEntry, Manifest, Overview, RowSummary, RowView, Rows, SendResult, TableInfo, ViewerConfig, ViewerFunctions, ViewerProps } from "./types";
 import { ago, brief, byOf, fullTime, human, isTime, labelOf, nameIn, num, shortId, span, typeName } from "./words";
 import "./style.css";
@@ -248,65 +249,6 @@ function Bar({ crumbs, children }: { crumbs: { label: string; href?: string }[];
       {children}
       <SettingsMenu />
     </nav>
-  );
-}
-
-/**
- * The page's two parts: the drawing, and the panel beside it (a type's rows, a row's fields and history).
- * The divider between them drags, nudges with the arrow keys when focused, and goes back to the default
- * width on a double-click. One width for both pages, kept with the settings; while dragging it's only
- * this page's, and saved when the drag ends.
- */
-function Split({ main, side }: { main: ReactNode; side: ReactNode }) {
-  const { settings, set } = useSettings();
-  const [live, setLive] = useState<number | null>(null);
-  const drag = useRef<{ x: number; width: number } | null>(null);
-  const width = live ?? settings.side;
-  // Never so wide the drawing gets less than half the page.
-  const clamp = (value: number) => Math.round(Math.max(SIDE.min, Math.min(SIDE.max, window.innerWidth * 0.5, value)));
-  return (
-    <div className="mv-page split" style={{ "--side": `${width}px` } as CSSProperties}>
-      <div className="mv-main">{main}</div>
-      <div
-        className={`mv-divider ${live !== null ? "on" : ""}`}
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Side panel width"
-        aria-valuenow={width}
-        aria-valuemin={SIDE.min}
-        aria-valuemax={SIDE.max}
-        tabIndex={0}
-        title="Drag to resize. Double-click to reset."
-        onPointerDown={(event) => {
-          event.currentTarget.setPointerCapture(event.pointerId);
-          drag.current = { x: event.clientX, width };
-          setLive(width);
-        }}
-        onPointerMove={(event) => drag.current && setLive(clamp(drag.current.width + drag.current.x - event.clientX))}
-        onPointerUp={() => {
-          if (drag.current && live !== null) set("side", live);
-          drag.current = null;
-          setLive(null);
-        }}
-        onPointerCancel={() => {
-          drag.current = null;
-          setLive(null);
-        }}
-        onDoubleClick={() => set("side", undefined)}
-        onKeyDown={(event) => {
-          const step = event.shiftKey ? SIDE.step * 4 : SIDE.step;
-          const by = event.key === "ArrowLeft" ? step : event.key === "ArrowRight" ? -step : 0;
-          if (by) {
-            event.preventDefault();
-            set("side", clamp(width + by));
-          } else if (event.key === "Home" || event.key === "End") {
-            event.preventDefault();
-            set("side", clamp(event.key === "Home" ? SIDE.max : SIDE.min));
-          }
-        }}
-      />
-      {side}
-    </div>
   );
 }
 
