@@ -91,7 +91,7 @@
 .mv-page { display: grid; gap: 18px; padding: 22px 24px 48px; }
 .mv-page.split { grid-template-columns: minmax(0, 1fr) 12px var(--side, 288px); column-gap: 3px; align-items: start; }
 /* The divider: a thin line on hover, focus or while dragging, and a resize cursor. Sticky, so it's there wherever the page is scrolled. */
-.mv-divider { position: sticky; top: calc(var(--mv-top, 0px) + 72px); align-self: start; height: min(calc(var(--mv-height, 100vh) - var(--mv-top, 0px) - 96px), var(--mv-cap, 100vh)); cursor: col-resize; touch-action: none; outline: none; }
+.mv-divider { position: sticky; top: calc(var(--mv-top, 0px) + 72px); align-self: start; height: min(calc(var(--mv-height, 100vh) - var(--mv-top, 0px) - 96px), var(--mv-main-h, 100vh)); cursor: col-resize; touch-action: none; outline: none; }
 /* When the viewer is narrow (a laptop window, with an app's sidebar beside it), the list
    beside the diagram would squeeze the machine to under half its size. So below 1180px of
    viewer width the list drops under the diagram, full width, and the divider goes. */

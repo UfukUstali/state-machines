@@ -12,9 +12,9 @@ export function Split({ main, side }: { main: ReactNode; side: ReactNode }) {
   const [live, setLive] = useState<number | null>(null);
   const drag = useRef<{ x: number; width: number } | null>(null);
   const width = live ?? settings.side;
-  // The side panel and the divider are no taller than the drawing's column, or than the room the window has under
-  // the page's top where that's more. Sized to the window alone, under an app's own header they'd outgrow a drawing
-  // that fits and make the page scroll.
+  // The side panel is no taller than the drawing's column, or than the room the window has under the page's top
+  // where that's more; the divider no taller than the column. Sized to the window alone, under an app's own header
+  // they'd outgrow a drawing that fits and make the page scroll.
   const page = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -25,6 +25,7 @@ export function Split({ main, side }: { main: ReactNode; side: ReactNode }) {
       const style = getComputedStyle(at);
       const room = innerHeight - (at.getBoundingClientRect().top + scrollY) - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
       at.style.setProperty("--mv-cap", `${Math.max(main.offsetHeight, Math.floor(room))}px`);
+      at.style.setProperty("--mv-main-h", `${main.offsetHeight}px`);
     };
     measure();
     const watch = new ResizeObserver(measure);

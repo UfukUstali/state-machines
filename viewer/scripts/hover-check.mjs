@@ -320,6 +320,8 @@ await open("?s=contentSet");
         const column = document.querySelector(".mv-main").getBoundingClientRect().bottom + scrollY + parseFloat(getComputedStyle(page).paddingBottom);
         return [document.documentElement.scrollHeight - Math.max(innerHeight, Math.ceil(column)), column <= innerHeight];
       });
+      const past = await tab.evaluate(() => Math.round(document.querySelector(".mv-divider").getBoundingClientRect().bottom - document.querySelector(".mv-main").getBoundingClientRect().bottom));
+      if (past > 1) problems.push(`beside the side panel at 1540x${height}${header ? ` under a ${header} px header` : ""}, the divider runs ${past} px past the drawing's column`);
       if (over > 0) problems.push(`beside the side panel at 1540x${height}${header ? ` under a ${header} px header` : ""}, nothing open, the side panel or divider makes the page ${over} px taller`);
       if (!fits && height > 1000) problems.push(`beside the side panel at 1540x${height}${header ? ` under a ${header} px header` : ""}, nothing open, the drawing doesn't fit the window`);
     }
