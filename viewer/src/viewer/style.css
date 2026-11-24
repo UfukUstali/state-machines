@@ -137,7 +137,7 @@
 /* The home page: a card per table, as many across as fit at 460px or more (CARD in index.tsx): two in a laptop
    window, three in a wide one. A card whose drawing needs more spans two or three columns where there are that
    many (Tiles); a drawing a little too wide for its card is drawn a little smaller. */
-.mv-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); grid-auto-flow: dense; gap: 16px; }
+.mv-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); grid-auto-flow: dense; align-items: start; gap: 16px; }
 .mv-tiles.system { padding-bottom: 20px; border-bottom: 1px solid var(--line); }
 .mv-tile { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 18px 18px 14px; }
 .mv-tile > .mv-about, .mv-tile .mv-thumb .mv-about { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
