@@ -28,10 +28,10 @@
 import { ConvexProvider, useMutation, useQueries, useQuery } from "convex/react";
 import { getFunctionName } from "convex/server";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Countdown, Info, Spinner, useNow } from "./bits";
+import { Countdown, Info, Spinner, useNow, useWidth } from "./bits";
 import { Diagram, FieldInput, Legend, PayloadForm, type RowOnDiagram } from "./Diagram";
 import { Icon } from "./icons";
-import { Mini } from "./Mini";
+import { Mini, namedWidth } from "./Mini";
 import { SettingsMenu, WithSettings } from "./settings";
 import { Split } from "./Split";
 import type { Counts, CreateResult, Field, HistoryEntry, Manifest, Overview, RowSummary, RowView, Rows, SendResult, TableInfo, ViewerConfig, ViewerFunctions, ViewerProps } from "./types";
@@ -267,7 +267,7 @@ function Home({ ctx }: { ctx: Ctx }) {
       <Bar crumbs={[]}>
         <Info>
           <ul className="mv-legend">
-            <li>Every table that holds a state machine, with the tables that belong to it beneath.</li>
+            <li>A card for every table that holds a state machine. The tables that belong to it are listed at its foot.</li>
             <li>Each dot is a state, laid out along the machine's happy path. The number is how many rows are in it now.</li>
             <li>Read from the rules the backend runs, live.</li>
           </ul>
@@ -277,11 +277,7 @@ function Home({ ctx }: { ctx: Ctx }) {
         {[system, entities].map(
           (group, index) =>
             group.length > 0 && (
-              <div className={`mv-types ${index === 0 ? "system" : ""}`} key={index}>
-                {group.map((table) => (
-                  <TypeCard key={table.table} ctx={ctx} table={table} />
-                ))}
-              </div>
+              <Tiles key={index} ctx={ctx} tables={group} system={index === 0} />
             ),
         )}
       </div>
@@ -289,27 +285,79 @@ function Home({ ctx }: { ctx: Ctx }) {
   );
 }
 
-function TypeCard({ ctx, table, nested }: { ctx: Ctx; table: TableInfo; nested?: boolean }) {
-  const children = ctx.overview.tables.filter((other) => other.parent?.table === table.table);
-  // One machine: what it's for goes under the type's name. Several: under each machine's own.
-  const only = table.machines.length === 1 ? ctx.overview.machines.find((item) => item.name === table.machines[0]) : undefined;
+/** A card's narrowest, the gap between cards, its padding, and how small its drawing may be drawn to fit: see `.mv-tiles`. */
+const CARD = { min: 460, gap: 16, pad: 36, shrink: 0.85 };
+
+/** The cards, as many across as fit; each told how wide a column is, so it can take two or three if its drawing needs them. */
+function Tiles({ ctx, tables, system }: { ctx: Ctx; tables: TableInfo[]; system: boolean }) {
+  const [grid, width] = useWidth<HTMLDivElement>();
+  const cols = Math.max(1, Math.floor((width + CARD.gap) / (CARD.min + CARD.gap)));
+  const column = width ? (width - (cols - 1) * CARD.gap) / cols : CARD.min;
   return (
-    <section className={nested ? "mv-type nested" : "mv-panel mv-type"}>
-      <div className="mv-type-side">
-        <a className="mv-type-head" href={link.type(table.table)}>
-          <h2>{typeName(table.table, ctx.config)}</h2>
-          <Total ctx={ctx} table={table} />
-          <Icon name="chevron" size={12} className="mv-type-go" />
-        </a>
-        <About text={only?.description} />
-      </div>
+    <div ref={grid} className={`mv-tiles ${system ? "system" : ""}`}>
+      {tables.map((table) => (
+        <TypeCard key={table.table} ctx={ctx} table={table} column={column} cols={cols} />
+      ))}
+    </div>
+  );
+}
+
+/**
+ * A table's card (Mike picked a card grid, 24 Nov): its name and rows, what it's for in two lines, a small drawing
+ * per machine with live counts, the tables that belong to it as links at its foot, and its newest row. A card whose
+ * drawing is wider than one column spans two or three.
+ */
+function TypeCard({ ctx, table, column, cols }: { ctx: Ctx; table: TableInfo; column: number; cols: number }) {
+  const children = ctx.overview.tables.filter((other) => other.parent?.table === table.table);
+  const manifests = table.machines.map((name) => ctx.overview.machines.find((item) => item.name === name)!);
+  // One machine: what it's for goes under the table's name. Several: under each machine's own.
+  const only = manifests.length === 1 ? manifests[0] : undefined;
+  const widest = Math.max(...manifests.map((manifest) => namedWidth(manifest, pathOf(ctx.config, manifest.name))));
+  const room = (n: number) => (n * column + (n - 1) * CARD.gap - CARD.pad) / CARD.shrink;
+  const across = Math.min(cols, widest > room(2) ? 3 : widest > room(1) ? 2 : 1);
+  return (
+    <section className="mv-panel mv-tile" style={across > 1 ? { gridColumn: `span ${across}` } : undefined}>
+      <a className="mv-type-head" href={link.type(table.table)}>
+        <h2>{typeName(table.table, ctx.config)}</h2>
+        <Total ctx={ctx} table={table} />
+        <Icon name="chevron" size={12} className="mv-type-go" />
+      </a>
+      {only?.description?.trim() && (
+        <p className="mv-about" title={only.description.trim()}>
+          {only.description.trim()}
+        </p>
+      )}
       {table.machines.map((name) => (
         <Thumb key={name} ctx={ctx} table={table} machine={name} />
       ))}
-      {children.map((child) => (
-        <TypeCard key={child.table} ctx={ctx} table={child} nested />
-      ))}
+      {children.length > 0 && (
+        <div className="mv-tile-kids">
+          {children.map((child) => (
+            <a key={child.table} className="mv-tile-kid" href={link.type(child.table)}>
+              <span>
+                <Icon name="chevron" size={10} className="mv-tile-kid-mark" />
+                {typeName(child.table, ctx.config)}
+              </span>
+              <Total ctx={ctx} table={child} />
+            </a>
+          ))}
+        </div>
+      )}
+      <Newest ctx={ctx} table={table.table} />
     </section>
+  );
+}
+
+/** When the table's newest row was made, at the card's foot: whether anything's been happening. */
+function Newest({ ctx, table }: { ctx: Ctx; table: string }) {
+  const rows = useQuery(ctx.functions.rows, { table, limit: 1 }) as Rows | null | undefined;
+  const now = useNow();
+  if (!rows) return <div className="mv-tile-foot" />;
+  const at = rows.rows[0]?.createdAt;
+  return (
+    <div className="mv-tile-foot" title={at ? fullTime(at) : undefined}>
+      {at ? `Newest row ${ago(at, now)}${ago(at, now) === "now" ? "" : " ago"}` : "No rows yet"}
+    </div>
   );
 }
 
@@ -325,7 +373,11 @@ function Thumb({ ctx, table, machine }: { ctx: Ctx; table: TableInfo; machine: s
   return (
     <div className="mv-thumb">
       {table.machines.length > 1 && <h3>{human(machine)}</h3>}
-      {table.machines.length > 1 && <About text={manifest.description} />}
+      {table.machines.length > 1 && manifest.description?.trim() && (
+        <p className="mv-about" title={manifest.description.trim()}>
+          {manifest.description.trim()}
+        </p>
+      )}
       <Mini manifest={manifest} path={pathOf(ctx.config, machine)} counts={counts} names hrefOf={(kind) => link.type(table.table, { machine, kind })} />
     </div>
   );

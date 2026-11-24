@@ -15,10 +15,19 @@ type Props = {
   hrefOf?: (kind: string) => string;
 };
 
+// With names: a column per state across, room for its name under it.
+const NAMED = { dx: 124, padX: 50 };
+
+/** How wide a machine is drawn with names, for a card that has to make room for it. */
+export function namedWidth(manifest: Manifest, path?: string[]) {
+  const { kinds, col } = plan(manifest, path);
+  return NAMED.padX * 2 + Math.max(...kinds.map((kind) => col[kind])) * NAMED.dx;
+}
+
 export function Mini({ manifest, path, counts, token, names, hrefOf }: Props) {
   const { kinds, final, spine, col, lane } = plan(manifest, path);
-  const [dx, dy, r] = names ? [124, 54, 5.5] : [34, 11, 3.4];
-  const pad = names ? { x: 50, top: 28, bottom: 26 } : { x: 5, top: 5, bottom: 5 };
+  const [dx, dy, r] = names ? [NAMED.dx, 54, 5.5] : [34, 11, 3.4];
+  const pad = names ? { x: NAMED.padX, top: 28, bottom: 26 } : { x: 5, top: 5, bottom: 5 };
   const lanes = kinds.map((kind) => lane[kind]);
   const [top, bottom] = [Math.min(0, ...lanes), Math.max(0, ...lanes)];
   const at = (kind: string) => ({ x: pad.x + col[kind] * dx, y: pad.top + (lane[kind] - top) * dy });
