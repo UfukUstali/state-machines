@@ -165,6 +165,8 @@
 .mv-mini-state.token .mv-mini-dot { fill: var(--ink); stroke: var(--ink); }
 .mv-mini-count { font: 600 14px var(--sans); fill: var(--ink); text-anchor: middle; font-variant-numeric: tabular-nums; }
 .mv-mini-name { font: 11.5px var(--sans); fill: var(--faint); text-anchor: middle; }
+/* A branch down from a state passes behind its name and count, not through them. */
+.mv-mini-name, .mv-mini-count { paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
 .mv-mini-state.on .mv-mini-name { fill: var(--text); }
 .mv-mini-hit { fill: transparent; }
 .mv-mini a:hover .mv-mini-hit { fill: var(--raised); }
