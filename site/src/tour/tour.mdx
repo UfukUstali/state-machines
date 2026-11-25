@@ -170,9 +170,9 @@ Every machine goes in one catalog, which checks them together when the app loads
 // convex/machines.ts
 import { defineMachines, deliveryArgs, type Machines } from "@convex-dev/state-machines";
 
-export const machines: Machines<typeof schema> = 
+export const machines: Machines<typeof schema> =
   defineMachines(schema, [project, version], {
-    ...{ mutation, internalMutation, internalQuery }, // Convex's own, from _generated/server
+    ...{ mutation, internalMutation, internalQuery }, // Convex's own builders
     deliver: internal.machines.deliver,
     component: components.stateMachines,
   });
