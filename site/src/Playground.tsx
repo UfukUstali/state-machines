@@ -12,8 +12,9 @@ export function Playground() {
   return (
     <div className="playground">
       <p className="playground-note">
-        Let's Build It on a real Convex deployment, with made-up data that resets every hour. Open a project and send it BUILD, then open the version it made
-        and send it events. The watchdog is real: leave a build alone for 20 seconds and it times out.
+        Let's Build It on a real Convex deployment, with made-up data that resets every hour. Open a project and click Build on its arrow to send it, then open
+        the version it made and send it events. Some kids are out of credits, so their Build is refused by its guard. The watchdog is real: leave a build alone
+        for 20 seconds and it times out.
       </p>
       {client ? <MachinesViewer client={client} functions={{ overview, counts, rows, row, send, create }} /> : <p className="playground-note">The playground's backend isn't set up yet.</p>}
     </div>

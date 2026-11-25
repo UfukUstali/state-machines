@@ -42,8 +42,8 @@ export function scene(step: number): Scene {
     case 3:
       return {
         title: "Project",
-        caption: "The catalog holds every machine. The project starts each build, and hears back from the version when it's done.",
-        body: <Drawn key="3" manifest={project} all={both} />,
+        caption: "The project's BUILD creates a version, and the version tells it how the build went. Open a state to see its ways out.",
+        body: <Drawn key="3" manifest={project} all={both} open={["noApp"]} />,
         settings: { direction: "vertical" },
       };
     case 4:

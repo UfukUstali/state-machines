@@ -5,7 +5,7 @@ import { mdxComponents, ReferenceNav } from "../Reference";
 import { Stage } from "./Stage";
 import Content from "./tour.mdx";
 
-export const STEPS = ["The states", "The rules", "Wiring it up", "Calling it", "The diagram", "What it means", "The viewer"];
+export const STEPS = ["The states", "The rules", "The project", "Calling it", "The diagram", "What it means", "The viewer"];
 
 export function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
   return (
