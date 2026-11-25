@@ -5,7 +5,7 @@ import { stateDiagram } from "@lib/mermaid";
 import { useState } from "react";
 import { Diagram } from "@viewer/Diagram";
 import { Mini } from "@viewer/Mini";
-import { WithSettings, type Settings } from "@viewer/settings";
+import { useSettings, WithSettings, type Settings } from "@viewer/settings";
 import type { Manifest } from "@viewer/types";
 import { machine } from "../data";
 import { Link } from "../router";
@@ -94,13 +94,15 @@ export function scene(step: number): Scene {
 
 export function Stage({ step }: { step: number }) {
   const { title, caption, body, settings } = scene(step);
+  // The site's theme, as this nested settings box would otherwise follow the system.
+  const { theme } = useSettings().settings;
   return (
     <div className="stage mv-panel">
       <div className="stage-head">
         <strong>{title}</strong>
       </div>
       {/* Left to right: the version fans out into four endings, which stack down a tall, narrow panel. */}
-      <WithSettings key={step} defaults={{ direction: "horizontal", ...settings }}>
+      <WithSettings key={step} defaults={{ theme, direction: "horizontal", ...settings }}>
         <div className="stage-body">{body}</div>
       </WithSettings>
       <p className="stage-caption">{caption}</p>

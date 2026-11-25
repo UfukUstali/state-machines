@@ -16,7 +16,7 @@ export function Playground() {
         the version it made and send it events. Some kids are out of credits, so their Build is refused by its guard. The watchdog is real: leave a build alone
         for 20 seconds and it times out.
       </p>
-      {client ? <MachinesViewer client={client} functions={{ overview, counts, rows, row, send, create }} /> : <p className="playground-note">The playground's backend isn't set up yet.</p>}
+      {client ? <MachinesViewer client={client} functions={{ overview, counts, rows, row, send, create }} config={{ settings: { theme: "light" } }} /> : <p className="playground-note">The playground's backend isn't set up yet.</p>}
     </div>
   );
 }

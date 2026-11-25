@@ -48,7 +48,10 @@ export function Tour() {
         <ol className="tour-steps">
           {STEPS.map((title, index) => (
             <li key={title} className={index + 1 === step ? "now" : index + 1 < step ? "done" : undefined}>
-              <a href={`#step-${index + 1}`}>{title}</a>
+              <a href={`#step-${index + 1}`} title={title}>
+                <span className="tour-n">{index + 1}</span>
+                <span className="tour-name">{title}</span>
+              </a>
             </li>
           ))}
         </ol>

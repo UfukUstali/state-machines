@@ -30,7 +30,7 @@ function App() {
     document.title = path === "/" ? "State machines for Convex" : `${pages[path]?.title ?? "Playground"} · State machines for Convex`;
   }, [path]);
   return (
-    <WithSettings defaults={{ theme: "system" }}>
+    <WithSettings defaults={{ theme: "light" }}>
       <div className="site">
         <Header path={path} />
         {path === "/playground" ? <Playground /> : path in pages ? <Reference path={path} /> : <Tour />}
