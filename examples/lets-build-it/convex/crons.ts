@@ -6,4 +6,6 @@ import { internal } from "./_generated/api";
 // logs and the dashboard without an operator asking.
 const crons = cronJobs();
 crons.interval("failed timers", { minutes: 5 }, internal.machines.checkTimers, {});
+// The playground's hourly fresh start (demo.ts): only where DEMO_RESET is on.
+crons.interval("demo refresh", { hours: 1 }, internal.demo.refresh, {});
 export default crons;

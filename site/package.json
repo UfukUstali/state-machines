@@ -1,0 +1,29 @@
+{
+  "name": "state-machines-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5193 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "manifests": "cd .. && tsx site/scripts/manifests.ts",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "convex": "1.46.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@mdx-js/rollup": "^3.1.0",
+    "@shikijs/rehype": "^3.0.0",
+    "@types/mdx": "^2.0.13",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.2.1",
+    "remark-gfm": "^4.0.0",
+    "shiki": "^3.0.0",
+    "typescript": "~5.9.3",
+    "vite": "^8.3.5"
+  }
+}

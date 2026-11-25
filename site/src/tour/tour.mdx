@@ -1,0 +1,220 @@
+# State machines for Convex
+
+Write your app's lifecycles (an order, a build, a booking) as state machines that run inside your own Convex mutations. The rules are plain data, so the diagram is drawn from the same rules the code runs, and can't drift from it.
+
+Most of us don't really read the code anymore, the agents write it. So if we still want to understand our apps, our understanding has to move up a level, and I think that level is the state machine: the states your app can be in, and the ways it gets from one to another. It won't give you the whole picture, but it bites off a good chunk: the lifecycles, which in my experience is where a lot of the nasty bugs live.
+
+This page builds one, step by step. It's from Let's Build It, where kids build games by prompting an AI. Each build is a **version**, with a 20-second watchdog, fallback models, and a refund if it fails. The picture on the right is the real viewer, drawing the real rules, and it follows along as you scroll.
+
+```bash
+npm install @convex-dev/state-machines
+```
+
+```ts
+// convex/convex.config.ts
+import { defineApp } from "convex/server";
+import stateMachines from "@convex-dev/state-machines/convex.config.js";
+
+const app = defineApp();
+app.use(stateMachines);
+export default app;
+```
+
+<Step n={1} title="The states, in your schema">
+
+The state lives on your row. It's a union, one member per state, tagged with `kind`, and each state carries only its own data. So a version can't be `failed` without its `error`, or Convex won't store it.
+
+```ts
+// convex/states.ts
+export const versionState = v.union(
+  v.object({ kind: v.literal("building"), model }),
+  v.object({ kind: v.literal("ready"), model, builtAt: v.number() }),
+  v.object({ kind: v.literal("failed"), model, error: v.string(), refunded: v.number() }),
+  v.object({ kind: v.literal("timedOut"), model, refunded: v.number() }),
+  v.object({ kind: v.literal("cancelled"), refunded: v.number() }),
+);
+```
+
+```ts
+// convex/schema.ts
+import { machineTimers } from "@convex-dev/state-machines";
+
+export default defineSchema({
+  projects: defineTable({ accountId: v.id("accounts"), name: v.string(), nextNumber: v.number(), state: projectState }),
+  versions: defineTable({ projectId: v.id("projects"), state: versionState, stateTimers: machineTimers })
+    .index("by_project_state", ["projectId", "state.kind", "number"]),
+});
+```
+
+`state.kind` is an ordinary field, so you index it and query it like any other. `stateTimers` sits beside the state, for the watchdog you'll meet next.
+
+</Step>
+
+<Step n={2} title="The rules, then the code behind them">
+
+The first argument is the rules, as data. The second is the code that the names in the rules point at.
+
+```ts
+// convex/version.ts
+import { defineMachine } from "@convex-dev/state-machines";
+
+export const version = defineMachine(schema, {
+  name: "version",
+  table: "versions",
+  events: {
+    server: { SUCCEEDED: {}, FAILED: { error: v.string() }, TRY_FALLBACK: {} }, // the build pipeline
+    project: { BUILD: {}, CANCEL: {} }, // only its project sends these
+  },
+  guards: { hasFallbackModel: "There's no other model left to try." },
+  states: {
+    start: { on: { BUILD: { to: "building", effect: "firstModel" } } }, // how a row is born
+    building: {
+      timers: { TIMED_OUT: { after: BUILD_TIMEOUT_MS } },
+      on: {
+        SUCCEEDED: { to: "ready", effect: "finish", sends: [{ machine: "project", event: "BUILD_SUCCEEDED", onRefused: "ignore" }] },
+        TIMED_OUT: { to: "timedOut", effect: "refundTimeout", sends: [{ machine: "project", event: "BUILD_FAILED", onRefused: "ignore" }] },
+        TRY_FALLBACK: { guard: "hasFallbackModel", effect: "tryNextModel" }, // no `to`: stays building
+        CANCEL: { to: "cancelled", effect: "refundCancel" },
+        // FAILED, like TIMED_OUT
+      },
+    },
+    ready: {}, failed: {}, timedOut: {}, cancelled: {}, // final: nothing more happens
+  },
+}, {
+  guards: { hasFallbackModel: (_ctx, { state }) => nextModel(state.model) !== undefined },
+  effects: {
+    firstModel: async () => ({ kind: "building", model: MODELS[0] }),
+    tryNextModel: async (_ctx, { state }) => ({ ...state, model: nextModel(state.model) ?? state.model }),
+    finish: async (_ctx, { state }) => ({ kind: "ready", model: state.model, builtAt: Date.now() }),
+    // refundTimeout, refundCancel: give the credits back, and return the next state
+  },
+  links: { "project.BUILD_SUCCEEDED": ({ row }) => row.projectId, "project.BUILD_FAILED": ({ row }) => row.projectId },
+});
+```
+
+- **Events** are grouped by who sends them: a role, `server` for your own internal code, another machine, or a timer.
+- **Guards** are named in the rules with their "why not", so a refused caller gets a sentence back.
+- **Effects** return the whole next state, typed as the state the transition enters. They can write your tables (the refund), never a machine's state.
+- **Timers** are events the clock sends. Building has one: the 20-second watchdog. Leaving the state cancels it.
+- **Links** tell another machine about a step once it's saved. `ignore` means a refusal over there doesn't undo this step.
+
+</Step>
+
+<Step n={3} title="Wiring it up">
+
+Every machine goes in one catalog, which checks them together when the app loads, and makes the app's mutation builders.
+
+```ts
+// convex/machines.ts
+import { defineMachines, deliveryArgs, type Machines } from "@convex-dev/state-machines";
+
+export const machines: Machines<typeof schema> = defineMachines(schema, [project, version], {
+  ...{ mutation, internalMutation, internalQuery }, // Convex's own builders, from ./_generated/server
+  deliver: internal.machines.deliver,
+  component: components.stateMachines,
+});
+export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver }); // timers and links
+```
+
+```ts
+// convex/functions.ts: what app code imports instead of ./_generated/server
+export const { mutation, internalMutation, internalQuery } = machines;
+```
+
+The catalog's builders give a `ctx.db` that can't write a machine's state: a type error, an error at runtime, and a lint rule for casts. Only an event moves a row.
+
+</Step>
+
+<Step n={4} title="Calling it">
+
+A step is one mutation. Guards can read the database, effects write your tables, and the new state commits with them, or nothing does.
+
+```ts
+// convex/projects.ts
+export const send = mutation({
+  args: { projectId: v.id("projects"), event: project.events.owner },
+  returns: project.results.send,
+  handler: async (ctx, { projectId, event }) => await project.send(ctx, projectId, event),
+});
+```
+
+Asking is free. `inspect` runs the same decision as `send` without writing, so a page can show what you can do next, and why not. It's a query, so it updates live.
+
+```ts
+export const nextSteps = query({
+  args: { projectId: v.id("projects") },
+  returns: project.results.inspect,
+  handler: async (ctx, { projectId }) => await project.inspect(ctx, projectId),
+});
+```
+
+A refusal comes back as a result, not an exception: `{ status: "rejected", code: "GUARD_BLOCKED", reasons: ["There's no other model left to try."] }`.
+
+</Step>
+
+<Step n={5} title="The diagram">
+
+`stateDiagram(manifest)` draws one machine as Mermaid, and `linkedDiagram(manifests)` draws every machine and the links between them, from `machines.manifests`. The example writes them all to a Markdown file, and its check fails if they're out of date, so a PR that changes a machine changes its picture too.
+
+```ts
+import { linkedDiagram, stateDiagram } from "@convex-dev/state-machines";
+
+const markdown = machines.manifests.map((manifest) => stateDiagram(manifest, machines.manifests));
+```
+
+</Step>
+
+<Step n={6} title="What it all means">
+
+The diagram shows what can happen. Descriptions say what it means: a plain sentence on the machine, each state, each transition and each timer, written for someone learning the system rather than reading its code. An agent writes them as it writes the rules, while it knows why each one is there.
+
+```ts
+export const version = defineMachine(schema, {
+  name: "version",
+  table: "versions",
+  description: "One attempt to build a kid's game from their prompt: it tries the models in turn, and ends once, giving the credits back if no game came of it.",
+  states: {
+    building: {
+      description: "A model is generating this version; it has 20 seconds before the watchdog gives up.",
+      timers: { TIMED_OUT: { after: BUILD_TIMEOUT_MS, description: "The watchdog: 20 seconds have passed since the build began, with no finished game." } },
+      // ...
+    },
+    // ...
+  },
+}, { /* ... */ });
+```
+
+They're optional. `missingDescriptions(machines.manifests)` lists whatever has none, and the examples' check fails on it, so a new rule arrives with its meaning. Open a state on the right to read its own.
+
+</Step>
+
+<Step n={7} title="The viewer, in your own admin page">
+
+The viewer draws every machine from its rules, with live counts on each state, the rows in a state, and one row's state, history, parent and children. It's a React component in the package. Wrap the catalog's handlers in queries of your own, with your app's admin check as `read`:
+
+```ts
+// convex/viewer.ts
+import { viewerArgs } from "@convex-dev/state-machines";
+
+const viewer = machines.viewer({ read: async (ctx) => await isAdmin(ctx) });
+export const overview = query({ args: viewerArgs.overview, handler: viewer.overview });
+export const counts = query({ args: viewerArgs.counts, handler: viewer.counts });
+export const rows = query({ args: viewerArgs.rows, handler: viewer.rows });
+export const row = query({ args: viewerArgs.row, handler: viewer.row });
+```
+
+```tsx
+// The admin page
+import { MachinesViewer } from "@convex-dev/state-machines/viewer";
+import "@convex-dev/state-machines/viewer.css";
+
+<MachinesViewer functions={api.viewer} />
+```
+
+It uses your app's own `ConvexProvider`, so its queries run as whoever's signed in, and every one answers null when `read` says no. The [playground](/playground) is this viewer on a real deployment of the example.
+
+</Step>
+
+## That's the whole lifecycle
+
+The rest sits outside the tour, for when you need it: [moving an existing app over](/existing-apps), [the pieces](/pieces) in more detail, [the API](/api), [patterns](/patterns), [the FAQ](/faq), and [testing](/testing).

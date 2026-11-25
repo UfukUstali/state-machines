@@ -1,0 +1,79 @@
+/* The site sits inside the viewer's .mv root (WithSettings), so it shares its
+   colours and theme: --bg, --panel, --ink, --text, --muted, --faint, --line. */
+:root { color-scheme: light dark; }
+html, body { margin: 0; }
+body { background: #f5f4f1; }
+@media (prefers-color-scheme: dark) { body { background: #111110; } }
+.site { min-height: 100vh; font: 15px/1.65 var(--sans); color: var(--text); }
+.site a { color: inherit; }
+
+.site-head { position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 28px; height: 52px; padding: 0 28px; background: color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+.site-name { font-weight: 600; color: var(--ink) !important; text-decoration: none; }
+.site-head nav { display: flex; gap: 20px; }
+.site-head nav a { color: var(--muted); text-decoration: none; font-size: 14px; }
+.site-head nav a:hover, .site-head nav a.here { color: var(--ink); }
+.site-early { margin-left: auto; font-size: 13px; color: var(--muted); }
+
+/* Prose: the tour's text and the reference pages. */
+.site .prose { min-width: 0; }
+.site .prose h1 { margin: 0 0 18px; font-size: 38px; line-height: 1.15; letter-spacing: -0.02em; color: var(--ink); font-weight: 650; }
+.site .prose h2 { margin: 56px 0 14px; font-size: 24px; line-height: 1.25; letter-spacing: -0.01em; color: var(--ink); font-weight: 620; }
+.site .prose h3 { margin: 32px 0 10px; font-size: 18px; color: var(--ink); font-weight: 600; }
+.site .prose p, .site .prose ul, .site .prose ol { margin: 0 0 16px; }
+.site .prose ul, .site .prose ol { padding-left: 22px; }
+.site .prose ul { list-style: disc; }
+.site .prose ol { list-style: decimal; }
+.site .prose li { margin: 4px 0; }
+.site .prose strong { color: var(--ink); font-weight: 600; }
+.site .prose a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line2); text-underline-offset: 3px; }
+.site .prose a:hover { text-decoration-color: var(--ink); }
+.site .prose :not(pre) > code { font: 0.86em var(--mono); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+.site .prose pre { margin: 0 0 18px; padding: 14px 16px; overflow-x: auto; background: var(--panel) !important; border: 1px solid var(--line); border-radius: 10px; font: 12.5px/1.6 var(--mono); }
+.site .prose pre code { font: inherit; }
+.shiki span { color: var(--shiki-light); }
+.mv[data-theme="dark"] .shiki span { color: var(--shiki-dark); }
+@media (prefers-color-scheme: dark) { .mv:not([data-theme="light"]) .shiki span { color: var(--shiki-dark); } }
+.site .prose table { border-collapse: collapse; margin: 0 0 18px; font-size: 14px; }
+.site .prose th, .site .prose td { border-bottom: 1px solid var(--line); padding: 6px 10px; text-align: left; }
+
+/* The tour: steps down the left, the text, and the picture following along. */
+.site .tour { display: grid; grid-template-columns: 170px minmax(0, 600px) minmax(380px, 1fr); gap: 44px; max-width: 1560px; margin: 0 auto; padding: 44px 28px 50vh; }
+.site .tour-side { position: sticky; top: 92px; align-self: start; font-size: 14px; }
+.site .tour-steps { list-style: none; margin: 0 0 40px; padding: 0; border-left: 1px solid var(--line); }
+.site .tour-steps li a { display: block; padding: 5px 0 5px 16px; margin-left: -1px; border-left: 2px solid transparent; color: var(--muted); text-decoration: none; }
+.site .tour-steps li.done a { color: var(--text); }
+.site .tour-steps li.now a { color: var(--ink); border-left-color: var(--ink); font-weight: 550; }
+.site .tour-more > span { display: block; margin: 0 0 6px; font-size: 13px; color: var(--faint); }
+.site .tour-more .ref-nav a:first-child { display: none; }
+.site .step { scroll-margin-top: 80px; }
+.site .step h2 { display: flex; align-items: center; gap: 12px; }
+.site .step-n { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line2); font-size: 13px; font-weight: 600; color: var(--muted); flex: none; }
+.site .tour-stage { position: sticky; top: 76px; align-self: start; }
+.site .stage { display: flex; flex-direction: column; height: calc(100vh - 100px); border-radius: 14px; overflow: hidden; }
+.site .stage-head { display: flex; align-items: center; height: 46px; padding: 0 18px; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--ink); }
+.site .stage .mv { flex: 1; min-height: 0; display: flex; flex-direction: column; background: none; }
+.site .stage-body { position: relative; flex: 1; min-height: 0; overflow: auto; }
+.site .stage-caption { margin: 0; padding: 14px 18px; border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.5; color: var(--text); }
+.site .stage-code { margin: 0; padding: 16px 18px; font: 11.5px/1.55 var(--mono); color: var(--text); white-space: pre; }
+.site .stage-try { display: inline-block; margin: 0 18px 16px; font-size: 14px; color: var(--ink) !important; }
+.site .stage-cards { display: grid; gap: 14px; padding: 16px; }
+.site .stage-cards .mv-tile strong { color: var(--ink); font-size: 14px; }
+.site .stage-cards .stage-try { margin: 4px 0 0; }
+
+/* Reference pages. */
+.site .ref { display: grid; grid-template-columns: 220px minmax(0, 760px); gap: 56px; max-width: 1100px; margin: 0 auto; padding: 44px 28px 120px; }
+.site .ref-side { position: sticky; top: 92px; align-self: start; }
+.site .ref-nav { display: grid; gap: 2px; font-size: 14px; }
+.site .ref-nav a { padding: 4px 0; color: var(--muted); text-decoration: none; }
+.site .ref-nav a:hover, .site .ref-nav a.here { color: var(--ink); }
+
+/* The playground: the viewer, full width, under the site's header. */
+.site .playground { --mv-top: 52px; }
+.site .playground-note { margin: 0; padding: 14px 28px; font-size: 14px; color: var(--muted); border-bottom: 1px solid var(--line); }
+
+@media (max-width: 1100px) {
+  .site .tour { grid-template-columns: minmax(0, 1fr); }
+  .site .tour-side { display: none; }
+  .site .tour-stage { position: static; }
+  .site .stage { height: 520px; }
+}

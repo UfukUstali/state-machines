@@ -9,7 +9,7 @@ import machines from "./src/eslint/index.js";
 // an app would use them. With types, they read each app's DataModel.
 export default [
   {
-    ignores: ["dist/**", "viewer/scripts/*.mjs", "**/_generated/**", "**/node_modules/**", "**/.convex/**", "**/*.config.{js,mjs,cjs,ts}", "src/eslint/fixture/**"],
+    ignores: ["dist/**", "viewer/scripts/*.mjs", "site/scripts/**", "site/dist/**", "**/_generated/**", "**/node_modules/**", "**/.convex/**", "**/*.config.{js,mjs,cjs,ts}", "src/eslint/fixture/**"],
   },
   {
     files: ["**/*.{js,mjs,ts}"],

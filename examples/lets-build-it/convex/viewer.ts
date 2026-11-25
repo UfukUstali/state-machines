@@ -25,4 +25,12 @@ export const counts = query({ args: viewerArgs.counts, handler: viewer.counts })
 export const rows = query({ args: viewerArgs.rows, handler: viewer.rows });
 export const row = query({ args: viewerArgs.row, handler: viewer.row });
 export const send = mutation({ args: viewerArgs.send, handler: viewer.send });
-export const create = mutation({ args: viewerArgs.create, handler: viewer.create });
+// A public demo (the docs site's playground) caps how many rows anyone can make between its resets.
+export const create = mutation({
+  args: viewerArgs.create,
+  handler: async (ctx, args) => {
+    const most = Number(process.env.MACHINES_VIEWER_MAX_ROWS ?? Infinity);
+    if ((await ctx.db.query("projects").take(most)).length >= most) return { status: "rejected" as const, code: "NOT_ALLOWED", reasons: ["The playground is full until its next reset, within the hour."] };
+    return await viewer.create(ctx, args);
+  },
+});

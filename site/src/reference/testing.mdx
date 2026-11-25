@@ -1,0 +1,31 @@
+{/* Written by site/scripts/reference.mjs from the README. Edit the README, then run it. */}
+
+# Testing
+
+`@convex-dev/state-machines/test` registers the component with [convex-test](https://docs.convex.dev/testing/convex-test), and has the helpers a machine's tests need:
+
+```ts
+import { advance, asInternal, register } from "@convex-dev/state-machines/test";
+
+const t = convexTest(schema, modules);
+register(t); // the component, as convex.config.ts installs it
+await t.run(async (ctx) => version.send(await asInternal(machines, ctx), versionId, { type: "SUCCEEDED" })); // a server event
+await advance(t, 20_000); // with vi.useFakeTimers(): runs every timer due on the way
+```
+
+## Lint rules
+
+`@convex-dev/state-machines/eslint` has four rules that keep the design intact when an agent is in a hurry: no optional fields beside a machine's state, no direct writes to its state or timers, no way round the internal brand, and a reason on any `eslint-disable` that turns one off. See the rules' own README.
+
+```js
+// eslint.config.js
+import machines from "@convex-dev/state-machines/eslint";
+
+export default [{ files: ["convex/**/*.ts"], ...machines.configs.recommended }];
+```
+
+With state fields that aren't machines yet, pass the list `defineMachines` has:
+
+```js
+export default [{ files: ["convex/**/*.ts"], ...machines.recommended({ notMachines: ["renewals.state"] }) }];
+```
