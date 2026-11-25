@@ -48,26 +48,29 @@ const SettingsContext = createContext<Ctx>({ settings: DEFAULTS, set: () => {} }
 export const useSettings = () => useContext(SettingsContext);
 
 /** The viewer's root: holds the settings, and sets the theme on the `.mv` box. */
-export function WithSettings({ defaults, children }: { defaults?: Partial<Settings>; children: ReactNode }) {
-  const [own, setOwn] = useState(saved);
+export function WithSettings({ defaults, children, persist = true }: { defaults?: Partial<Settings>; children: ReactNode; persist?: boolean }) {
+  // Embedded lessons use their own layout without changing saved preferences.
+  const [own, setOwn] = useState(() => persist ? saved() : {});
   // Another tab changed them: follow it.
   useEffect(() => {
+    if (!persist) return;
     const changed = (event: StorageEvent) => event.key === KEY && setOwn(saved());
     window.addEventListener("storage", changed);
     return () => window.removeEventListener("storage", changed);
-  }, []);
+  }, [persist]);
   const set = useCallback<Ctx["set"]>((name, value) => {
     setOwn((now) => {
       const next: Partial<Settings> = { ...now, [name]: value };
       if (value === undefined) delete next[name];
       try {
+        if (!persist) return next;
         localStorage.setItem(KEY, JSON.stringify(next));
       } catch {
         // Storage full or off: the choice still holds for this visit.
       }
       return next;
     });
-  }, []);
+  }, [persist]);
   const settings: Settings = { ...DEFAULTS, ...valid(defaults), ...own };
   return (
     <SettingsContext.Provider value={{ settings, set }}>

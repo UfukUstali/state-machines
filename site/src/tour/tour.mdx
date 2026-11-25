@@ -1,312 +1,122 @@
-# State machines for Convex
+<Chapter n={1} title="Give your app a lifecycle">
 
-Write your app's lifecycles (an order, a build, a booking) as state machines that run inside your own Convex mutations. The rules are plain data, so the diagram is drawn from the same rules the code runs, and can't drift from it.
+<Prose>
 
-Most of us don't really read the code anymore, the agents write it. So if we still want to understand our apps, our understanding has to move up a level, and I think that level is the state machine: the states your app can be in, and the ways it gets from one to another. It won't give you the whole picture, but it bites off a good chunk: the lifecycles, which in my experience is where a lot of the nasty bugs live.
+A game builder starts with no app, moves into building, and eventually has a game ready to play. Send **BUILD** below, then send it again while the build is running.
 
-This page builds one, step by step. It's from Let's Build It, where kids build games by prompting an AI. Each build is a **version**, with a 20-second watchdog, fallback models, and a refund if it fails. The picture on the right is the real viewer, drawing the real rules, and it follows along as you scroll.
+</Prose>
 
-It isn't on npm yet. Once it is, it installs like any Convex component:
+<Experiment chapter={1} />
 
-```bash
-npm install @convex-dev/state-machines
-```
+<Prose>
+
+The second BUILD is refused because the project has already left **noApp**. Each state defines which events it accepts. Send **SUCCEEDED** to finish the build, or reset it and try a different order.
+
+</Prose>
+
+</Chapter>
+
+<Chapter n={2} title="Make the rules visible">
+
+<Prose>
+
+The arrow comes from this rule. Rename **BUILD** to **START**, or change its destination to **ready**. The diagram and the event you can send follow the edit.
+
+</Prose>
+
+<Experiment chapter={2} />
+
+<Prose>
+
+This is the `noApp` part of the definition. The library reads these rules to decide which moves are allowed, and its viewer draws them as a diagram.
+
+</Prose>
+
+</Chapter>
+
+<Chapter n={3} title="Sometimes a move needs a check">
+
+<Prose>
+
+Suppose a build gets three attempts. Start it with **BUILD**, then keep pressing **Retry**. The attempt number increases until the guard refuses another try.
+
+</Prose>
+
+<Experiment chapter={3} />
+
+<Prose>
+
+The **guard** checks whether the move is allowed. If it passes, the **effect** returns the next state with its updated data. A refusal leaves the state as it was.
+
+Here the first build starts with `attempt: 1`. In Convex, guards can also read your database, and effects run inside the mutation that changes the state.
+
+</Prose>
+
+</Chapter>
+
+<Chapter n={4} title="What if the build never finishes?">
+
+<Prose>
+
+Give the building state a 20-second deadline. Send **BUILD** and wait, or skip ahead to the deadline. If the project is still building, the timer sends **TIMED_OUT**.
+
+</Prose>
+
+<Experiment chapter={4} />
+
+<Prose>
+
+The timer belongs to the state. Leaving building cancels it, and a retry that stays in building keeps the original deadline. Try resetting while the countdown is running.
+
+This chapter uses a local clock. In Convex, the library stores the timer beside the state on the row and schedules its delivery on the server.
+
+</Prose>
+
+</Chapter>
+
+<Chapter n={5} title="Now send an event to Convex">
+
+<Prose>
+
+The earlier chapters were local previews. This is the fuller game-builder example on a shared Convex deployment. Send **BUILD** to start a project's first build, or **RETRY** to try again after a failure. The state below is stored in Convex and updates live.
+
+</Prose>
+
+<LiveProject />
+
+<Prose>
+
+Each build creates a **version** with its own 20-second watchdog. Nothing reports success in this demo, so its version times out and tells the project to move to **failed**. RETRY starts another version from there. The made-up data resets every hour.
+
+<details>
+<summary>Sending events from your app</summary>
+
+Create the row through its machine and send events from your own Convex mutations:
 
 ```ts
-// convex/convex.config.ts
-import { defineApp } from "convex/server";
-import stateMachines from "@convex-dev/state-machines/convex.config.js";
-
-const app = defineApp();
-app.use(stateMachines);
-export default app;
-```
-
-<Step n={1} title="The states, in your schema">
-
-The state lives on your row. It's a union, one member per state, tagged with `kind`, and each state carries only its own data. So a version can't be `failed` without its `error`, or Convex won't store it.
-
-```ts
-// convex/states.ts
-const MODELS = ["primary", "fallback", "last-resort"] as const;
-const model = v.union(...MODELS.map((name) => v.literal(name)));
-
-export const versionState = v.union(
-  v.object({ kind: v.literal("building"), model }),
-  v.object({ kind: v.literal("ready"), model, builtAt: v.number() }),
-  v.object({ kind: v.literal("failed"), model, error: v.string(), refunded: v.number() }),
-  v.object({ kind: v.literal("timedOut"), model, refunded: v.number() }),
-  v.object({ kind: v.literal("cancelled"), refunded: v.number() }),
+await project.create(
+  ctx,
+  { accountId, name: "Space cats", nextNumber: 1 },
+  { type: "CREATE" },
 );
+
+const result = await project.send(
+  ctx, projectId, { type: "BUILD" },
+);
+
+if (result.status === "rejected") {
+  return { reasons: result.reasons };
+}
 ```
 
-```ts
-// convex/schema.ts
-import { machineTimers } from "@convex-dev/state-machines";
+The library checks the rules and runs the effects in the same Convex transaction, with history kept in its component.
 
-export default defineSchema({
-  projects: defineTable({ accountId: v.id("accounts"), name: v.string(),
-    nextNumber: v.number(), state: projectState }),
-  versions: defineTable({ projectId: v.id("projects"), number: v.number(),
-    state: versionState, stateTimers: machineTimers })
-    .index("by_project_state", ["projectId", "state.kind", "number"]),
-});
-```
+The playground lets visitors send events as an operator. Your app's mutations use the machine's caller checks for the signed-in user.
 
-`state.kind` is an ordinary field, so you index it and query it like any other. `stateTimers` sits beside the state, for the watchdog you'll meet next.
+</details>
 
-The name matters: a field called `state`, or `<something>State`, holding a union tagged with `kind`, is taken to be a machine's. The project's is `state`; a table with two machines would use `paymentState` and `fulfillmentState`.
+[Read the full linked-machines example](/example) for its schema and setup, or [open the reference](/api). The library is an early preview and is not on npm yet.
 
-</Step>
+</Prose>
 
-<Step n={2} title="The rules, then the code behind them">
-
-The first argument is the rules, as data. The second is the code that the names in the rules point at.
-
-```ts
-// convex/version.ts
-import { defineMachine } from "@convex-dev/state-machines";
-
-export const version = defineMachine(schema, {
-  name: "version",
-  table: "versions",
-  events: {
-    server: { SUCCEEDED: {}, FAILED: { error: v.string() }, TRY_FALLBACK: {} }, // pipeline
-    project: { BUILD: {}, CANCEL: {} }, // only its project sends these
-  },
-  guards: { hasFallbackModel: "There's no other model left to try." },
-  states: {
-    start: { on: { BUILD: { to: "building", effect: "firstModel" } } }, // how a row is born
-    building: {
-      timers: { TIMED_OUT: { after: BUILD_TIMEOUT_MS } },
-      on: {
-        SUCCEEDED: {
-          to: "ready", effect: "finish",
-          // tell the project
-          sends: [{ machine: "project", event: "BUILD_SUCCEEDED", onRefused: "ignore" }],
-        },
-        TIMED_OUT: {
-          to: "timedOut", effect: "refundTimeout",
-          sends: [{ machine: "project", event: "BUILD_FAILED", onRefused: "ignore" }],
-        },
-        // no `to`: it stays building
-        TRY_FALLBACK: { guard: "hasFallbackModel", effect: "tryNextModel" },
-        CANCEL: { to: "cancelled", effect: "refundCancel" },
-        // FAILED, like TIMED_OUT
-      },
-    },
-    ready: {}, failed: {}, timedOut: {}, cancelled: {}, // final: nothing more happens
-  },
-}, {
-  guards: { hasFallbackModel: (_ctx, { state }) => nextModel(state.model) !== undefined },
-  effects: {
-    firstModel: async () => ({ kind: "building", model: MODELS[0] }),
-    tryNextModel: async (_ctx, { state }) => ({ ...state, model: nextModel(state.model)! }),
-    finish: async (_ctx, { state }) => ({ kind: "ready", model: state.model, 
-      builtAt: Date.now() }),
-    // refundTimeout, refundCancel: give the credits back, and return the next state
-  },
-  // Which project row each `sends` goes to: this version's own.
-  links: {
-    "project.BUILD_SUCCEEDED": ({ row }) => row.projectId,
-    "project.BUILD_FAILED": ({ row }) => row.projectId,
-  },
-});
-```
-
-- **Events** are grouped by who sends them: a role (a kind of caller, like the kid who owns a project, which you'll meet next), `server` for your own internal code, another machine (here, the project), or a timer.
-- **Guards** are named in the rules with their "why not", so a refused caller gets a sentence back.
-- **Effects** return the whole next state, typed as the state the transition enters, and can write your tables (the refund), never a machine's state. A transition into a state that has data needs one; into a state that's only its `kind`, it can leave it out.
-- **Timers** are events the clock sends. Building has one: the 20-second watchdog. Leaving the state cancels it.
-- **`sends` and `links`** tell another machine about a step. The rules say which machine and event (`sends`), the code says which row (`links`, keyed `"machine.EVENT"`). They run in the same mutation, once this step is saved: `ignore` means a refusal over there is recorded but doesn't undo this step, and `rollback` means both steps happen or neither does.
-
-</Step>
-
-<Step n={3} title="The project, and wiring it up">
-
-A version doesn't appear by itself: its project creates it. Here's the part of the project machine that does, with the one role it has, the kid who owns it:
-
-```ts
-// convex/project.ts
-export const project = defineMachine(schema, {
-  name: "project",
-  table: "projects",
-  // a role, and what a refused caller hears
-  callers: { owner: "Only the kid who owns this project can do that." },
-  events: {
-    owner: { CREATE: {}, BUILD: {}, EDIT: { prompt: v.string() }, RETRY: {}, DELETE: {} },
-    version: { BUILD_SUCCEEDED: {}, BUILD_FAILED: {} }, // only its versions send these
-  },
-  guards: { canAffordBuild: "A build costs 9 credits, and there aren't enough." },
-  states: {
-    start: { on: { CREATE: { to: "noApp" } } },
-    noApp: {
-      on: {
-        BUILD: {
-          to: "building", guard: "canAffordBuild", effect: "startBuild",
-          creates: { machine: "version", event: "BUILD" },
-        },
-      },
-    },
-    // building, ready, editing, failed, deleted ...
-  },
-}, {
-  callers: { owner: async (ctx, { row }) => (await accountOf(ctx))?._id === row.accountId },
-  effects: {
-    // `create` makes the version, born by its BUILD, and the project keeps its id.
-    startBuild: async (ctx, { row, create }) => ({
-      kind: "building",
-      building: await create(version, { projectId: row._id, number: 1 }, { type: "BUILD" }),
-    }),
-  },
-});
-```
-
-The role's check runs before any guard, with `ctx.auth` and the row. `creates` in the rules is what draws the line from the project to its versions.
-
-Every machine goes in one catalog, which checks them together when the app loads, and makes the app's mutation builders.
-
-```ts
-// convex/machines.ts
-import { defineMachines, deliveryArgs, type Machines } from "@convex-dev/state-machines";
-
-export const machines: Machines<typeof schema> =
-  defineMachines(schema, [project, version], {
-    ...{ mutation, internalMutation, internalQuery }, // Convex's own builders
-    deliver: internal.machines.deliver,
-    component: components.stateMachines,
-  });
-export const deliver = machines.internalMutation({
-  args: deliveryArgs,
-  handler: machines.deliver,
-});
-```
-
-```ts
-// convex/functions.ts: what app code imports instead of ./_generated/server
-export const { mutation, internalMutation, internalQuery } = machines;
-```
-
-`deliver` is the one internal mutation the library runs things through: the scheduler calls it when a timer is due, and an `ignore` link runs its receiver in it, so a refusal over there can be undone without undoing this step. The catalog refuses to load without it when a machine has timers or `ignore` links.
-
-The catalog's builders give a `ctx.db` that can't write a machine's state: a type error, an error at runtime, and a lint rule for casts. Only an event moves a row.
-
-</Step>
-
-<Step n={4} title="Calling it">
-
-A step is one mutation. Guards can read the database, effects write your tables, and the new state commits with them, or nothing does. A row is born with `create`, which runs its `start` transition, and moves with `send`:
-
-```ts
-// convex/projects.ts
-export const create = mutation({
-  args: { name: v.string() },
-  handler: async (ctx, { name }) => {
-    const accountId = (await accountOf(ctx))!._id;
-    const fields = { accountId, name, nextNumber: 1 };
-    return await project.create(ctx, fields, { type: "CREATE" });
-  },
-});
-
-export const send = mutation({
-  args: { projectId: v.id("projects"), event: project.events.owner },
-  returns: project.results.send,
-  handler: async (ctx, { projectId, event }) => await project.send(ctx, projectId, event),
-});
-```
-
-Asking is free. `inspect` runs the same decision as `send` without writing, so a page can show what you can do next, and why not. It's a query, so it updates live.
-
-```ts
-export const nextSteps = query({
-  args: { projectId: v.id("projects") },
-  returns: project.results.inspect,
-  handler: async (ctx, { projectId }) => await project.inspect(ctx, projectId),
-});
-```
-
-A refusal comes back as a result, not an exception, so a page can show it: `{ status: "rejected", code: "GUARD_BLOCKED", reasons: ["A build costs 9 credits, and there aren't enough. Add some credits first."] }`. The codes are `NOT_ALLOWED` (the role's check said no), `NOT_ACCEPTED` (the state has no such event) and `GUARD_BLOCKED`.
-
-</Step>
-
-<Step n={5} title="The diagram">
-
-`machines.manifests` is every machine's rules as plain data: its states and their data, events, guards, transitions and descriptions. Everything that draws a machine reads it. `stateDiagram` draws one machine as Mermaid, and `linkedDiagram` draws every machine and the lines between them:
-
-```ts
-import { linkedDiagram, stateDiagram } from "@convex-dev/state-machines";
-
-// one machine, and who it talks to
-const version = stateDiagram(versionManifest, machines.manifests);
-const everything = linkedDiagram(machines.manifests);
-```
-
-The example apps write these to a Markdown file with a script, and a check in CI fails if the file is out of date, so a PR that changes a machine changes its picture too.
-
-</Step>
-
-<Step n={6} title="What it all means">
-
-The diagram shows what can happen. Descriptions say what it means: a plain sentence on the machine, each state, each transition and each timer, written for someone learning the system rather than reading its code. An agent writes them as it writes the rules, while it knows why each one is there.
-
-```ts
-export const version = defineMachine(schema, {
-  name: "version",
-  table: "versions",
-  description:
-    "One attempt to build a kid's game from their prompt: it tries the models in turn, " +
-    "and ends once, giving the credits back if no game came of it.",
-  states: {
-    building: {
-      description:
-        "A model is generating this version; it has 20 seconds before the watchdog " +
-        "gives up.",
-      timers: {
-        TIMED_OUT: {
-          after: BUILD_TIMEOUT_MS,
-          description:
-            "The watchdog: 20 seconds have passed since the build began, " +
-            "with no finished game.",
-        },
-      },
-      // ...
-    },
-    // ...
-  },
-}, { /* ... */ });
-```
-
-They're optional. `missingDescriptions(machines.manifests)` lists whatever has none, and the examples' check fails on it, so a new rule arrives with its meaning. Open a state on the right to read its own.
-
-</Step>
-
-<Step n={7} title="The viewer, in your own admin page">
-
-The viewer draws every machine from its rules, with live counts on each state, the rows in a state, and one row's state, history, parent and children. It's a React component in the package. Wrap the catalog's handlers in queries of your own, with your app's admin check as `read`:
-
-```ts
-// convex/viewer.ts
-import { viewerArgs } from "@convex-dev/state-machines";
-
-const viewer = machines.viewer({ read: async (ctx) => await isAdmin(ctx) });
-export const overview = query({ args: viewerArgs.overview, handler: viewer.overview });
-export const counts = query({ args: viewerArgs.counts, handler: viewer.counts });
-export const rows = query({ args: viewerArgs.rows, handler: viewer.rows });
-export const row = query({ args: viewerArgs.row, handler: viewer.row });
-```
-
-```tsx
-// The admin page
-import { MachinesViewer } from "@convex-dev/state-machines/viewer";
-import "@convex-dev/state-machines/viewer.css";
-
-<MachinesViewer functions={api.viewer} />
-```
-
-It uses your app's own `ConvexProvider`, so its queries run as whoever's signed in, and every one answers null when `read` says no. The [playground](/playground) is this viewer on a real deployment of the example.
-
-</Step>
-
-## That's the whole lifecycle
-
-The rest sits outside the tour, for when you need it: [moving an existing app over](/existing-apps), [the pieces](/pieces) in more detail, [the API](/api), [patterns](/patterns), [the FAQ](/faq), and [testing](/testing).
+</Chapter>

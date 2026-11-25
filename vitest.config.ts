@@ -15,6 +15,7 @@ export default defineConfig({
         },
       },
       "src/eslint/vitest.config.ts",
+      "site/vitest.config.ts",
       "examples/*/vitest.config.ts",
     ],
   },

@@ -52,6 +52,8 @@ export type RowOnDiagram = {
 };
 export type DiagramProps = {
   manifest: Manifest;
+  /** Embedded examples can keep their text at its natural size. */
+  maxGrow?: number;
   all: Manifest[];
   details?: Details;
   /** The happy path, if the app's config names one. */
@@ -251,7 +253,7 @@ function detailOf(state: Manifest["states"][number], kk: number, inner: number) 
   return { about: about.lines, cut: about.cut, timer, lines, count: about.lines.length + lines.length + (timer ? 1 : 0) };
 }
 
-export function Diagram({ manifest, all, details, path, counts, pinned, onPin, row }: DiagramProps) {
+export function Diagram({ manifest, all, details, path, counts, pinned, onPin, row, maxGrow = MAX_GROW }: DiagramProps) {
   const { settings } = useSettings();
   const detailed = settings.detail === "detailed";
   const dir = settings.direction;
@@ -681,7 +683,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   /** The scale for the drawing closed, `w` by `h`: grown to fill the room, or shrunk to fit it (by no more than FIT_DOWN down). */
   const closedScale = (w: number, h: number) => {
     if (!width) return 1;
-    const grow = Math.min(width / w, room / h, MAX_GROW);
+    const grow = Math.min(width / w, room / h, maxGrow);
     return grow > 1 ? grow : fitOf({ width: w, height: h });
   };
   // With a state open, the drawing keeps the scale it has closed (it grows taller, not smaller), unless it would

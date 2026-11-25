@@ -1,0 +1,112 @@
+/* Convex Explained's chapter rhythm and Night Bench palette. Prose and
+   instruments share a center line; each experiment has its own width. */
+.site.reader-site, .reader-site .mv {
+  color-scheme: dark;
+  --bg: #14120b; --panel: #1b1913; --raised: #232019;
+  --ink: #edecec; --text: #b0ada4; --muted: #969184; --faint: #7f7c73;
+  --line: #2b2820; --line2: #433f35;
+  --work: #f3b01c; --out: #7bc96f; --no: #e05c7d; --trail: #c69345;
+  --sans: "Public Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+  background: var(--bg);
+}
+.reader-site { min-height: 100vh; }
+body:has(.reader-site) { background: #14120b; }
+.reader-site button:not(.mv-iconbtn), .reader-site select { font: inherit; color: var(--ink); }
+.reader-site button:not(.mv-iconbtn), .reader-site a.reader-primary {
+  display: inline-flex; justify-content: center; align-items: center; min-height: 44px;
+  padding: 10px 16px; border: 1px solid var(--line2); border-radius: 6px;
+  background: transparent; cursor: pointer; font: 500 14px/1.4 var(--sans); text-decoration: none;
+}
+.reader-site button:not(.mv-iconbtn):hover { border-color: var(--muted); }
+.reader-site button:not(.mv-iconbtn):disabled { opacity: .4; cursor: default; }
+.reader-site .reader-primary { background: var(--work); border-color: var(--work); color: #14120b; }
+.reader-site a.reader-primary { color: #14120b; background: var(--work); border-color: var(--work); }
+.reader-site .reader-primary:hover { background: #ffc13d; border-color: #ffc13d; }
+.reader-site :is(button, a, select, input):focus-visible { outline: 2px solid var(--work); outline-offset: 4px; }
+.reader-skip { position: fixed; top: 8px; left: 16px; z-index: 100; padding: 10px 16px; background: var(--work); color: #14120b !important; transform: translateY(-160%); }
+.reader-skip:focus { transform: none; }
+.reader-head {
+  position: sticky; top: 0; z-index: 40; display: grid; align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 24px;
+  min-height: 68px; padding: 12px 32px; background: var(--panel); border-bottom: 1px solid var(--line2);
+}
+.reader-brand { width: max-content; color: var(--ink) !important; font-size: 16px; font-weight: 650; }
+.reader-brand span { font: 600 26px/1 "Caveat", cursive; color: var(--work); }
+.reader-title { font-size: 14px; font-weight: 500; color: var(--ink) !important; text-align: center; }
+.chapter-picker { justify-self: end; width: 236px; max-width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line2); border-radius: 6px; background: var(--raised); font-size: 14px !important; }
+.chapter-reader { max-width: 1280px; margin-inline: auto; padding: 56px 36px 0; }
+.reader-prose { width: 100%; max-width: 660px; margin-inline: auto; }
+.reader-prose h1 { margin: 0 0 24px; color: var(--ink); font-size: clamp(30px, 3.2vw, 42px); line-height: 1.2; letter-spacing: -.035em; font-weight: 650; }
+.reader-prose h1:focus { outline: none; }
+.reader-prose p { margin: 0 0 20px; font-size: 18px; line-height: 1.65; }
+.reader-prose strong { font-weight: 550; color: var(--ink); }
+.reader-prose a { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
+.reader-prose details { margin: 24px 0; padding-top: 16px; border-top: 1px solid var(--line2); }
+.site .ref .prose section[id] { scroll-margin-top: 80px; }
+.reader-prose summary { min-height: 44px; cursor: pointer; color: var(--ink); font-size: 15px; }
+.reader-prose :not(pre) > code { font: .85em var(--mono); color: var(--ink); }
+.reader-prose pre { margin: 24px 0; padding: 20px 24px; overflow-x: auto; border: 1px solid var(--line2); border-radius: 6px; background: var(--panel) !important; font: 13px/1.8 var(--mono); }
+.reader-prose pre code { font: inherit; }
+.reader-site .shiki span { color: var(--shiki-dark); }
+.experiment { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); max-width: 1040px; margin: 34px auto 30px; background: var(--panel); border: 1px solid var(--line2); border-radius: 8px; overflow: hidden; }
+.experiment-single { grid-template-columns: minmax(0, 1fr); max-width: 940px; }
+.experiment-code { padding: 24px; min-width: 0; border-right: 1px solid var(--line2); }
+.code-file { display: block; margin-bottom: 24px; font: 12px/1.4 var(--mono); color: var(--muted); }
+.experiment pre { margin: 0; font: 13px/1.9 var(--mono); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.experiment pre code { font: inherit; color: inherit; }
+.rule-token { appearance: none; max-width: 100%; padding: 2px 3px; border: 0; border-bottom: 2px solid #9b803c; border-radius: 0; background: #40371d; color: var(--ink); font: inherit !important; }
+.rule-token[aria-invalid="true"] { background: #442c33; border-color: var(--no); }
+.experiment .rule-error { margin: 16px 0 0; font-size: 13px; line-height: 1.5; color: var(--no); }
+.experiment-run { min-width: 0; padding: 18px 18px 22px; display: flex; flex-direction: column; justify-content: center; }
+.experiment-map { min-height: 180px; display: flex; align-items: center; }
+.experiment-map .mv-diagram { width: 100%; }
+.experiment-run .mv { background: transparent; }
+.experiment-map .mv-diagram::before { background-image: none; }
+.experiment-map .mv-state-name { fill: var(--text); }
+.experiment-map .mv-label-pill text { fill: var(--text); }
+.experiment-map .mv-edge.faint :is(.mv-edge-line, .mv-edge-head) { stroke: var(--muted); stroke-opacity: .65; }
+.experiment-map .mv-state :is(.mv-state-box, .mv-state-inner) { stroke: var(--line2); }
+.experiment-map .mv-state.token .mv-state-box { stroke: var(--ink); }
+.experiment-actions { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+.experiment-actions button { padding: 9px 13px; font-size: 13px; }
+.experiment-result { min-height: 24px; max-width: 480px; margin: 16px auto 0; text-align: center; font-size: 14px; line-height: 1.5; }
+.reader-site .is-refused { color: var(--no); }
+.experiment .experiment-clock { margin: 12px 0 0; color: var(--work); text-align: center; font: 13px/1.6 var(--mono); }
+.experiment .experiment-state { max-width: 360px; width: 100%; margin: 18px auto 0; padding: 12px 16px; border-top: 1px solid var(--line2); font-size: 12px; color: var(--text); }
+.experiment figcaption { grid-column: 1 / -1; padding: 12px 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.live-example { max-width: 660px; margin: 32px auto; border: 1px solid var(--line2); border-radius: 8px; background: var(--panel); }
+.live-project { padding: 24px; }
+.live-project label { display: grid; gap: 10px; font-size: 14px; color: var(--muted); }
+.live-project select { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line2); border-radius: 5px; background: var(--raised); }
+.live-project pre { margin: 24px 0; overflow-x: auto; color: var(--ink); font: 13px/1.8 var(--mono); }
+.live-project pre code { color: inherit; font: inherit; }
+.live-project .live-result { min-height: 44px; margin: 18px 0 0; font-size: 14px; }
+.live-message { margin: 0; padding: 28px; }
+.read-end { display: flex; justify-content: space-between; align-items: center; gap: 16px; max-width: 660px; margin: 38px auto 0; padding: 28px 0; border-top: 1px solid var(--line2); }
+.reader-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 20px; margin-top: 32px; padding: 24px 32px 44px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.reader-footer nav { display: flex; gap: 22px; }
+@media (max-width: 800px) {
+  .reader-head { padding-inline: 22px; grid-template-columns: auto minmax(0, 1fr); gap: 16px; }
+  .reader-title { display: none; }
+  .chapter-picker { width: 220px; }
+}
+@media (max-width: 650px) {
+  .reader-head { padding: 10px 18px; gap: 14px; min-height: 64px; }
+  .reader-brand { font-size: 14px; }
+  .reader-brand span { font-size: 23px; }
+  .chapter-picker { width: 100%; font-size: 12px !important; padding-inline: 8px; }
+  .chapter-reader { padding: 34px 20px 0; }
+  .reader-prose p { font-size: 16px; line-height: 1.65; }
+  .experiment { grid-template-columns: minmax(0, 1fr); margin: 26px auto; }
+  .experiment-code { border-right: 0; border-bottom: 1px solid var(--line2); padding: 20px; }
+  .experiment-run { padding: 16px 10px 20px; }
+  .experiment-actions { gap: 8px; }
+  .experiment-actions button { font-size: 12px; padding: 9px 11px; }
+  .experiment-result { font-size: 13px; padding-inline: 8px; }
+  .experiment figcaption { padding: 12px 16px; }
+  .live-project { padding: 20px; }
+  .reader-prose pre { padding: 16px; font-size: 12px; }
+  .reader-footer { padding-inline: 20px; }
+  .read-end button, .read-end a.reader-primary { font-size: 13px; padding: 10px 12px; }
+}

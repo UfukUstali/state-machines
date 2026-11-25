@@ -1,11 +1,9 @@
 // The real viewer on a real deployment of the Let's Build It example, with made-up
 // data that resets every hour. Sending is on, so anyone can move any row: it's a demo.
 import { MachinesViewer } from "@viewer/index";
-import { ConvexReactClient } from "convex/react";
 import { anyApi } from "convex/server";
+import { playgroundClient as client } from "./backend";
 
-const url = import.meta.env.VITE_PLAYGROUND_URL as string | undefined;
-const client = url ? new ConvexReactClient(url) : null;
 const { overview, counts, rows, row, send, create } = anyApi.viewer;
 
 export function Playground() {

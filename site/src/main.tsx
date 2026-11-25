@@ -3,9 +3,10 @@ import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Playground } from "./Playground";
 import { Reference, pages } from "./Reference";
-import { Link, usePath } from "./router";
+import { Link, redirectOldTour, usePath } from "./router";
 import { Tour } from "./tour/Tour";
 import "./site.css";
+import "./tour/reader.css";
 
 function Header({ path }: { path: string }) {
   const here = (href: string) => (path === href ? "here" : undefined);
@@ -26,13 +27,15 @@ function Header({ path }: { path: string }) {
 
 function App() {
   const path = usePath();
+  const tour = path !== "/playground" && !(path in pages);
   useEffect(() => {
-    document.title = path === "/" ? "State machines for Convex" : `${pages[path]?.title ?? "Playground"} · State machines for Convex`;
-  }, [path]);
+    if (tour) redirectOldTour();
+    else document.title = `${pages[path]?.title ?? "Playground"} · State machines for Convex`;
+  }, [path, tour]);
   return (
-    <WithSettings defaults={{ theme: "light" }}>
-      <div className="site">
-        <Header path={path} />
+    <WithSettings defaults={{ theme: tour ? "dark" : "light" }} persist={false}>
+      <div className={`site ${tour ? "reader-site" : ""}`}>
+        {!tour && <Header path={path} />}
         {path === "/playground" ? <Playground /> : path in pages ? <Reference path={path} /> : <Tour />}
       </div>
     </WithSettings>
