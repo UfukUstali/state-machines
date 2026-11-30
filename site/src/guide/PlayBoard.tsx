@@ -73,6 +73,7 @@ export function PlayBoard() {
   const [model, setModel] = useState(0);
   const [left, setLeft] = useState(b.seconds);
   const [armed, setArmed] = useState(false);
+  const [deadline, setDeadline] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [rings, setRings] = useState(0);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
@@ -89,11 +90,17 @@ export function PlayBoard() {
     io.observe(el);
     return () => io.disconnect();
   }, []);
+  // A real deadline, not a count of ticks, so a sleeping tab or a throttled timer still fires on time.
   useEffect(() => {
-    if (!armed || kind !== FROM || !b.timer) return;
-    const tick = setInterval(() => setLeft((n) => Math.max(0, n - 1)), 1000);
-    return () => clearInterval(tick);
-  }, [armed, kind, b.timer]);
+    if (armed && b.timer && deadline === null) setDeadline(Date.now() + b.seconds * 1000);
+  }, [armed, deadline, b.timer, b.seconds]);
+  useEffect(() => {
+    if (deadline === null || kind !== FROM) return;
+    const tick = () => setLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
+    tick();
+    const timer = setInterval(tick, 250);
+    return () => clearInterval(timer);
+  }, [deadline, kind]);
   useEffect(() => {
     if (left === 0 && kind === FROM && !busy && b.timer) move(b.edges.find((e) => e.event === b.timer!.event)!, `the watchdog sent ${b.timer.event}`);
   }, [left, kind, busy]);
@@ -173,6 +180,7 @@ export function PlayBoard() {
       setKind(FROM);
       setModel(0);
       setLeft(b.seconds);
+      setDeadline(armed && b.timer ? Date.now() + b.seconds * 1000 : null);
       setRings((n) => n + 1);
       setRefusal(null);
       setReadout({ result: <>row is <b>{FROM}</b> · watchdog armed</> });

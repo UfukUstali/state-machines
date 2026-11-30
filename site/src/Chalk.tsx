@@ -95,28 +95,53 @@ export function Note({ children }: { children: ReactNode }) {
 /** Wraps a list so its bullets are pink chalk crosses: for things that get refused. */
 export const Refusals = ({ children }: { children: ReactNode }) => <div className="chalk-crosses">{children}</div>;
 
-/** A code block on a slate tablet, with a copy button that says when it worked. */
+/** A code block on a slate tablet, with a copy button that says whether it worked. */
 export function Pre(props: ComponentProps<"pre">) {
   const ref = useRef<HTMLPreElement>(null);
-  const [copied, setCopied] = useState(false);
+  const [copy, setCopy] = useState<"idle" | "busy" | "ok" | "failed">("idle");
   useEffect(() => {
-    if (!copied) return;
-    const t = setTimeout(() => setCopied(false), 1500);
+    if (copy !== "ok" && copy !== "failed") return;
+    const t = setTimeout(() => setCopy("idle"), 1600);
     return () => clearTimeout(t);
-  }, [copied]);
-  const copy = () => {
-    const text = ref.current?.innerText ?? "";
-    setCopied(true);
-    navigator.clipboard?.writeText(text).catch(() => {});
+  }, [copy]);
+  const run = async () => {
+    const pre = ref.current;
+    if (!pre) return;
+    setCopy("busy");
+    try {
+      await navigator.clipboard.writeText(pre.innerText);
+      setCopy("ok");
+    } catch {
+      setCopy(copyBySelection(pre) ? "ok" : "failed");
+    }
   };
+  const label = { idle: "copy", busy: "copying…", ok: "copied ✓", failed: "couldn't copy" }[copy];
   return (
     <div className="code-block">
       <pre ref={ref} {...props} />
-      <button type="button" className={`code-copy ${copied ? "ok" : ""}`} onClick={copy} disabled={copied} aria-live="polite">
-        {copied ? "copied ✓" : "copy"}
+      <button type="button" className={`code-copy ${copy}`} onClick={run} disabled={copy !== "idle"} aria-live="polite">
+        {label}
       </button>
     </div>
   );
+}
+
+/** The old way, for browsers without the Clipboard API or without permission to use it. */
+function copyBySelection(el: HTMLElement) {
+  const selection = getSelection();
+  if (!selection) return false;
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  let done = false;
+  try {
+    done = document.execCommand("copy");
+  } catch {
+    done = false;
+  }
+  selection.removeAllRanges();
+  return done;
 }
 
 /** Rubbed-out doodles from earlier lessons, very faint, at the page's edges. */

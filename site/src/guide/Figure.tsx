@@ -45,6 +45,8 @@ type Scene = {
   caption: string;
   body: ReactNode;
   settings?: Partial<Settings>;
+  /** Keeps its state when the screen crosses the narrow breakpoint, instead of redrawing for it. */
+  steady?: boolean;
 };
 
 function sceneFor(kind: FigureKind, narrow: boolean): Scene {
@@ -86,6 +88,7 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
         title: "Version transitions from building",
         hint: "Tap an arrow to send it",
         caption: "Each arrow out of building is an event a caller, server, or timer can send. inspect checks the same rules without writing.",
+        steady: true,
         body: (
           <>
             <PlayBoard />
@@ -136,14 +139,14 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
 
 export function Figure({ kind }: { kind: FigureKind }) {
   const narrow = useNarrow();
-  const { title, hint, caption, body, settings } = sceneFor(kind, narrow);
+  const { title, hint, caption, body, settings, steady } = sceneFor(kind, narrow);
   return (
     <figure className="doc-figure mv-panel">
       <div className="doc-figure-head">
         <strong>{title}</strong>
         {hint && <span className="doc-figure-hint">{hint}</span>}
       </div>
-      <WithSettings key={`${kind}-${narrow ? "narrow" : "wide"}`} defaults={{ theme: "dark", direction: "horizontal", ...settings }} persist={false}>
+      <WithSettings key={steady ? kind : `${kind}-${narrow ? "narrow" : "wide"}`} defaults={{ theme: "dark", direction: "horizontal", ...settings }} persist={false}>
         <div className="doc-figure-body">{body}</div>
       </WithSettings>
       <figcaption className="doc-figure-caption">{caption}</figcaption>

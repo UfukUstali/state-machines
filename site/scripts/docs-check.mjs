@@ -142,6 +142,10 @@ try {
       await page.waitForTimeout(180);
       const dims = await page.evaluate(() => ({ width: innerWidth, page: document.documentElement.scrollWidth }));
       assert.ok(dims.page <= dims.width, `${target} overflow at ${width}: ${JSON.stringify(dims)}`);
+      // Overflow clipping hides a too-wide header from scrollWidth, so check each link fits.
+      await page.evaluate(() => document.fonts.ready);
+      const cut = await page.locator(".site-head a").evaluateAll((els) => els.map((el) => [el.textContent, el.getBoundingClientRect().right]).filter(([, right]) => right > innerWidth));
+      assert.deepEqual(cut, [], `header links cut off at ${width}px on ${target}`);
       if (width >= 1280) {
         const count = await page.locator(".docs-side .docs-steps .nav-n").evaluateAll((els) =>
           els.filter((el) => el.getBoundingClientRect().width > 0).length,
@@ -159,6 +163,34 @@ try {
         }
       }
     }
+  }
+
+  // The board's watchdog keeps a real deadline through a sleeping tab, the board keeps its
+  // state across the phone breakpoint, and copy only claims success when it worked.
+  {
+    const board = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+    board.on("pageerror", (error) => errors.push(error.message));
+    await board.clock.install();
+    await board.goto(`${base}/guide/calling`);
+    await board.locator(".board").scrollIntoViewIfNeeded();
+    await board.clock.runFor(1500);
+    await board.locator('.board-label[aria-label="Send TRY_FALLBACK"]').click();
+    await board.clock.runFor(500);
+    await board.waitForFunction(() => document.querySelector(".board-sub")?.textContent?.includes('"fallback"'));
+    await board.setViewportSize({ width: 844, height: 390 });
+    await board.clock.runFor(500);
+    assert.match(await board.locator(".board-sub").textContent(), /"fallback"/, "rotating the phone reset the board");
+    await board.clock.fastForward(21000);
+    await board.clock.runFor(1000);
+    await board.waitForFunction(() => document.querySelector(".board-readout code")?.textContent?.includes('to: "timedOut"'));
+    await board.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new DOMException("denied", "NotAllowedError")) } });
+      document.execCommand = () => false;
+    });
+    await board.locator(".code-copy").first().click();
+    await board.locator(".code-copy.failed").first().waitFor();
+    assert.equal(await board.locator(".code-copy").first().textContent(), "couldn't copy");
+    await board.close();
   }
 
   // Saved localStorage preference was never clobbered by docs pages.

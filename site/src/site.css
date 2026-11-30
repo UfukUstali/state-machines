@@ -253,6 +253,8 @@ body {
 .site .code-block:hover .code-copy, .site .code-copy:focus-visible { opacity: 1; }
 .site .code-copy:hover { color: var(--c-chalk); border-color: var(--c-chalk); }
 .site .code-copy.ok { color: var(--c-green); border-color: var(--c-green); opacity: 1; cursor: default; }
+.site .code-copy.busy { opacity: 1; cursor: progress; }
+.site .code-copy.failed { color: var(--c-pink); border-color: var(--c-pink); opacity: 1; cursor: default; }
 .site .prose table { border-collapse: collapse; margin: 0 0 20px; font-size: 14.5px; width: 100%; }
 .site .prose th, .site .prose td { border-bottom: 1px solid var(--c-line); padding: 7px 10px; text-align: left; }
 .site .prose th { color: var(--c-chalk); font-weight: 650; }
@@ -413,6 +415,11 @@ body {
   .site .code-block pre { padding-top: 38px; padding-right: 16px; }
   .site .page-pager { grid-template-columns: minmax(0, 1fr); }
   .site .pager-next { text-align: left; }
+}
+@media (max-width: 370px) {
+  .site-head { flex-wrap: wrap; height: auto; row-gap: 2px; padding: 8px 16px 9px; }
+  .site-head nav { width: 100%; gap: 16px; }
+  .site .playground { --mv-top: 76px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .site .chalk-mark path, .site .chalk-note path { transition: none; stroke-dashoffset: 0; }
