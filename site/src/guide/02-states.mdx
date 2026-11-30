@@ -1,11 +1,30 @@
 # <span className="step-n">2</span> The states, in your schema
 
-The first guardrail you give an agent is the table schema. Instead of a `status` string alongside half a dozen optional fields (`error?`, `builtAt?`, `refunded?`), a machine's state is a single discriminated union tagged with `kind`.
-
-Each member carries only the fields that exist in that state. A version can never be stored as `failed` without an `error` and a `refunded` amount, and a `building` version cannot accidentally carry a stale `builtAt` timestamp. Convex checks every write against the union, so broken combinations fail immediately instead of showing up weeks later as a subtle bug.
+The first guardrail you give an agent is the table schema. Instead of a `status` field beside a pile of optional columns that can drift out of sync:
 
 ```ts
-// convex/states.ts
+// Instead of this: every field is potentially undefined
+versions: defineTable({
+  projectId: v.id("projects"),
+  number: v.number(),
+  status: v.union(
+    v.literal("building"),
+    v.literal("ready"),
+    v.literal("failed"),
+    v.literal("timedOut"),
+    v.literal("cancelled"),
+  ),
+  model: v.optional(model),
+  builtAt: v.optional(v.number()),
+  error: v.optional(v.string()),
+  refunded: v.optional(v.number()),
+}),
+```
+
+We model the state as a single discriminated union tagged with `kind`, where each member carries only the fields that belong to that state:
+
+```ts
+// Do this: convex/states.ts
 import { v } from "convex/values";
 import { MODELS } from "./lib/letsBuildIt";
 
@@ -24,6 +43,8 @@ export const versionState = v.union(
   v.object({ kind: v.literal("cancelled"), refunded: v.number() }),
 );
 ```
+
+A version can never be stored as `failed` without an `error` and a `refunded` amount, and a `building` version cannot accidentally carry a stale `builtAt` timestamp. Convex checks every write against the union, so broken combinations fail immediately instead of showing up weeks later as a subtle bug.
 
 Put that union on your table in `convex/schema.ts`, with `machineTimers` beside it for any machine that uses timers:
 
