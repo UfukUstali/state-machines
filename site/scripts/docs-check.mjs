@@ -41,11 +41,11 @@ const browser = await chromium.launch(executablePath ? { executablePath } : {});
 const errors = [];
 
 try {
-  // Use dark OS preference + dark saved viewer settings to prove light theme stays locked.
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, colorScheme: "dark", reducedMotion: "reduce" });
+  // Use light OS preference + light saved viewer settings to prove the chalkboard theme stays locked.
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, colorScheme: "light", reducedMotion: "reduce" });
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript(() => {
-    localStorage.setItem("machines-viewer:settings:v1", JSON.stringify({ theme: "dark", direction: "vertical", detail: "quiet" }));
+    localStorage.setItem("machines-viewer:settings:v1", JSON.stringify({ theme: "light", direction: "vertical", detail: "quiet" }));
   });
 
   const shot = (name) => page.screenshot({ path: `${output}/${name}.png`, fullPage: true });
@@ -53,11 +53,11 @@ try {
   await page.goto(base);
   await page.getByRole("heading", { level: 1 }).waitFor();
 
-  // Light cream background even under dark OS + dark localStorage.
+  // Chalkboard slate even under light OS + light localStorage.
   const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  assert.equal(bg, "rgb(245, 244, 241)", `expected cream body background, got ${bg}`);
+  assert.equal(bg, "rgb(39, 49, 46)", `expected slate body background, got ${bg}`);
   const rootTheme = await page.locator(".mv").first().getAttribute("data-theme");
-  assert.equal(rootTheme, "light");
+  assert.equal(rootTheme, "dark");
 
   // Step through all 7 guide pages via the Next pager button.
   for (let i = 0; i < GUIDE_PAGES.length; i++) {
@@ -78,6 +78,29 @@ try {
     if (expected.n === 1 || expected.n === 3 || expected.n === 6 || expected.n === 7) {
       await page.waitForTimeout(200);
       await shot(`page-${expected.n}-desktop`);
+    }
+
+    if (expected.n === 5) {
+      // The playable board follows the real version rules.
+      const readout = page.locator(".board-readout code");
+      const label = (event) => page.locator(`.board-label[aria-label="Send ${event}"]`);
+      await page.locator(".board").scrollIntoViewIfNeeded();
+      await label("BUILD").click();
+      await page.waitForFunction(() => document.querySelector(".board-readout code")?.textContent?.includes("NOT_ACCEPTED"));
+      for (let n = 0; n < 2; n++) {
+        await label("TRY_FALLBACK").click();
+        await page.waitForFunction((m) => document.querySelector(".board-sub")?.textContent?.includes(m), ["fallback", "last-resort"][n]);
+      }
+      await label("TRY_FALLBACK").click();
+      await page.waitForFunction(() => document.querySelector(".board-readout code")?.textContent?.includes("GUARD_BLOCKED"));
+      assert.match(await readout.textContent(), /no other model left to try/);
+      await label("SUCCEEDED").click();
+      await page.waitForFunction(() => document.querySelector(".board-readout code")?.textContent?.includes('to: "ready"'));
+      await label("CANCEL").click();
+      await page.waitForFunction(() => document.querySelector(".board-readout code")?.textContent?.includes("ready is final"));
+      await page.locator(".board-rub").click();
+      await page.waitForFunction(() => document.querySelector(".board-readout code")?.textContent?.includes("watchdog armed"));
+      await shot("page-5-board");
     }
 
     if (i < GUIDE_PAGES.length - 1) {
@@ -139,15 +162,15 @@ try {
   }
 
   // Saved localStorage preference was never clobbered by docs pages.
-  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("machines-viewer:settings:v1")).theme), "dark");
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("machines-viewer:settings:v1")).theme), "light");
 
-  // Playground loads cleanly in light mode.
+  // Playground loads cleanly in the chalk theme.
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${base}/playground`);
   await page.locator(".playground-note").waitFor();
 
   assert.deepEqual(errors, []);
-  console.log("PASS: 7 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects, unified Reference layout, Playground, and light-theme isolation.");
+  console.log("PASS: 7 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects, unified Reference layout, the playable board on page 5, Playground, and chalkboard-theme isolation.");
 } finally {
   await browser.close();
 }

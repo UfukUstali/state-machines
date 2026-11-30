@@ -21,6 +21,11 @@ function SidebarNav({ path, onPick }: { path: string; onPick?: () => void }) {
                 <Link href={page.path} aria-current={current ? "page" : undefined} onClick={onPick}>
                   <span className="nav-n">{page.number}</span>
                   <span className="nav-label">{page.label}</span>
+                  {current && (
+                    <span className="nav-here" aria-hidden="true">
+                      you are here
+                    </span>
+                  )}
                 </Link>
               </li>
             );

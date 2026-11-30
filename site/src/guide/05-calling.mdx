@@ -1,6 +1,6 @@
 # <span className="step-n">5</span> Calling it from mutations and UI
 
-Every transition runs inside your own Convex mutation. Guards read the database, effects write your tables, timers are armed or cancelled, linked machines are notified, and the new state commits atomically. If anything throws, nothing commits.
+Every transition runs inside your own Convex mutation. Guards read the database, effects write your tables, timers are armed or cancelled, linked machines are notified, and the new state <Mark>commits atomically</Mark>. If anything throws, nothing commits.
 
 A row is born with `create` (running its `start` transition) and moves forward with `send`:
 
@@ -48,7 +48,7 @@ Your frontend does not need to duplicate backend business rules to decide whethe
 
 ## Refusals are normal results
 
-When an event is refused, `send` returns a structured result instead of throwing an exception:
+When an event is refused, `send` returns a structured result <Mark color="pink">instead of throwing</Mark> an exception:
 
 ```ts
 {
@@ -58,11 +58,17 @@ When an event is refused, `send` returns a structured result instead of throwing
 }
 ```
 
+<Note>A second Build click is just `NOT_ACCEPTED`. Try it on the board below.</Note>
+
 There are three refusal codes:
+
+<Refusals>
 
 - **`NOT_ALLOWED`**: the caller role's check returned false.
 - **`NOT_ACCEPTED`**: the row's current state does not accept that event (for example, a duplicate `BUILD` click after the row already moved to `building`).
 - **`GUARD_BLOCKED`**: the state accepts the event, and a guard returned false.
+
+</Refusals>
 
 Because refusals leave the row untouched and return plain data, duplicate clicks and out-of-order events are handled safely by the machine itself.
 

@@ -1,10 +1,21 @@
 # State-machines docs
 
 Mike reverted from the dark Convex Explained chapter reader (C) back to traditional
-step-by-step light docs on 30 November 2026.
+step-by-step docs on 30 November 2026, then picked a chalkboard look for them the same
+day (over whiteboard, a light editorial notebook and blueprint).
 
-- Keep the light cream traditional two-column docs layout (`Guide` 1..7 + `Reference`
-  in the left sidebar, focused single page on the right, Previous/Next links at the bottom).
+- Keep the traditional two-column docs layout (`Guide` 1..7 + `Reference` in the left
+  sidebar, focused single page on the right, Previous/Next links at the bottom).
+- The look is a warm slate chalkboard (`src/site.css`, `src/Chalk.tsx`, `src/chalk/*.svg`):
+  chalk-scribble number badges with dark numerals, a wooden rail and chalk tray, chalk
+  underlines (`<Mark>`), margin notes (`<Note>`), pink crosses on refusal lists
+  (`<Refusals>`), copy buttons on code, and a chalk Shiki theme (`chalk-theme.json`).
+  Drawn strokes go through the `#chalk` filters; prose, code and diagram labels stay crisp.
+  The site runs the viewer's dark theme, re-coloured in chalk, so figures and the
+  playground match. Keep playful touches tied to what the page teaches.
+- Page 5's figure is `PlayBoard.tsx`: the version machine's moves out of building, built
+  from the real manifest (events, guard reason, timer, refusal messages), that you can
+  poke. Keep it reading the manifest rather than hard-coding the rules.
 - Step numbers (`1`..`7`) must stay visible beside guide titles at every viewport width
   (laptop, wide screen, and mobile menu).
 - Frame the library from a late-2026 agent-first developer's perspective:

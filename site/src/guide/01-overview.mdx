@@ -6,7 +6,7 @@ When an agent builds a feature with a loose `status` string and a handful of opt
 
 `@convex-dev/state-machines` tackles both halves of this problem for Convex apps:
 
-- **Force your agent into rigid states and transitions.** Every lifecycle is declared as a discriminated union in `schema.ts` and a plain-data rules object in `defineMachine`. Convex validates the shape of each state on every write, the catalog's `ctx.db` refuses direct writes to state at compile time and runtime, and the ESLint rules catch shortcuts when an agent is in a hurry. Whole classes of hidden bugs and impossible combinations disappear without needing extra tests to guard against them.
+- **Force your agent into rigid states and transitions.** Every lifecycle is declared as a discriminated union in `schema.ts` and a plain-data rules object in `defineMachine`. Convex validates the shape of each state on every write, the catalog's `ctx.db` refuses direct writes to state at compile time and runtime, and the ESLint rules catch shortcuts when an agent is in a hurry. Whole classes of hidden bugs and impossible combinations <Mark>disappear</Mark> without needing extra tests to guard against them.
 - **See your application at the statechart level.** Because the rules are data with plain-English descriptions attached to every state, transition, and timer, the diagram is drawn from the exact rules your mutations execute. You can understand what your app can do, review changes in a PR, and watch live rows in an admin page without digging down into the syntax.
 
 <Figure kind="overview" />

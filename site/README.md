@@ -1,8 +1,8 @@
 # The docs site
 
-Traditional step-by-step documentation for `@convex-dev/state-machines`, with
-inline statecharts drawn by the real viewer, reference pages, and a live
-playground. Early and unlisted:
+Traditional step-by-step documentation for `@convex-dev/state-machines`, styled
+as a chalkboard, with inline statecharts drawn by the real viewer, a playable
+statechart on page 5, reference pages, and a live playground. Early and unlisted:
 https://convex-state-machines-docs.mikeysee.workers.dev
 
 - `src/guide/`: seven numbered guide pages (`01-overview.mdx` through `07-viewer.mdx`),
@@ -36,5 +36,5 @@ PLAYWRIGHT_FROM=/folder/with/playwright taskpolicy -c utility node site/scripts/
 
 The browser check verifies all seven guide pages, visible step numbers at every
 width (320/390/1280/1440/2400px), Previous/Next navigation, legacy URL redirects,
-reference pages, the playground, and light-mode isolation against dark system/saved
-preferences. `DOCS_URL` and `DOCS_SHOTS` override the URL and screenshot folder.
+reference pages, the playable board on page 5, the playground, and chalkboard-theme
+isolation against light system/saved preferences. `DOCS_URL` and `DOCS_SHOTS` override the URL and screenshot folder.

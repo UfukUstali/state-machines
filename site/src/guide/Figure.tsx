@@ -8,6 +8,7 @@ import type { Manifest } from "@viewer/types";
 import { useEffect, useState, type ReactNode } from "react";
 import { machine } from "../data";
 import { Link } from "../router";
+import { PlayBoard } from "./PlayBoard";
 
 const version = machine("version");
 const project = machine("project");
@@ -83,19 +84,18 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
     case "calling":
       return {
         title: "Version transitions from building",
-        hint: "Allowed events on each arrow",
+        hint: "Tap an arrow to send it",
         caption: "Each arrow out of building is an event a caller, server, or timer can send. inspect checks the same rules without writing.",
         body: (
           <>
-            <Drawn key="calling" manifest={version} all={both} open={["building"]} />
+            <PlayBoard />
             <div className="doc-figure-bar">
               <Link className="doc-figure-link" href="/playground">
-                Try sending events on a live deployment →
+                Try it on a live deployment →
               </Link>
             </div>
           </>
         ),
-        settings: { direction: "horizontal" },
       };
     case "mermaid":
       return {
@@ -143,7 +143,7 @@ export function Figure({ kind }: { kind: FigureKind }) {
         <strong>{title}</strong>
         {hint && <span className="doc-figure-hint">{hint}</span>}
       </div>
-      <WithSettings key={`${kind}-${narrow ? "narrow" : "wide"}`} defaults={{ theme: "light", direction: "horizontal", ...settings }} persist={false}>
+      <WithSettings key={`${kind}-${narrow ? "narrow" : "wide"}`} defaults={{ theme: "dark", direction: "horizontal", ...settings }} persist={false}>
         <div className="doc-figure-body">{body}</div>
       </WithSettings>
       <figcaption className="doc-figure-caption">{caption}</figcaption>

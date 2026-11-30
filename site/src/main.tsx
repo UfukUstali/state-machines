@@ -1,6 +1,7 @@
 import { WithSettings } from "@viewer/settings";
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
+import { ChalkDefs, Ghosts, Tray } from "./Chalk";
 import { Guide } from "./guide/Guide";
 import { guideByPath } from "./guide/pages";
 import { Playground } from "./Playground";
@@ -14,7 +15,7 @@ function Header({ path }: { path: string }) {
   return (
     <header className="site-head">
       <Link href="/" className="site-name">
-        State machines for Convex
+        State machines<span className="site-name-for"> for Convex</span>
       </Link>
       <nav aria-label="Primary">
         <Link href="/" className={isGuide ? "here" : undefined}>
@@ -55,10 +56,13 @@ function App() {
   }, [path]);
 
   return (
-    <WithSettings defaults={{ theme: "light" }} persist={false}>
+    <WithSettings defaults={{ theme: "dark" }} persist={false}>
       <div className="site">
+        <ChalkDefs />
+        {path !== "/playground" && <Ghosts />}
         <Header path={path} />
         {path === "/playground" ? <Playground /> : path in pages ? <Reference path={path} /> : <Guide path={path} />}
+        {path !== "/playground" && <Tray />}
       </div>
     </WithSettings>
   );

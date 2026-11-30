@@ -2,7 +2,7 @@
 
 `defineMachine` splits every lifecycle into two arguments: **the rules** as plain data, and **the handlers** (guards, effects, and links) that those names point to.
 
-That split matters when an agent is writing your code. You can read the rules object, or look at the statechart drawn from it, and verify every allowed move, who is allowed to trigger it, and what happens if a step stalls, without having to trace `if/else` branches across multiple files.
+That split matters when an agent is writing your code. You can read the rules object, or look at the statechart drawn from it, and verify every allowed move, who is allowed to trigger it, and what happens if a step stalls, without having to trace <Mark color="pink">`if/else` branches</Mark> across multiple files.
 
 ```ts
 // convex/version.ts
