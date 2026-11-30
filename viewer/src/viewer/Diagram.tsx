@@ -313,9 +313,10 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [anyOpen]);
-  // The open states: the pinned ones, and the hovered one. In the drawing's order, so a key of them is stable.
-  const peeked = peek && isState(peek) ? peek : null;
-  const want = manifest.states.map((state) => state.kind).filter((kind) => pinnedSet.has(kind) || kind === peeked);
+  // The open states: only clicked/pinned states expand in place. Hovering lights
+  // outgoing arrows and shows a compact non-blocking summary tip without shifting
+  // boxes under the pointer (Mike, 30 Nov).
+  const want = manifest.states.map((state) => state.kind).filter((kind) => pinnedSet.has(kind));
   // Each one's body is measured as the page sets it (natural size, before `k`), so its box is as big as its
   // words. Sizes are kept by state, so going back to one doesn't measure it twice.
   const measurers = useRef(new Map<string, HTMLDivElement>());
@@ -777,12 +778,17 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     if (dragged.current) return void (dragged.current = false);
     if (pins.length && onBackground(event.target)) setPins([]);
   };
-  // A click on a state (or its pin) pins it, at once, beside any others; on a pinned one, lets it go (it stays
-  // open while hovered).
+  // A click on a state (or its pin) pins it open in place beside any others; on a pinned one, collapses it.
   const toggle = (kind: string) => {
     if (kind === token) return;
-    hoverOn.settle(kind);
-    setPins(pinnedSet.has(kind) ? pins.filter((other) => other !== kind) : [...pins, kind]);
+    if (pinnedSet.has(kind)) {
+      hoverOn.reset();
+      setPeek(null);
+      setPins(pins.filter((other) => other !== kind));
+    } else {
+      hoverOn.settle(kind);
+      setPins([...pins, kind]);
+    }
   };
   // Where the pointer really is: a state's box (an open one's whole box, pin and all), or one of the open
   // state's arrows, which keep it open so its arrows' cards can be read.
@@ -1145,6 +1151,12 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
             <TransitionCard manifest={manifest} all={all} from={lay.byId[hover.id].from} events={hover.event ? [hover.event] : lay.byId[hover.id].events} to={lay.byId[hover.id].stay ? null : lay.byId[hover.id].to} tone={hotTone} />
           </Floating>
         )}
+        {hovered && hovered !== token && !laidSet.has(hovered) && hover?.on !== "edge" && hover?.on !== "door" && lay.boxes[hovered] && (
+          // Hovering a closed state never reflows the graph: show a compact, click-through summary beside it.
+          <Floating key={`tip:${hovered}`} anchor={toPx(boxRect(lay.boxes[hovered]))} avoid={avoid} bounds={bounds}>
+            <StateHoverTip manifest={manifest} kind={hovered} />
+          </Floating>
+        )}
         {hovered && hovered === token && ownAbout.cut && lay.boxes[token] && (
           // The token's box holds its row's data, so it doesn't open: a description it had no room for is in a card.
           <Floating key={`state:${token}`} anchor={toPx(boxRect(lay.boxes[token]))} avoid={avoid} bounds={bounds}>
@@ -1290,9 +1302,9 @@ const SvgSpinner = ({ cx, cy }: { cx: number; cy: number }) => (
   </path>
 );
 
-/** How long the pointer rests on a state before it opens; less when moving on from an open one. */
-const OPEN_AFTER = 120;
-const SWITCH_AFTER = 80;
+/** How long the pointer rests on a state before its arrows and tip show; less when moving between states. */
+const OPEN_AFTER = 70;
+const SWITCH_AFTER = 50;
 /** How long an open state waits after the pointer leaves it, so the pointer can cross a gap or reach its pin. */
 const CLOSE_AFTER = 180;
 /** How long the drawing takes to make room for an open state, and to give it back. */
@@ -1446,7 +1458,11 @@ function Floating({ anchor, avoid, bounds, solid, beside, children }: { anchor: 
 function spot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weight: number }[], bounds: { w: number; h: number }, beside = false, gap = 8) {
   const pad = 12;
   if (beside) return besideSpot(a, size, avoid, bounds, gap, pad);
-  const inX = (x: number) => Math.max(-pad, Math.min(bounds.w + pad - size.w, x));
+  const inX = (x: number) => {
+    const lo = bounds.w >= size.w ? 0 : -pad;
+    const hi = bounds.w >= size.w ? bounds.w - size.w : bounds.w + pad - size.w;
+    return Math.max(lo, Math.min(hi, x));
+  };
   const xs = [(a.l + a.r) / 2 - size.w / 2, a.l, a.r - size.w, ...avoid.flatMap(({ rect }) => [rect.r + 8, rect.l - size.w - 8])].map(inX);
   const ys = [(a.t + a.b) / 2 - size.h / 2, a.t, a.b - size.h, ...avoid.flatMap(({ rect }) => [rect.b + 8, rect.t - size.h - 8])];
   // Next to the anchor, not drifted off along the drawing.
@@ -1786,6 +1802,21 @@ function StateCard({ manifest, kind }: { manifest: Manifest; kind: string }) {
   return (
     <div className="mv-card state about">
       <StateSections manifest={manifest} kind={kind} about only />
+    </div>
+  );
+}
+
+/** A closed state's quiet hover summary: its plain-English description (if any) and a hint that clicking expands it. */
+function StateHoverTip({ manifest, kind }: { manifest: Manifest; kind: string }) {
+  const meaning = manifest.states.find((item) => item.kind === kind)?.description?.trim();
+  return (
+    <div className="mv-card tip">
+      {meaning && (
+        <p className="mv-card-about">
+          <Prose text={meaning} />
+        </p>
+      )}
+      <p className="mv-tip-hint">Click to expand</p>
     </div>
   );
 }

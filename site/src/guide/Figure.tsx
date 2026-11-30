@@ -54,8 +54,8 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
     case "overview":
       return {
         title: "Version statechart (Let's Build It)",
-        hint: "Hover or click any state",
-        caption: "Drawn directly from the version machine's rules. Click a state to read its plain-English description, its data fields, and the events it accepts.",
+        hint: "Hover for arrows · Click to expand",
+        caption: "Drawn directly from the version machine's rules. Hover any state to see its arrows and summary without moving the graph; click states to expand and pin them in place.",
         body: <Drawn key="overview" manifest={version} all={both} />,
         settings: { direction: "horizontal" },
       };

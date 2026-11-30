@@ -354,6 +354,10 @@
 .mv-float.solid { pointer-events: auto; z-index: 8; }
 .mv-card { min-width: 190px; max-width: 320px; padding: 10px 12px; background: var(--raised); border: 1px solid var(--line2); border-radius: 11px; box-shadow: var(--shadow); font-size: 12px; color: var(--text); }
 .mv-card.state { min-width: 0; }
+.mv-card.tip { min-width: 0; max-width: 270px; padding: 8px 11px; border-radius: 9px; }
+.mv-card.tip .mv-card-about { font-size: 12px; line-height: 1.42; }
+.mv-tip-hint { margin: 4px 0 0; font-size: 11px; color: var(--muted); }
+.mv-tip-hint:first-child { margin-top: 0; }
 .mv-card.transition { min-width: 220px; }
 /* A card is as wide as its code needs (a long type isn't cut or hidden under a scrollbar the pointer can't
    reach), up to a limit; its prose keeps to a readable measure however wide the card is. */
