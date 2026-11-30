@@ -1,22 +1,22 @@
 # State-machines docs
 
-Mike picked the **Convex Explained chapter** direction (C) on 25 November 2026.
-The cream short-lessons direction (A) and app-first direction (B) were passed
-over; do not propose either again as new.
+Mike reverted from the dark Convex Explained chapter reader (C) back to traditional
+step-by-step light docs on 30 November 2026.
 
-- Keep the warm dark chapter reader, centered prose and inline experiments.
-  Convex Explained's design guide is at
-  `~/dev/convex/convex-explained/docs/design/STYLE_GUIDE.md`.
-- Show one chapter at a time. The chapter picker includes its number at every
-  viewport width. Back/Next and browser history must work.
-- Introduce one idea before adding code. Keep the relevant code fragment beside
-  its instrument; full setup and linked machines live in the full example.
-- Local experiments say they are previews. The last chapter uses the existing
-  made-up-data Convex playground. Do not imply local simulations are the runtime.
-- A changed rule must update both the diagram and the accepted event. Invalid
-  edits keep the last valid rule and show the reason beside the input.
-- Inspect desktop and phone screenshots. Mobile graphs go vertical; they must
-  remain readable. Check reset during a timer, chapter changes during a timer,
-  and quick repeated clicks on the live send control.
-- See README.md for narrow checks. A docs change does not need the library's
-  full test suite. Keep builds background-priority and Chromium at utility QoS.
+- Keep the light cream traditional two-column docs layout (`Guide` 1..7 + `Reference`
+  in the left sidebar, focused single page on the right, Previous/Next links at the bottom).
+- Step numbers (`1`..`7`) must stay visible beside guide titles at every viewport width
+  (laptop, wide screen, and mobile menu).
+- Frame the library from a late-2026 agent-first developer's perspective:
+  - Coding agents write most of the app code now.
+  - State machines force agents into rigid states and transitions (schema union + write
+    guard + ESLint rules), catching whole classes of bugs without piles of extra tests.
+  - Plain-data rules + plain-English descriptions let you understand your application at
+    the statechart level (in PR diagrams and the live admin viewer) without digging down
+    into syntax.
+- Diagrams in the guide use the real viewer (`@viewer/Diagram`, `@viewer/Mini`) and
+  `stateDiagram` on the Let's Build It example's real manifests, isolated from saved
+  viewer settings (`persist={false}`), switching to vertical on narrow screens.
+- Preserve legacy `/#step-1..7`, `/#chapter-1..5`, and `/example` links via redirects.
+- See `README.md` for narrow checks. Keep builds background-priority and Chromium at
+  utility QoS.

@@ -1,0 +1,86 @@
+# <span className="step-n">3</span> The rules, guards and timers
+
+`defineMachine` splits every lifecycle into two arguments: **the rules** as plain data, and **the handlers** (guards, effects, and links) that those names point to.
+
+That split matters when an agent is writing your code. You can read the rules object, or look at the statechart drawn from it, and verify every allowed move, who is allowed to trigger it, and what happens if a step stalls, without having to trace `if/else` branches across multiple files.
+
+```ts
+// convex/version.ts
+import { defineMachine } from "@convex-dev/state-machines";
+
+export const version = defineMachine(
+  schema,
+  {
+    name: "version",
+    table: "versions",
+    events: {
+      // Sent by internal pipeline code, never directly by a client
+      server: { SUCCEEDED: {}, FAILED: { error: v.string() }, TRY_FALLBACK: {} },
+      // Sent only by the parent project machine
+      project: { BUILD: {}, CANCEL: {} },
+    },
+    guards: {
+      hasFallbackModel: "There's no other model left to try.",
+    },
+    states: {
+      start: { on: { BUILD: { to: "building", effect: "firstModel" } } },
+      building: {
+        timers: { TIMED_OUT: { after: BUILD_TIMEOUT_MS } },
+        on: {
+          SUCCEEDED: {
+            to: "ready",
+            effect: "finish",
+            sends: [{ machine: "project", event: "BUILD_SUCCEEDED", onRefused: "ignore" }],
+          },
+          TIMED_OUT: {
+            to: "timedOut",
+            effect: "refundTimeout",
+            sends: [{ machine: "project", event: "BUILD_FAILED", onRefused: "ignore" }],
+          },
+          // No `to`: stays in building and keeps the original 20s deadline
+          TRY_FALLBACK: { guard: "hasFallbackModel", effect: "tryNextModel" },
+          CANCEL: { to: "cancelled", effect: "refundCancel" },
+          // FAILED follows the same pattern as TIMED_OUT
+        },
+      },
+      // Final states accept no events, so a build ends once
+      ready: {},
+      failed: {},
+      timedOut: {},
+      cancelled: {},
+    },
+  },
+  {
+    guards: {
+      hasFallbackModel: (_ctx, { state }) => nextModel(state.model) !== undefined,
+    },
+    effects: {
+      firstModel: async () => ({ kind: "building", model: MODELS[0] }),
+      tryNextModel: async (_ctx, { state }) => ({
+        ...state,
+        model: nextModel(state.model)!,
+      }),
+      finish: async (_ctx, { state }) => ({
+        kind: "ready",
+        model: state.model,
+        builtAt: Date.now(),
+      }),
+      // refundTimeout and refundCancel return credits and the final state
+    },
+    links: {
+      "project.BUILD_SUCCEEDED": ({ row }) => row.projectId,
+      "project.BUILD_FAILED": ({ row }) => row.projectId,
+    },
+  },
+);
+```
+
+<Figure kind="rules" />
+
+## What each piece enforces
+
+- **Events are grouped by sender.** An event comes from a caller role (like a project's `owner`), `server` (internal Convex mutations), another machine (here `project`), or a timer. A client can never spoof a `server` or machine-only event.
+- **Guards carry their own refusal reason.** Each guard is named in the rules with a plain sentence explaining why it said no. When a guard blocks a transition, the state stays untouched and the caller gets that reason back.
+- **Effects return the full next state.** TypeScript checks that the returned object matches the target state in `schema.ts`. Effects can update your other tables (like refunding credits in the same transaction), and never write a machine's state directly. Transitions into a state with no extra fields can omit `effect`.
+- **Timers belong to a state.** Entering `building` arms the 20-second `TIMED_OUT` watchdog on the row. Leaving `building` cancels it automatically, and a self-transition like `TRY_FALLBACK` (with no `to`) keeps the original deadline.
+- **`sends` and `links` connect machines.** The rules declare which machine and event to notify (`sends`), and `links` resolves which row receives it. They run inside the same mutation once this step commits: `rollback` means both steps happen or neither does, and `ignore` records a refusal on the other machine in history without undoing this step.

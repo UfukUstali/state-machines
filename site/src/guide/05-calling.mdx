@@ -1,0 +1,69 @@
+# <span className="step-n">5</span> Calling it from mutations and UI
+
+Every transition runs inside your own Convex mutation. Guards read the database, effects write your tables, timers are armed or cancelled, linked machines are notified, and the new state commits atomically. If anything throws, nothing commits.
+
+A row is born with `create` (running its `start` transition) and moves forward with `send`:
+
+```ts
+// convex/projects.ts
+import { v } from "convex/values";
+import { query } from "./_generated/server";
+import { mutation } from "./functions";
+import { project } from "./project";
+
+export const create = mutation({
+  args: { name: v.string() },
+  handler: async (ctx, { name }) => {
+    const accountId = (await accountOf(ctx))!._id;
+    return await project.create(
+      ctx,
+      { accountId, name, nextNumber: 1 },
+      { type: "CREATE" },
+    );
+  },
+});
+
+export const send = mutation({
+  args: { projectId: v.id("projects"), event: project.events.owner },
+  returns: project.results.send,
+  handler: async (ctx, { projectId, event }) =>
+    await project.send(ctx, projectId, event),
+});
+```
+
+## Checking what is allowed with `inspect`
+
+Asking is free. `inspect` runs the same caller and guard checks as `send` without writing anything. Because it runs in a Convex query, your UI stays live as credits, auth, or state change:
+
+```ts
+export const nextSteps = query({
+  args: { projectId: v.id("projects") },
+  returns: project.results.inspect,
+  handler: async (ctx, { projectId }) =>
+    await project.inspect(ctx, projectId),
+});
+```
+
+Your frontend does not need to duplicate backend business rules to decide whether to enable a button or explain why an action is unavailable.
+
+## Refusals are normal results
+
+When an event is refused, `send` returns a structured result instead of throwing an exception:
+
+```ts
+{
+  status: "rejected",
+  code: "GUARD_BLOCKED",
+  reasons: ["A build costs 9 credits, and there aren't enough."],
+}
+```
+
+There are three refusal codes:
+
+- **`NOT_ALLOWED`**: the caller role's check returned false.
+- **`NOT_ACCEPTED`**: the row's current state does not accept that event (for example, a duplicate `BUILD` click after the row already moved to `building`).
+- **`GUARD_BLOCKED`**: the state accepts the event, and a guard returned false.
+
+Because refusals leave the row untouched and return plain data, duplicate clicks and out-of-order events are handled safely by the machine itself.
+
+<Figure kind="calling" />

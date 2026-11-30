@@ -1,0 +1,36 @@
+# <span className="step-n">1</span> Why state machines
+
+In late 2026, most of us are no longer reading every line of application code we ship. Coding agents write the queries, mutations, and edge-case glue. That changes what a developer needs from a backend architecture.
+
+When an agent builds a feature with a loose `status` string and a handful of optional columns, bugs hide in the cracks between mutations. One mutation marks a build `failed` and forgets to attach the error. Another refunds credits twice when a timeout and a cancellation race. You end up writing pile after pile of tests just to catch states that should have been impossible from the start.
+
+`@convex-dev/state-machines` tackles both halves of this problem for Convex apps:
+
+- **Force your agent into rigid states and transitions.** Every lifecycle is declared as a discriminated union in `schema.ts` and a plain-data rules object in `defineMachine`. Convex validates the shape of each state on every write, the catalog's `ctx.db` refuses direct writes to state at compile time and runtime, and the ESLint rules catch shortcuts when an agent is in a hurry. Whole classes of hidden bugs and impossible combinations disappear without needing extra tests to guard against them.
+- **See your application at the statechart level.** Because the rules are data with plain-English descriptions attached to every state, transition, and timer, the diagram is drawn from the exact rules your mutations execute. You can understand what your app can do, review changes in a PR, and watch live rows in an admin page without digging down into the syntax.
+
+<Figure kind="overview" />
+
+## What this guide walks through
+
+Over the next six pages, we build the **version** and **project** lifecycles from Let's Build It, an app where kids build games by prompting an AI. Each build creates a version with fallback models, a 20-second watchdog timer, and an automatic credit refund if no game comes back.
+
+The component runs inside your own Convex mutations, keeps state and timers directly on your tables, and stores transition history in a Convex component.
+
+## Installing the component
+
+The library is an early preview and is not on npm yet. Once published, it installs like any Convex component:
+
+```bash
+npm install @convex-dev/state-machines
+```
+
+```ts
+// convex/convex.config.ts
+import { defineApp } from "convex/server";
+import stateMachines from "@convex-dev/state-machines/convex.config.js";
+
+const app = defineApp();
+app.use(stateMachines);
+export default app;
+```

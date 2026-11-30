@@ -1,0 +1,112 @@
+# <span className="step-n">4</span> Linked machines and the write guard
+
+A version does not appear on its own: its parent **project** creates it. The `project` machine checks who is calling (`owner`), checks whether the account has enough credits, and creates the `version` row in the same step:
+
+```ts
+// convex/project.ts
+export const project = defineMachine(
+  schema,
+  {
+    name: "project",
+    table: "projects",
+    callers: { owner: "Only the kid who owns this project can do that." },
+    events: {
+      owner: {
+        CREATE: {},
+        BUILD: {},
+        EDIT: { prompt: v.string() },
+        RETRY: {},
+        DELETE: {},
+      },
+      // Only a version machine can send these
+      version: { BUILD_SUCCEEDED: {}, BUILD_FAILED: {} },
+    },
+    guards: {
+      canAffordBuild: "A build costs 9 credits, and there aren't enough.",
+    },
+    states: {
+      start: { on: { CREATE: { to: "noApp" } } },
+      noApp: {
+        on: {
+          BUILD: {
+            to: "building",
+            guard: "canAffordBuild",
+            effect: "startBuild",
+            creates: { machine: "version", event: "BUILD" },
+          },
+        },
+      },
+      // building, ready, editing, failed, deleted ...
+    },
+  },
+  {
+    callers: {
+      owner: async (ctx, { row }) =>
+        (await accountOf(ctx))?._id === row.accountId,
+    },
+    effects: {
+      startBuild: async (ctx, { row, create }) => ({
+        kind: "building",
+        building: await create(
+          version,
+          { projectId: row._id, number: 1 },
+          { type: "BUILD" },
+        ),
+      }),
+    },
+  },
+);
+```
+
+A caller role check runs before any guard, with `ctx.auth` and the row. Declaring `creates` in the rules is also what puts the link between `project` and `version` on the statechart.
+
+<Figure kind="project" />
+
+## Putting every machine in one catalog
+
+All of your app's machines go into a single `defineMachines` catalog. When the deployment loads, the catalog checks every link, timer, and schema field together, and exports your app's guarded mutation builders:
+
+```ts
+// convex/machines.ts
+import {
+  defineMachines,
+  deliveryArgs,
+  type Machines,
+} from "@convex-dev/state-machines";
+import { components, internal } from "./_generated/api";
+import { internalMutation, internalQuery, mutation } from "./_generated/server";
+import { project } from "./project";
+import schema from "./schema";
+import { version } from "./version";
+
+export const machines: Machines<typeof schema> = defineMachines(
+  schema,
+  [project, version],
+  {
+    mutation,
+    internalMutation,
+    internalQuery,
+    deliver: internal.machines.deliver,
+    component: components.stateMachines,
+  },
+);
+
+export const deliver = machines.internalMutation({
+  args: deliveryArgs,
+  handler: machines.deliver,
+});
+```
+
+```ts
+// convex/functions.ts: app code imports builders from here instead of _generated/server
+export const { mutation, internalMutation, internalQuery } = machines;
+```
+
+`deliver` is the internal mutation the library uses to run scheduled timers and `ignore` links (so a refusal on the receiving machine can be rolled back cleanly without undoing the sender's step). The catalog refuses to load without `deliver` whenever a machine declares timers or `ignore` links.
+
+## Enforcing the machine when agents write code
+
+A state machine only protects you if nothing can bypass it. Two layers keep agents inside the rules:
+
+1. **The write guard.** Mutations built with `convex/functions.ts` receive a `ctx.db` that refuses direct `insert`, `patch`, `replace`, or `delete` calls on any machine's state or timers, both as a TypeScript error and at runtime. Only `create` and `send` can move a row.
+2. **ESLint rules.** `@convex-dev/state-machines/eslint` catches the shortcuts a hurried agent reaches for: adding optional fields beside a machine's state, casting around `ctx.db`, importing raw Convex builders, or adding `eslint-disable` without a reason. See [Testing and lint rules](/testing#lint-rules).

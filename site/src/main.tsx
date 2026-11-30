@@ -1,24 +1,31 @@
 import { WithSettings } from "@viewer/settings";
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
+import { Guide } from "./guide/Guide";
+import { guideByPath } from "./guide/pages";
 import { Playground } from "./Playground";
 import { Reference, pages } from "./Reference";
-import { Link, redirectOldTour, usePath } from "./router";
-import { Tour } from "./tour/Tour";
+import { Link, applyLegacyRedirect, usePath } from "./router";
 import "./site.css";
-import "./tour/reader.css";
 
 function Header({ path }: { path: string }) {
-  const here = (href: string) => (path === href ? "here" : undefined);
+  const isGuide = path === "/" || path in guideByPath;
+  const isReference = path in pages;
   return (
     <header className="site-head">
       <Link href="/" className="site-name">
         State machines for Convex
       </Link>
-      <nav>
-        <Link href="/" className={here("/")}>Tour</Link>
-        <Link href="/playground" className={here("/playground")}>Playground</Link>
-        <Link href="/api" className={path in pages && path !== "/" ? "here" : undefined}>Reference</Link>
+      <nav aria-label="Primary">
+        <Link href="/" className={isGuide ? "here" : undefined}>
+          Guide
+        </Link>
+        <Link href="/playground" className={path === "/playground" ? "here" : undefined}>
+          Playground
+        </Link>
+        <Link href="/api" className={isReference ? "here" : undefined}>
+          Reference
+        </Link>
       </nav>
       <span className="site-early">Early preview, not released yet</span>
     </header>
@@ -27,16 +34,31 @@ function Header({ path }: { path: string }) {
 
 function App() {
   const path = usePath();
-  const tour = path !== "/playground" && !(path in pages);
   useEffect(() => {
-    if (tour) redirectOldTour();
-    else document.title = `${pages[path]?.title ?? "Playground"} · State machines for Convex`;
-  }, [path, tour]);
+    const sync = () => {
+      applyLegacyRedirect();
+    };
+    sync();
+    addEventListener("hashchange", sync);
+    return () => removeEventListener("hashchange", sync);
+  }, [path]);
+
+  useEffect(() => {
+    if (path === "/playground") {
+      document.title = "Playground · State machines for Convex";
+    } else if (path in pages) {
+      document.title = `${pages[path].title} · State machines for Convex`;
+    } else {
+      const guide = guideByPath[path];
+      document.title = guide && guide.number > 1 ? `${guide.number}. ${guide.title} · State machines for Convex` : "State machines for Convex";
+    }
+  }, [path]);
+
   return (
-    <WithSettings defaults={{ theme: tour ? "dark" : "light" }} persist={false}>
-      <div className={`site ${tour ? "reader-site" : ""}`}>
-        {!tour && <Header path={path} />}
-        {path === "/playground" ? <Playground /> : path in pages ? <Reference path={path} /> : <Tour />}
+    <WithSettings defaults={{ theme: "light" }} persist={false}>
+      <div className="site">
+        <Header path={path} />
+        {path === "/playground" ? <Playground /> : path in pages ? <Reference path={path} /> : <Guide path={path} />}
       </div>
     </WithSettings>
   );

@@ -1,0 +1,59 @@
+# <span className="step-n">6</span> Diagrams and descriptions
+
+Once your rules live as plain data in `defineMachine`, you get a high-level view of your application straight from the source of truth. You can inspect how a lifecycle works at the statechart level without reading through mutation bodies.
+
+## Mermaid diagrams that stay in sync
+
+`machines.manifests` exposes every machine's states, data fields, events, guards, transitions, timers, and descriptions as plain data. `stateDiagram` renders one machine as Mermaid, and `linkedDiagram` renders every machine in the catalog along with the links between them:
+
+```ts
+import { linkedDiagram, stateDiagram } from "@convex-dev/state-machines";
+
+const versionChart = stateDiagram(versionManifest, machines.manifests);
+const appChart = linkedDiagram(machines.manifests);
+```
+
+In the example apps, a short script writes these diagrams to a Markdown file and CI fails if the file is out of date. Whenever an agent changes a machine in a pull request, the diff includes the updated statechart so you can review the behavioral change at a glance.
+
+<Figure kind="mermaid" />
+
+## Plain-English descriptions on every rule
+
+A diagram shows what transitions exist; descriptions explain what they mean. You can attach a plain sentence to the machine, each state, each transition, and each timer. An agent can write them as it writes the rules, while it still has the context for why each rule exists:
+
+```ts
+export const version = defineMachine(
+  schema,
+  {
+    name: "version",
+    table: "versions",
+    description:
+      "One attempt to build a kid's game from their prompt: it tries the " +
+      "models in turn, and ends once, giving the credits back if no game came of it.",
+    states: {
+      building: {
+        description:
+          "A model is generating this version; it has 20 seconds before the " +
+          "watchdog gives up.",
+        timers: {
+          TIMED_OUT: {
+            after: BUILD_TIMEOUT_MS,
+            description:
+              "The watchdog: 20 seconds have passed since the build began, " +
+              "with no finished game.",
+          },
+        },
+        // ...
+      },
+      // ...
+    },
+  },
+  {
+    /* handlers */
+  },
+);
+```
+
+Descriptions are optional. `missingDescriptions(machines.manifests)` lists any state, transition, or timer that does not have one yet. Putting that check in CI makes sure every new rule an agent adds arrives with its plain-English explanation.
+
+<Figure kind="descriptions" />
