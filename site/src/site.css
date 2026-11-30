@@ -86,7 +86,7 @@ body {
   position: relative;
   display: grid;
   grid-template-columns: 240px minmax(0, 720px);
-  gap: 60px;
+  gap: 92px;
   max-width: 1240px;
   margin: 0 auto;
   padding: 50px 28px 40px;
@@ -116,7 +116,8 @@ body {
 .site .docs-steps li.now a { color: var(--c-chalk); font-weight: 650; }
 .site .docs-steps li.now .nav-label { background-size: 100% 6px; padding-bottom: 2px; }
 .site .docs-steps .nav-label { min-width: 0; }
-.site .nav-here { flex: none; margin-left: 2px; padding-left: 16px; font: 600 17px var(--c-hand); color: var(--c-yellow); white-space: nowrap; transform: rotate(-6deg); background: url("./chalk/arrow.svg") left 6px / 14px no-repeat; }
+.site .docs-steps li a { position: relative; }
+.site .nav-here { position: absolute; left: calc(100% + 2px); top: 50%; padding-left: 16px; font: 600 17px/1 var(--c-hand); color: var(--c-yellow); white-space: nowrap; transform: translateY(-55%) rotate(-6deg); background: url("./chalk/arrow.svg") left center / 14px no-repeat; pointer-events: none; }
 .site .docs-mobile-panel .nav-here { display: none; }
 
 /* Chalk-scribble number badges: white chalk with a dark numeral on top */
@@ -388,6 +389,7 @@ body {
 
 /* Responsive adjustments */
 @media (max-width: 1330px) {
+  .site .docs-shell { gap: 60px; }
   .site .chalk-note { position: static; width: auto; margin: -4px 0 18px; transform: rotate(-1deg); }
   .site .chalk-note svg { display: none; }
   .site .nav-here { display: none; }

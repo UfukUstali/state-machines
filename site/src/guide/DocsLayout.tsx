@@ -23,7 +23,7 @@ function SidebarNav({ path, onPick }: { path: string; onPick?: () => void }) {
                   <span className="nav-label">{page.label}</span>
                   {current && (
                     <span className="nav-here" aria-hidden="true">
-                      you are here
+                      you’re here
                     </span>
                   )}
                 </Link>
