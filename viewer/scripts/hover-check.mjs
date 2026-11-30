@@ -10,28 +10,13 @@
 // Needs the dev server (`npm run dev`) and Playwright, which isn't a dependency here: point PLAYWRIGHT_FROM at
 // any folder whose node_modules has it.
 //   PLAYWRIGHT_FROM=/tmp taskpolicy -c utility node scripts/hover-check.mjs
-import { existsSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import os from "node:os";
-import path from "node:path";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_FROM ? `${process.env.PLAYWRIGHT_FROM}/` : import.meta.url)("playwright");
-function findCachedChrome() {
-  if (process.env.PLAYWRIGHT_CHROME) return process.env.PLAYWRIGHT_CHROME;
-  const cacheDir = path.join(os.homedir(), "Library/Caches/ms-playwright");
-  if (!existsSync(cacheDir)) return undefined;
-  for (const dir of readdirSync(cacheDir).filter((d) => d.startsWith("chromium_headless_shell-")).sort().reverse()) {
-    const candidate = path.join(cacheDir, dir, "chrome-headless-shell-mac-arm64/chrome-headless-shell");
-    if (existsSync(candidate)) return candidate;
-  }
-  return undefined;
-}
-const executablePath = existsSync(chromium.executablePath()) ? undefined : findCachedChrome();
-const launchOpts = (extra = {}) => ({ ...(executablePath ? { executablePath } : {}), ...extra });
 
 const base = process.env.VIEWER_URL ?? "http://localhost:5191";
 const problems = [];
-const browser = await chromium.launch(launchOpts());
+const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 1500 }, colorScheme: "dark" });
 
 const open = async (hash) => {
@@ -120,44 +105,40 @@ await open("?s=creatingCampaign,contentSet");
   if (shown.length !== 1 || shown[0] !== "STUCK") problems.push(`resting on the Stuck pill, the card went: ${shown.join(" > ")}`);
 }
 
-// 3. Nothing pinned: hovering a state lights its arrows and pills WITHOUT expanding or moving any boxes,
-//    and stays focused while the pointer rests on its Stuck pill.
+// 3. Nothing pinned: a state opened by hover stays open while the pointer is on its pill.
 await open("");
 {
   const [state] = await centres(".mv-state", "^Checking live");
-  await reset();
   await page.mouse.move(state.x, state.y, { steps: 4 });
-  await page.waitForFunction(() => document.querySelectorAll(".mv-label-pill").length > 0);
-  await page.waitForTimeout(200);
-  const hoverFrames = await frames();
-  if (hoverFrames.some((frame) => frame.open > 0)) problems.push("hovering Checking live expanded a state box");
-  if (new Set(hoverFrames.map((frame) => frame.boxes)).size > 1) problems.push("hovering Checking live moved the drawing");
+  // Its pills are where they'll stay once it's open and done gliding: measured mid-glide, the pointer aimed at
+  // where a pill was and landed on the board.
+  await page.waitForFunction(() => document.querySelector(".mv-state.open") && !document.querySelector(".mv-map.gliding"));
+  await page.waitForTimeout(300);
   const [stuck] = await centres(".mv-label-pill", "^Stuck$");
   await page.mouse.move(stuck.x, stuck.y, { steps: 8 });
   await reset();
-  await page.waitForTimeout(800);
-  const pillsLeft = await page.locator(".mv-label-pill").count();
-  if (pillsLeft === 0) problems.push("Checking live lost focus while the pointer rested on its Stuck pill");
+  await page.waitForTimeout(1200);
+  if ((await frames()).some((frame) => frame.open === 0)) problems.push("Checking live closed while the pointer rested on its Stuck pill");
 }
 
-// 4. Nothing pinned: go down the column of states, resting on each. Hovering never expands or moves any box.
+// 4. Nothing pinned: go down the column of states, resting on each. While rested on, it stays open: nothing
+//    opens and closes over and over.
 await open("");
 {
   const names = (await centres(".mv-state", ".")).sort((p, q) => p.y - q.y).map((state) => state.text.trim().slice(0, 8));
-  await reset();
   for (const name of names) {
     const [now] = await centres(".mv-state", `^${name}`);
     if (!now) continue;
     await page.mouse.move(now.x, now.y - 4, { steps: 6 });
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(250);
+    await reset();
+    await page.waitForTimeout(700);
+    const opens = runs((await frames()).map((frame) => frame.open));
+    if (opens.length > 1) problems.push(`resting on ${name}, open states went ${opens.map(([n, f]) => `${n}x${f}`).join(" > ")}`);
   }
-  const seen = await frames();
-  if (seen.some((frame) => frame.open > 0)) problems.push("sweeping states opened a box on hover");
-  if (new Set(seen.map((frame) => frame.boxes)).size > 1) problems.push("sweeping states moved boxes on hover");
 }
 
-// 5. Two states pinned: hovering a third doesn't move or clip the pinned ones, and clicking it expands it
-//    beside them without the existing pinned states' words blanking and wiping back in.
+// 5. Two states pinned: hovering a third opens it without the pinned ones' words blanking and wiping back in.
 await open("?s=creatingCampaign,contentSet");
 {
   await page.evaluate(() => {
@@ -170,19 +151,9 @@ await open("?s=creatingCampaign,contentSet");
   });
   const [queued] = await centres(".mv-state", "^Queued");
   await page.mouse.move(queued.x, queued.y, { steps: 5 });
-  await page.waitForTimeout(300);
-  const openOnHover = await page.locator(".mv-state.open").count();
-  if (openOnHover !== 2) problems.push(`hovering Queued beside two pinned states opened ${openOnHover} states instead of 2`);
-  await page.mouse.click(queued.x, queued.y);
-  await page.waitForTimeout(500);
-  const openOnClick = await page.locator(".mv-state.open").count();
-  if (openOnClick !== 3) problems.push(`clicking Queued beside two pinned states left ${openOnClick} states open instead of 3`);
+  await page.waitForTimeout(700);
   const clipped = (await page.evaluate(() => window.__clips)).filter((clip) => clip !== "none" && !/^inset\(0(px)?( 0(px)?)*\)$/.test(clip));
   if (clipped.length) problems.push(`opening Queued beside two pinned states, the pinned ones' words were clipped in ${clipped.length} frames (${clipped[0]})`);
-  // Unpin Queued again so check #6 starts with the original two states.
-  const [queuedOpen] = await centres(".mv-state", "^Queued");
-  if (queuedOpen) await page.mouse.click(queuedOpen.x, queuedOpen.y);
-  await page.waitForTimeout(300);
 }
 
 // 6. Clicking a pill while states are pinned keeps them pinned.
@@ -212,15 +183,17 @@ await open("?s=contentSet");
   if (!page.url().includes("contentSet")) problems.push("letting go of a drag unpinned states");
 }
 
-// 8. With scroll bars that take room (as on Mike's Mac, 23 Nov): a state opened by click, making the page scroll,
+// 8. With scroll bars that take room (as on Mike's Mac, 23 Nov): a state opened by hover, making the page scroll,
 //    doesn't set the drawing flipping between two sizes. The scroll bar's 15 px counted as a resize and the
 //    drawing re-fit the window with the state open, every frame. Headless hides scroll bars unless told not to.
 {
-  const scrolling = await chromium.launch(launchOpts({ ignoreDefaultArgs: ["--hide-scrollbars"] }));
+  const scrolling = await chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
   const tab = await scrolling.newPage({ viewport: { width: 1540, height: 1281 }, colorScheme: "dark" });
   await tab.goto(`${base}/#/fixture/postEmail`);
   await tab.waitForTimeout(1500);
   const box = await tab.locator(".mv-state", { hasText: /^Cancelled/ }).first().boundingBox();
+  // From before the hover: one change as it opens (it may widen for the open box), and none after it, as the
+  // scroll bar comes (a cross-lab review found it shrank 15 px a frame later, every hover).
   const record = () =>
     tab.evaluate(() => {
       window.__w = [];
@@ -229,16 +202,18 @@ await open("?s=contentSet");
     });
   const changes = async () => (await tab.evaluate(() => window.__w)).filter((value, i, all) => i && value !== all[i - 1]);
   await record();
-  await tab.mouse.click(box.x + box.width / 2, box.y + 12);
+  await tab.mouse.move(box.x + box.width / 2, box.y + 12, { steps: 3 });
   await tab.waitForTimeout(1600);
   const sizes = await changes();
   if (sizes.length > 1) problems.push(`with Cancelled opening under a scroll bar, the drawing changed size ${sizes.length} times: ${sizes.join(" / ")} px wide`);
+  // That only means something if a scroll bar did show (headless hides them unless told not to).
   if (!(await tab.evaluate(() => innerWidth - document.documentElement.clientWidth > 0))) problems.push("no page scroll bar showed with Cancelled open: the scroll bar checks tested nothing");
+  // A scroll bar wider than usual (a page zoomed out, or a styled one): the same.
   await tab.addStyleTag({ content: "::-webkit-scrollbar { width: 30px; height: 30px; background: #222 } ::-webkit-scrollbar-thumb { background: #555 }" });
-  await tab.mouse.click(2, 2);
+  await tab.mouse.move(2, 2);
   await tab.waitForTimeout(900);
   await record();
-  await tab.mouse.click(box.x + box.width / 2, box.y + 12);
+  await tab.mouse.move(box.x + box.width / 2, box.y + 12, { steps: 3 });
   await tab.waitForTimeout(1600);
   const wide = await changes();
   if (wide.length > 1) problems.push(`with a 30 px scroll bar, Cancelled opening changed the drawing's size ${wide.length} times: ${wide.join(" / ")} px wide`);
@@ -280,27 +255,20 @@ await open("?s=contentSet");
   const fresh = await size();
   if (Math.abs(switched.w - fresh.w) > 1 || Math.abs(switched.h - fresh.h) > 1) problems.push(`switched to horizontal with Cancelled pinned the drawing is ${switched.w}x${switched.h}, pinned after switching ${fresh.w}x${fresh.h}`);
   await setDir("vertical");
-  // - Resting 2 px inside Cancelled's left and right edges never opens or shifts the drawing; clicking opens and stays put.
+  // - Resting 2 px inside Cancelled's left and right edges, it stays open and the drawing stays put.
   for (const [name, edge] of [["Cancelled", "left"], ["Cancelled", "right"], ["Already emailed", "left"], ["Already emailed", "right"]]) {
     await load("");
     const at = await tab.locator(".mv-state", { hasText: new RegExp(`^${name}`) }).first().boundingBox();
-    const x = edge === "left" ? at.x + 2 : at.x + at.width - 2;
-    await tab.mouse.move(x, at.y + 12, { steps: 3 });
-    await tab.waitForTimeout(400);
+    await tab.mouse.move(edge === "left" ? at.x + 2 : at.x + at.width - 2, at.y + 12, { steps: 3 });
+    await tab.waitForTimeout(800);
     await tab.evaluate(() => {
       window.__s = [];
       const tick = () => (window.__s.push(`${document.querySelectorAll(".mv-state.open").length}@${Math.round(document.querySelector(".mv-map").getBoundingClientRect().x)}`), requestAnimationFrame(tick));
       tick();
     });
-    await tab.waitForTimeout(600);
-    const hoverSeen = [...new Set(await tab.evaluate(() => window.__s))];
-    if (hoverSeen.length > 1 || !hoverSeen[0]?.startsWith("0@")) problems.push(`hovering inside ${name}'s ${edge} edge, open states @ drawing x went ${hoverSeen.join(" / ")}`);
-    await tab.mouse.click(x, at.y + 12);
-    await tab.waitForTimeout(400);
-    await tab.evaluate(() => { window.__s = []; });
-    await tab.waitForTimeout(800);
-    const clickSeen = [...new Set(await tab.evaluate(() => window.__s))];
-    if (clickSeen.length > 1 || !clickSeen[0]?.startsWith("1@")) problems.push(`clicking inside ${name}'s ${edge} edge, open states @ drawing x went ${clickSeen.join(" / ")}`);
+    await tab.waitForTimeout(2000);
+    const seen = [...new Set(await tab.evaluate(() => window.__s))];
+    if (seen.length > 1 || !seen[0]?.startsWith("1@")) problems.push(`resting inside ${name}'s ${edge} edge, open states @ drawing x went ${seen.join(" / ")}`);
   }
   // - A page that scrolls in an inner pane, not the window (its bar isn't the window's): Cancelled opening
   //   settles, rather than resizing every frame.
@@ -309,7 +277,7 @@ await open("?s=contentSet");
   await tab.waitForTimeout(600);
   {
     const at = await tab.locator(".mv-state", { hasText: /^Cancelled/ }).first().boundingBox();
-    await tab.mouse.click(at.x + at.width / 2, at.y + 12);
+    await tab.mouse.move(at.x + at.width / 2, at.y + 12, { steps: 3 });
     await tab.waitForTimeout(1200);
     await record();
     await tab.waitForTimeout(800);

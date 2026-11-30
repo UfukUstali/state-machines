@@ -193,46 +193,6 @@ try {
     await board.close();
   }
 
-  // Hover stays still (no reflow/expand), click expands & multi-pins in place.
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto(base);
-  await page.getByRole("heading", { level: 1, name: /Why state machines/ }).waitFor();
-  await page.locator(".doc-figure").scrollIntoViewIfNeeded();
-  await page.waitForTimeout(180);
-  const beforeBoxes = await page.locator(".doc-figure .mv-state").evaluateAll((els) =>
-    els.map((el) => {
-      const r = el.getBoundingClientRect();
-      return `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)}`;
-    }),
-  );
-  const bBox = await page.locator(".doc-figure .mv-state[data-kind='building']").boundingBox();
-  await page.mouse.move(bBox.x + bBox.width / 2, bBox.y + bBox.height / 2, { steps: 4 });
-  await page.locator(".doc-figure .mv-card.tip").waitFor({ timeout: 3_000 });
-  await page.waitForTimeout(250);
-  assert.equal(await page.locator(".doc-figure .mv-state.open").count(), 0, "hover must not expand a state box");
-  assert.ok((await page.locator(".doc-figure .mv-label-pill").count()) >= 4, "hover must light outgoing event pills");
-  const afterHoverBoxes = await page.locator(".doc-figure .mv-state").evaluateAll((els) =>
-    els.map((el) => {
-      const r = el.getBoundingClientRect();
-      return `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)}`;
-    }),
-  );
-  assert.deepEqual(afterHoverBoxes, beforeBoxes, "hovering a state moved boxes");
-  await shot("page-1-hover-desktop");
-  // Click Building -> expands in place; click Timed out -> multi-pins alongside Building.
-  await page.locator(".doc-figure .mv-state[data-kind='building']").click();
-  await page.waitForFunction(() => document.querySelectorAll(".doc-figure .mv-state.open").length === 1 && !document.querySelector(".doc-figure .mv-map.gliding"));
-  await page.locator(".doc-figure .mv-state[data-kind='timedOut']").click();
-  await page.waitForFunction(() => document.querySelectorAll(".doc-figure .mv-state.open").length === 2 && !document.querySelector(".doc-figure .mv-map.gliding"));
-  // Hovering Failed while two are pinned shows tip without expanding Failed.
-  await page.locator(".doc-figure .mv-state[data-kind='failed']").scrollIntoViewIfNeeded();
-  const fBox = await page.locator(".doc-figure .mv-state[data-kind='failed']").boundingBox();
-  await page.mouse.move(fBox.x + fBox.width / 2, fBox.y + fBox.height / 2, { steps: 4 });
-  await page.locator(".doc-figure .mv-card.tip").waitFor({ timeout: 3_000 });
-  await page.waitForTimeout(250);
-  assert.equal(await page.locator(".doc-figure .mv-state.open").count(), 2, "hovering a 3rd state must not expand it");
-  await shot("page-1-multipin-desktop");
-
   // Saved localStorage preference was never clobbered by docs pages.
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("machines-viewer:settings:v1")).theme), "light");
 
