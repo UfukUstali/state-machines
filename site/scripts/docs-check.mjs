@@ -241,7 +241,16 @@ try {
   await page.locator(".playground-note").waitFor();
 
   assert.deepEqual(errors, []);
-  console.log("PASS: 7 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects, unified Reference layout, the playable board on page 5, Playground, and chalkboard-theme isolation.");
+  // Figures carry no caption strip and never show scroll bars of their own (the diagram fits its width).
+for (const path of ["/", "/guide/states", "/guide/rules"]) {
+  await page.goto(`${base}${path}`);
+  await page.waitForSelector(".doc-figure-body");
+  assert.equal(await page.locator(".doc-figure figcaption").count(), 0, `figure caption came back on ${path}`);
+  const scrolls = await page.evaluate(() => [...document.querySelectorAll(".doc-figure-body")].map((el) => getComputedStyle(el).overflow).filter((o) => /auto|scroll/.test(o)));
+  assert.deepEqual(scrolls, [], `a figure on ${path} can show scroll bars`);
+}
+
+console.log("PASS: 7 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects, unified Reference layout, the playable board on page 5, Playground, and chalkboard-theme isolation.");
 } finally {
   await browser.close();
 }

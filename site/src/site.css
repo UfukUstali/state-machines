@@ -344,6 +344,38 @@ body {
 .site .chalk-note svg { display: block; margin: 0 0 2px -34px; overflow: visible; }
 .site .chalk-note path { fill: none; stroke: var(--c-yellow); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 0.7s ease; }
 .site .chalk-note.in path { stroke-dashoffset: 0; }
+/* A figure's hint, chalked in the right margin with its arrow running from the words into the figure (wide screens only). */
+.site .chalk-pointer {
+  position: absolute;
+  left: calc(100% + 4px);
+  top: 30px;
+  width: 210px;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  font: 600 24px/1.1 var(--c-hand);
+  color: var(--c-yellow);
+  transform: rotate(-3deg);
+  transform-origin: left top;
+  pointer-events: none;
+}
+.site .chalk-pointer svg { flex: none; overflow: visible; margin-top: 4px; }
+.site .chalk-pointer span { padding-top: 14px; max-width: 140px; }
+.site .chalk-pointer path { fill: none; stroke: var(--c-yellow); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 0.7s ease; }
+.site .chalk-pointer.in path { stroke-dashoffset: 0; }
+.site .doc-figure-head .doc-figure-hint { display: none; }
+/* A soft wiped-dark patch behind the sidebar, with no hard edges. */
+.site .docs-side { isolation: isolate; }
+.site .docs-side::before {
+  content: "";
+  position: absolute;
+  inset: -26px -26px -30px -30px;
+  z-index: -1;
+  border-radius: 28px;
+  background: radial-gradient(closest-side, rgba(4, 14, 9, 0.78), rgba(4, 14, 9, 0.62) 72%, rgba(4, 14, 9, 0));
+  filter: blur(8px);
+  pointer-events: none;
+}
 .site .chalk-crosses ul { list-style: none; padding: 0; }
 .site .chalk-crosses li { position: relative; padding-left: 30px; }
 .site .chalk-crosses li::before { content: ""; position: absolute; left: 2px; top: 5px; width: 18px; height: 18px; background: url("./chalk/cross.svg") center / contain no-repeat; }
@@ -407,6 +439,7 @@ body {
 
 /* Inline real-viewer figures, drawn in chalk */
 .site .doc-figure {
+  position: relative;
   margin: 34px 0;
   border-radius: 4px !important;
   overflow: visible;
@@ -429,21 +462,14 @@ body {
 }
 .site .doc-figure-hint { font: 600 19px var(--c-hand); color: var(--c-yellow); white-space: nowrap; }
 .site .doc-figure .mv { background: none; display: flex; flex-direction: column; min-height: 0; }
-.site .doc-figure-body { position: relative; min-height: 0; height: auto; overflow-x: auto; }
+/* The diagram shrinks to fit its width, so the box never needs scroll bars of its own. */
+.site .doc-figure-body { position: relative; min-height: 0; height: auto; overflow: clip; }
 .site .doc-figure :is(.mv-edges, .mv-state-box, .mv-state-inner, .mv-start) { filter: url(#chalk); }
 .site .doc-figure .mv-edge-line, .site .doc-figure .mv-edge-head { stroke-width: 2; }
 .site .doc-figure .mv-state-box { stroke-width: 1.8; }
 .site .prose .mv-card p, .site .prose .mv-state-body p { margin: 0; }
 .site .prose .mv-card .mv-tip-hint { margin-top: 5px; }
 .site .prose .mv-card .mv-tip-hint:first-child { margin-top: 0; }
-.site .doc-figure-caption {
-  margin: 0;
-  padding: 12px 18px;
-  border-top: 1.5px dashed var(--c-line);
-  font-size: 14px;
-  line-height: 1.55;
-  color: var(--c-muted);
-}
 .site .doc-figure-code {
   margin: 0 !important;
   border: none !important;
@@ -593,6 +619,8 @@ body {
 
 /* Responsive adjustments */
 @media (max-width: 1340px) {
+  .site .chalk-pointer { display: none; }
+  .site .doc-figure-head .doc-figure-hint { display: inline; }
   .site .docs-shell { gap: 56px; }
   .site .chalk-note { position: static; width: auto; margin: -4px 0 18px; transform: rotate(-1deg); }
   .site .chalk-note svg { display: none; }

@@ -34,3 +34,11 @@ export default defineSchema({
 `state.kind` is just a normal field, so you can index it and query it like anything else.
 
 <Figure kind="states" />
+
+## Changing your states later
+
+Because your states are just a union in your schema, changing them is a normal Convex migration.
+
+Adding a state needs nothing extra. To rename or remove one, you move the rows out of it first. Convex checks every row against your schema when you deploy, so it won't let you ship a change that leaves a row stuck in a state that doesn't exist anymore.
+
+Compare that to the messy schema from page 1. With a `status` string and a pile of optional fields, there's no telling which combinations are actually sitting in your database, so a migration is a bit of a guess. With the union, every row is exactly one state with exactly that state's data, so <Mark>you know exactly what you're migrating from and to</Mark>.

@@ -6,7 +6,7 @@ import { Mini } from "@viewer/Mini";
 import { WithSettings, type Settings } from "@viewer/settings";
 import type { Manifest } from "@viewer/types";
 import { useEffect, useState, type ReactNode } from "react";
-import { ChalkFrame } from "../Chalk";
+import { ChalkFrame, MarginPointer } from "../Chalk";
 import { machine } from "../data";
 import { Link } from "../router";
 import { PlayBoard } from "./PlayBoard";
@@ -43,7 +43,6 @@ export type FigureKind = "overview" | "states" | "rules" | "project" | "calling"
 type Scene = {
   title: string;
   hint?: string;
-  caption: string;
   body: ReactNode;
   settings?: Partial<Settings>;
   /** Keeps its state when the screen crosses the narrow breakpoint, instead of redrawing for it. */
@@ -56,15 +55,12 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
       return {
         title: "Version statechart (Let's Build It)",
         hint: "Hover or click any state",
-        caption: "Drawn straight from the version machine. Click a state to see what it holds and where it can go.",
         body: <Drawn key="overview" manifest={version} all={both} />,
         settings: { direction: "horizontal" },
       };
     case "states":
       return {
         title: "Version states",
-        hint: "Detailed view",
-        caption: "Each state with only its own data. No arrows yet, so nothing can move.",
         body: <Drawn key="states" manifest={statesOnly} all={[statesOnly]} />,
         settings: { detail: "detailed", direction: narrow ? "vertical" : "horizontal" },
       };
@@ -72,7 +68,6 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
       return {
         title: "Version rules",
         hint: "Hover or click a state or arrow",
-        caption: "Now with the ways out of building, the fallback loop and the 20 second timer.",
         body: <Drawn key="rules" manifest={version} all={both} open={["building"]} />,
         settings: { direction: "horizontal" },
       };
@@ -80,7 +75,6 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
       return {
         title: "Project statechart",
         hint: "Click a state to inspect its transitions",
-        caption: "A project's BUILD creates a version, and the version tells the project when it's done.",
         body: <Drawn key="project" manifest={project} all={both} open={["noApp"]} />,
         settings: { direction: "vertical" },
       };
@@ -88,7 +82,6 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
       return {
         title: "Version transitions from building",
         hint: "Tap an arrow to send it",
-        caption: "Each arrow out of building is something you can send. Tap one and see what comes back.",
         steady: true,
         body: (
           <>
@@ -104,21 +97,18 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
     case "mermaid":
       return {
         title: "stateDiagram(version)",
-        caption: "What stateDiagram gives you for the version machine.",
         body: <pre className="doc-figure-code">{stateDiagram(version as never, both as never)}</pre>,
       };
     case "descriptions":
       return {
         title: "Version with descriptions open",
         hint: "Click any state to pin or unpin",
-        caption: version.description ?? "Each state, transition, and timer carries its own plain-English sentence.",
         body: <Drawn key="descriptions" manifest={version} all={both} open={["building", "timedOut"]} />,
         settings: { direction: "horizontal" },
       };
     case "viewer":
       return {
         title: "Admin viewer overview",
-        caption: "A card per table, with live counts in each state.",
         body: (
           <div className="doc-figure-cards">
             {both.map((each) => (
@@ -140,10 +130,11 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
 
 export function Figure({ kind }: { kind: FigureKind }) {
   const narrow = useNarrow();
-  const { title, hint, caption, body, settings, steady } = sceneFor(kind, narrow);
+  const { title, hint, body, settings, steady } = sceneFor(kind, narrow);
   return (
     <figure className="doc-figure mv-panel chalk-boxed">
       <ChalkFrame />
+      {hint && <MarginPointer>{hint}</MarginPointer>}
       <div className="doc-figure-head">
         <strong>{title}</strong>
         {hint && <span className="doc-figure-hint">{hint}</span>}
@@ -151,7 +142,6 @@ export function Figure({ kind }: { kind: FigureKind }) {
       <WithSettings key={steady ? kind : `${kind}-${narrow ? "narrow" : "wide"}`} defaults={{ theme: "dark", direction: "horizontal", ...settings }} persist={false}>
         <div className="doc-figure-body">{body}</div>
       </WithSettings>
-      <figcaption className="doc-figure-caption">{caption}</figcaption>
     </figure>
   );
 }

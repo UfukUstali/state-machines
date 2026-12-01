@@ -30,6 +30,10 @@ day (over whiteboard, a light editorial notebook and blueprint).
   generated from the README by `scripts/reference.mjs`: put new detail in the README's
   reference sections (`How to use it` becomes "Setting it up, in full", plus The pieces,
   API, FAQ...) and rerun the script.
+- Figures have no caption strip and never scroll on their own (the diagram fits its
+  width). A figure's hint is chalked in the right margin in yellow with an arrow whose stem
+  starts at the words and points into the figure (`MarginPointer`); under 1340px it falls
+  back into the figure's header. The sidebar sits on a soft, edgeless darker patch.
 - Page 5's figure is `PlayBoard.tsx`: the version machine's moves out of building, built
   from the real manifest (events, guard reason, timer, refusal messages), that you can
   poke. Keep it reading the manifest rather than hard-coding the rules.
