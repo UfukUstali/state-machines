@@ -1,13 +1,30 @@
 # <span className="step-n">1</span> Why state machines
 
-In late 2026, most of us are no longer reading every line of application code we ship. Coding agents write the queries, mutations, and edge-case glue. That changes what a developer needs from a backend architecture.
+It's 2026 and the level of abstraction has moved. We're no longer reading the code and the syntax. We now need to think at a higher level. But what is that higher level?
 
-When an agent builds a feature with a loose `status` string and a handful of optional columns, bugs hide in the cracks between mutations. One mutation marks a build `failed` and forgets to attach the error. Another refunds credits twice when a timeout and a cancellation race. You end up writing pile after pile of tests just to catch states that should have been impossible from the start.
+State machines can provide a good level of understanding of the various states your application can be in without having to understand the finer details underneath.
 
-`@convex-dev/state-machines` tackles both halves of this problem for Convex apps:
+State machines are also self-documenting, meaning that they're always going to be kept up to date as your project changes because they <Mark>ARE your project</Mark>.
 
-- **Force your agent into rigid states and transitions.** Every lifecycle is declared as a discriminated union in `schema.ts` and a plain-data rules object in `defineMachine`. Convex validates the shape of each state on every write, the catalog's `ctx.db` refuses direct writes to state at compile time and runtime, and the ESLint rules catch shortcuts when an agent is in a hurry. Whole classes of hidden bugs and impossible combinations <Mark>disappear</Mark> without needing extra tests to guard against them.
-- **See your application at the statechart level.** Because the rules are data with plain-English descriptions attached to every state, transition, and timer, the diagram is drawn from the exact rules your mutations execute. You can understand what your app can do, review changes in a PR, and watch live rows in an admin page without digging down into the syntax.
+State machines are great for agents as well because they force them to think about the explicit states the application can be in rather than the implicit states that can easily accrue over multiple edits.
+
+For example, after a session with an agent your schema can end up looking like this:
+
+```ts
+// convex/schema.ts (after a few edits with an agent)
+versions: defineTable({
+  projectId: v.id("projects"),
+  status: v.string(),
+  model: v.optional(v.string()),
+  builtAt: v.optional(v.number()),
+  error: v.optional(v.string()),
+  refunded: v.optional(v.number()),
+  cancelledAt: v.optional(v.number()),
+  retryCount: v.optional(v.number()),
+}),
+```
+
+With `@convex-dev/state-machines`, those states and transitions are declared explicitly, and the diagram below is drawn straight from the same rules your mutations run:
 
 <Figure kind="overview" />
 
