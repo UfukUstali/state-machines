@@ -54,6 +54,8 @@ export type DiagramProps = {
   manifest: Manifest;
   /** Embedded examples can keep their text at its natural size. */
   maxGrow?: number;
+  /** Called when the count of opened (hovered or pinned) states changes. */
+  onOpenChange?: (openCount: number) => void;
   all: Manifest[];
   details?: Details;
   /** The happy path, if the app's config names one. */
@@ -253,7 +255,7 @@ function detailOf(state: Manifest["states"][number], kk: number, inner: number) 
   return { about: about.lines, cut: about.cut, timer, lines, count: about.lines.length + lines.length + (timer ? 1 : 0) };
 }
 
-export function Diagram({ manifest, all, details, path, counts, pinned, onPin, row, maxGrow = MAX_GROW }: DiagramProps) {
+export function Diagram({ manifest, all, details, path, counts, pinned, onPin, row, maxGrow = MAX_GROW, onOpenChange }: DiagramProps) {
   const { settings } = useSettings();
   const detailed = settings.detail === "detailed";
   const dir = settings.direction;
@@ -316,6 +318,10 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   // The open states: the pinned ones, and the hovered one. In the drawing's order, so a key of them is stable.
   const peeked = peek && isState(peek) ? peek : null;
   const want = manifest.states.map((state) => state.kind).filter((kind) => pinnedSet.has(kind) || kind === peeked);
+  const openCount = want.length;
+  useEffect(() => {
+    onOpenChange?.(openCount);
+  }, [openCount, onOpenChange]);
   // Each one's body is measured as the page sets it (natural size, before `k`), so its box is as big as its
   // words. Sizes are kept by state, so going back to one doesn't measure it twice.
   const measurers = useRef(new Map<string, HTMLDivElement>());
@@ -741,6 +747,28 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     const sx = Math.max(w, (width + bounds.w) / 2 - KEEP);
     setPan({ of: manifest.name, x: Math.round(Math.max(-sx, Math.min(sx, x))), y: Math.round(Math.max(-h, Math.min(h, y))) });
   };
+  // If the user panned the board and then opens a state whose expanded box would clip off the edge,
+  // nudge pan.x just enough to keep the opened state fully in view (Mike, 1 Dec).
+  const panCheckedFor = useRef("");
+  useLayoutEffect(() => {
+    if (!laidList.length || !width || panning || moved.x === 0) {
+      panCheckedFor.current = laidKey;
+      return;
+    }
+    if (laidKey !== want.join(",") || panCheckedFor.current === laidKey) return;
+    panCheckedFor.current = laidKey;
+    const focusKind = peeked && lay.boxes[peeked] ? peeked : laidList[laidList.length - 1];
+    const box = lay.boxes[focusKind];
+    if (!box) return;
+    const baseLeft = dir === "vertical" ? Math.max(0, (width - bounds.w) / 2) : 0;
+    const pad = 12;
+    const leftPx = baseLeft + (box.x - view.x) * scale + moved.x;
+    const rightPx = baseLeft + (box.x + box.w - view.x) * scale + moved.x;
+    let dx = 0;
+    if (rightPx > width - pad) dx = width - pad - rightPx;
+    if (leftPx + dx < pad) dx = pad - leftPx;
+    if (Math.abs(dx) > 1) panTo(moved.x + dx, moved.y);
+  });
   const onBackground = (target: EventTarget) => !(target as Element).closest(".mv-state, .mv-edge, .mv-label-pill, .mv-door, .mv-float, .mv-recentre");
   const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
     dragged.current = false;

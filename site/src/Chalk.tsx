@@ -140,10 +140,10 @@ export function Note({ children }: { children: ReactNode }) {
 }
 
 /** A chalk note in the right margin beside a figure, its arrow running from the words into the figure. */
-export function MarginPointer({ children }: { children: ReactNode }) {
+export function MarginPointer({ children, hidden }: { children: ReactNode; hidden?: boolean }) {
   const [ref, drawn] = useDrawn<HTMLElement>();
   return (
-    <aside ref={ref} className={`chalk-pointer ${drawn ? "in" : ""}`} aria-hidden="true">
+    <aside ref={ref} className={`chalk-pointer ${drawn ? "in" : ""} ${hidden ? "hide" : ""}`} aria-hidden="true">
       <svg width="58" height="30" viewBox="0 0 58 30">
         <g filter="url(#chalk)">
           <path pathLength={1} d="M56 24 C 40 26, 22 22, 6 10" />

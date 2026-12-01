@@ -232,6 +232,42 @@ try {
     await board.close();
   }
 
+  // Hovering a state on Page 1 expands the figure horizontally into the open right chalkboard margin,
+  // fades out the margin note, keeps Timed out unclipped (even after panning right), and collapses back at rest.
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto(base);
+  await page.locator(".doc-figure").scrollIntoViewIfNeeded();
+  await page.waitForTimeout(200);
+  const restW = Math.round((await page.locator(".doc-figure").boundingBox()).width);
+  const tBox = await page.locator(".doc-figure .mv-state[data-kind='timedOut']").boundingBox();
+  await page.mouse.move(tBox.x + tBox.width / 2, tBox.y + tBox.height / 2, { steps: 4 });
+  await page.waitForFunction(() => document.querySelector(".doc-figure.expanded-x") && document.querySelector(".doc-figure .mv-state.open"));
+  await page.waitForTimeout(300);
+  const openMeasure = await page.evaluate(() => {
+    const fig = document.querySelector(".doc-figure").getBoundingClientRect();
+    const board = document.querySelector(".board-surface").getBoundingClientRect();
+    const open = document.querySelector(".doc-figure .mv-state.open").getBoundingClientRect();
+    const pointer = document.querySelector(".doc-figure .chalk-pointer");
+    return {
+      figW: Math.round(fig.width),
+      figRight: Math.round(fig.right),
+      boardRight: Math.round(board.right),
+      openRight: Math.round(open.right),
+      pointerOpacity: pointer ? getComputedStyle(pointer).opacity : null,
+    };
+  });
+  assert.ok(openMeasure.figW > restW + 80, `expected figure to widen on hover (rest ${restW}, open ${openMeasure.figW})`);
+  assert.ok(openMeasure.figRight <= openMeasure.boardRight - 10, `expanded figure overflowed board (${openMeasure.figRight} > ${openMeasure.boardRight})`);
+  assert.ok(openMeasure.openRight <= openMeasure.figRight - 4, `opened Timed out clipped on right (${openMeasure.openRight} > ${openMeasure.figRight})`);
+  assert.equal(openMeasure.pointerOpacity, "0", "margin note should fade out while figure expands right");
+  await shot("page-1-expanded-x-desktop");
+  // Moving away collapses the figure back to prose width cleanly.
+  await page.mouse.move(20, 20, { steps: 4 });
+  await page.waitForFunction(() => !document.querySelector(".doc-figure.expanded-x"));
+  await page.waitForTimeout(300);
+  const backW = Math.round((await page.locator(".doc-figure").boundingBox()).width);
+  assert.equal(backW, restW, `expected figure to return to ${restW}px, got ${backW}px`);
+
   // Saved localStorage preference was never clobbered by docs pages.
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("machines-viewer:settings:v1")).theme), "light");
 

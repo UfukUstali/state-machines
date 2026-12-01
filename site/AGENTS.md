@@ -33,7 +33,11 @@ day (over whiteboard, a light editorial notebook and blueprint).
 - Figures have no title header and no caption strip, and never scroll on their own (the diagram fits its
   width). A figure's hint is chalked in the right margin in yellow with an arrow whose stem
   starts at the words and points into the figure (`MarginPointer`); under 1340px it falls
-  back into the figure's header. The sidebar sits directly on the chalkboard with no extra patch, wash, or box behind it (1 Dec 2026).
+  back into the figure's header. When a state opens (hovered or pinned) and there is open
+  chalkboard to the right of the prose column, the figure smoothly expands horizontally into
+  that right margin (fading out `MarginPointer` while expanded) so opened and multi-pinned
+  states fit without clipping (Mike picked A on 1 Dec 2026; B always-wide and C fixed-width
+  auto-pan were passed over). The sidebar sits directly on the chalkboard with no extra patch, wash, or box behind it (1 Dec 2026).
 - Page 5's figure is `PlayBoard.tsx`: the version machine's moves out of building, built
   from the real manifest (events, guard reason, timer, refusal messages), that you can
   poke. Keep it reading the manifest rather than hard-coding the rules.

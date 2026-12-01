@@ -358,7 +358,9 @@ body {
   transform: rotate(-3deg);
   transform-origin: left top;
   pointer-events: none;
+  transition: opacity 0.16s ease, transform 0.2s ease;
 }
+.site .chalk-pointer.hide { opacity: 0; transform: translateX(10px) rotate(-3deg); }
 .site .chalk-pointer svg { flex: none; overflow: visible; margin-top: 4px; }
 .site .chalk-pointer span { padding-top: 14px; max-width: 140px; }
 .site .chalk-pointer path { fill: none; stroke: var(--c-yellow); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 0.7s ease; }
@@ -427,6 +429,7 @@ body {
 /* Inline real-viewer figures, drawn in chalk */
 .site .doc-figure {
   position: relative;
+  width: 100%;
   margin: 34px 0;
   border-radius: 4px !important;
   overflow: visible;
@@ -436,7 +439,9 @@ body {
   background: var(--c-fig-bg) !important;
   border: none !important;
   box-shadow: none !important;
+  transition: width 0.2s cubic-bezier(0.33, 1, 0.68, 1);
 }
+.site .doc-figure.expanded-x { width: calc(100% + var(--fig-extra, 0px)); }
 .site .doc-figure .mv { background: none; display: flex; flex-direction: column; min-height: 0; }
 /* The diagram shrinks to fit its width, so the box never needs scroll bars of its own. */
 /* The recentre button sits the same distance in from the figure's top and right edges. */
@@ -655,7 +660,8 @@ body {
   .site .playground { --mv-top: 76px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .site .chalk-mark path, .site .chalk-note path { transition: none; stroke-dashoffset: 0; }
+  .site .chalk-mark path, .site .chalk-note path, .site .doc-figure, .site .chalk-pointer { transition: none; }
+  .site .chalk-mark path, .site .chalk-note path { stroke-dashoffset: 0; }
   .site .board-ring { animation: none; }
   .site .board-refused { animation-duration: 1.5s; animation-name: board-fade; }
   @keyframes board-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
