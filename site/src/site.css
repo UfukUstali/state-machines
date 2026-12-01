@@ -101,7 +101,7 @@ body {
 .site .board-shell::before { left: 0; box-shadow: inset 2px 0 1px rgba(255, 232, 198, 0.25), inset -2px 0 3px rgba(28, 15, 5, 0.45); }
 .site .board-shell::after { right: 0; box-shadow: inset -2px 0 1px rgba(28, 15, 5, 0.5), inset 2px 0 2px rgba(255, 232, 198, 0.2); }
 
-/* Hunter-green chalkboard slate with damp-wiped reading lane (dusty around the margins, deep emerald behind prose) */
+/* Hunter-green chalkboard slate with damp-wiped reading lane (the deep emerald wash runs under the sidebar and the prose; dusty at the right edge) */
 .site .board-surface {
   position: relative;
   border-radius: 2px 2px 0 0;
@@ -109,13 +109,12 @@ body {
   background-image:
     linear-gradient(
       90deg,
-      rgba(0, 0, 0, 0.16) 0%,
-      rgba(11, 29, 21, 0.10) 14%,
-      rgba(11, 29, 21, 0.62) 28%,
-      rgba(11, 29, 21, 0.66) 56%,
-      rgba(11, 29, 21, 0.56) 79%,
-      rgba(11, 29, 21, 0.12) 93%,
-      rgba(0, 0, 0, 0.20) 100%
+      rgba(6, 18, 13, 0.56) 0%,
+      rgba(11, 29, 21, 0.58) 24%,
+      rgba(11, 29, 21, 0.64) 54%,
+      rgba(11, 29, 21, 0.54) 80%,
+      rgba(11, 29, 21, 0.14) 94%,
+      rgba(0, 0, 0, 0.22) 100%
     ),
     radial-gradient(120% 90% at 50% 40%, rgba(255, 255, 245, 0.02), rgba(0, 0, 0, 0.24)),
     url("./chalk/green-board.jpg");
@@ -186,6 +185,7 @@ body {
   padding: 46px 32px 56px;
 }
 .site .docs-side { position: sticky; top: 92px; align-self: start; }
+.site .docs-side a, .site .docs-nav-heading { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); }
 .site .docs-main { min-width: 0; }
 
 /* Sidebar navigation: numbers stay visible at every viewport width */
@@ -363,18 +363,6 @@ body {
 .site .chalk-pointer span { padding-top: 14px; max-width: 140px; }
 .site .chalk-pointer path { fill: none; stroke: var(--c-yellow); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 0.7s ease; }
 .site .chalk-pointer.in path { stroke-dashoffset: 0; }
-/* A soft wiped-dark patch behind the sidebar, with no hard edges. */
-.site .docs-side { isolation: isolate; }
-.site .docs-side::before {
-  content: "";
-  position: absolute;
-  inset: -26px -26px -30px -30px;
-  z-index: -1;
-  border-radius: 28px;
-  background: radial-gradient(closest-side, rgba(4, 14, 9, 0.78), rgba(4, 14, 9, 0.62) 72%, rgba(4, 14, 9, 0));
-  filter: blur(8px);
-  pointer-events: none;
-}
 .site .chalk-crosses ul { list-style: none; padding: 0; }
 .site .chalk-crosses li { position: relative; padding-left: 30px; }
 .site .chalk-crosses li::before { content: ""; position: absolute; left: 2px; top: 5px; width: 18px; height: 18px; background: url("./chalk/cross.svg") center / contain no-repeat; }

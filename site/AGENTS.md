@@ -33,7 +33,7 @@ day (over whiteboard, a light editorial notebook and blueprint).
 - Figures have no title header and no caption strip, and never scroll on their own (the diagram fits its
   width). A figure's hint is chalked in the right margin in yellow with an arrow whose stem
   starts at the words and points into the figure (`MarginPointer`); under 1340px it falls
-  back into the figure's header. The sidebar sits on a soft, edgeless darker patch.
+  back into the figure's header. The sidebar sits on the board's own dark emerald wash, which runs from the left edge under the prose; no blurred patch or box behind it (Mike found the blurred oval ugly, 1 Dec 2026).
 - Page 5's figure is `PlayBoard.tsx`: the version machine's moves out of building, built
   from the real manifest (events, guard reason, timer, refusal messages), that you can
   poke. Keep it reading the manifest rather than hard-coding the rules.
