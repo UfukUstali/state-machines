@@ -10,7 +10,9 @@ function SidebarNav({ path, onPick }: { path: string; onPick?: () => void }) {
   return (
     <nav className="docs-nav" aria-label="Documentation">
       <div className="docs-nav-group">
-        <div className="docs-nav-heading">Guide</div>
+        <div className="docs-nav-heading">
+          Guide <span className="side-who">(for humans)</span>
+        </div>
         <ol className="docs-steps">
           {guidePages.map((page) => {
             const current = page.path === path;
@@ -28,7 +30,9 @@ function SidebarNav({ path, onPick }: { path: string; onPick?: () => void }) {
         </ol>
       </div>
       <div className="docs-nav-group">
-        <div className="docs-nav-heading">Reference</div>
+        <div className="docs-nav-heading">
+          Reference <span className="side-who">(for agents)</span>
+        </div>
         <div className="ref-nav">
           {Object.entries(referencePages).map(([href, { title }]) => (
             <Link key={href} href={href} className={path === href ? "here" : undefined} aria-current={path === href ? "page" : undefined} onClick={onPick}>

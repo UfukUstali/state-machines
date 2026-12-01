@@ -11,13 +11,13 @@
 :root {
   color-scheme: dark;
   --c-board: #1f4434;
-  --c-chalk: #f5f2e7;
-  --c-text: #e4e3d7;
-  --c-muted: #b2c5b8;
+  --c-chalk: #faf8f0;
+  --c-text: #f0eee6;
+  --c-muted: #bdd0c3;
   --c-line: rgba(245, 242, 231, 0.22);
   --c-edge: rgba(245, 242, 231, 0.34);
-  --c-code-bg: rgba(11, 29, 21, 0.46);
-  --c-fig-bg: rgba(11, 29, 21, 0.30);
+  --c-code-bg: rgba(11, 29, 21, 0.48);
+  --c-fig-bg: rgba(11, 29, 21, 0.34);
   --c-yellow: #f7dc79;
   --c-pink: #f6a8ba;
   --c-blue: #9bd6f2;
@@ -41,9 +41,9 @@ body {
   --raised: #244d3b;
   --line: #36604e;
   --line2: #52806c;
-  --ink: #f5f2e7;
-  --text: #e4e3d7;
-  --muted: #b2c5b8;
+  --ink: #faf8f0;
+  --text: #f0eee6;
+  --muted: #bdd0c3;
   --faint: #7c9788;
   --trail: #f7dc79;
   --in: #9bd6f2;
@@ -101,16 +101,26 @@ body {
 .site .board-shell::before { left: 0; box-shadow: inset 2px 0 1px rgba(255, 232, 198, 0.25), inset -2px 0 3px rgba(28, 15, 5, 0.45); }
 .site .board-shell::after { right: 0; box-shadow: inset -2px 0 1px rgba(28, 15, 5, 0.5), inset 2px 0 2px rgba(255, 232, 198, 0.2); }
 
-/* Hunter-green chalkboard slate with seamless felt-eraser chalk clouds */
+/* Hunter-green chalkboard slate with damp-wiped reading lane (dusty around the margins, deep emerald behind prose) */
 .site .board-surface {
   position: relative;
   border-radius: 2px 2px 0 0;
   background-color: var(--c-board);
   background-image:
-    radial-gradient(120% 80% at 50% 35%, rgba(255, 255, 245, 0.04), rgba(0, 0, 0, 0.30)),
+    linear-gradient(
+      90deg,
+      rgba(0, 0, 0, 0.16) 0%,
+      rgba(11, 29, 21, 0.10) 14%,
+      rgba(11, 29, 21, 0.62) 28%,
+      rgba(11, 29, 21, 0.66) 56%,
+      rgba(11, 29, 21, 0.56) 79%,
+      rgba(11, 29, 21, 0.12) 93%,
+      rgba(0, 0, 0, 0.20) 100%
+    ),
+    radial-gradient(120% 90% at 50% 40%, rgba(255, 255, 245, 0.02), rgba(0, 0, 0, 0.24)),
     url("./chalk/green-board.jpg");
-  background-size: 100% 100%, 1024px 1024px;
-  background-position: center, top center;
+  background-size: 100% 100%, 100% 100%, 1024px 1024px;
+  background-position: center, center, top center;
   box-shadow:
     inset 0 8px 18px rgba(0, 0, 0, 0.46),
     inset 8px 0 16px rgba(0, 0, 0, 0.30),
@@ -121,19 +131,24 @@ body {
   min-height: 100vh;
   border-radius: 0;
   box-shadow: none;
+  background-image:
+    radial-gradient(120% 80% at 50% 35%, rgba(11, 29, 21, 0.45), rgba(0, 0, 0, 0.30)),
+    url("./chalk/green-board.jpg");
+  background-size: 100% 100%, 1024px 1024px;
 }
 
-/* Top bar */
+/* Top bar: Convex logo + State Machines on the left, humans/agents nav right-aligned */
 .site-head {
   position: sticky;
   top: 0;
   z-index: 40;
   display: flex;
   align-items: center;
-  gap: 28px;
+  justify-content: space-between;
+  gap: 24px;
   height: 58px;
-  padding: 0 32px;
-  background: rgba(15, 34, 26, 0.78);
+  padding: 0 34px;
+  background: rgba(15, 34, 26, 0.84);
   backdrop-filter: blur(5px);
   border-bottom: 2px dashed var(--c-line);
 }
@@ -142,26 +157,32 @@ body {
   box-shadow: 0 2px 0 #4d3017, 0 7px 0 #8b5e34, 0 9px 0 #3a2310, 0 12px 20px rgba(0, 0, 0, 0.38);
 }
 .site-name {
-  font: 700 17px var(--c-display);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font: 700 17.5px var(--c-display);
   letter-spacing: -0.01em;
   color: var(--c-chalk) !important;
   text-decoration: none;
   white-space: nowrap;
 }
-.site-head nav { display: flex; gap: 22px; }
+.site-name .brand-convex { flex: none; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)); }
+.site-head nav { display: flex; gap: 24px; }
 .site-head nav a, .site .ref-nav a, .site .docs-steps .nav-label {
   background: url("./chalk/underline.svg") left bottom / 0% 6px no-repeat;
   transition: background-size 0.35s ease, color 0.2s;
 }
-.site-head nav a { color: var(--c-muted); text-decoration: none; font-size: 14.5px; font-weight: 550; padding-bottom: 4px; }
+.site-head nav a { color: var(--c-muted); text-decoration: none; font-size: 14.5px; font-weight: 550; padding-bottom: 4px; white-space: nowrap; }
 .site-head nav a:hover, .site-head nav a.here { color: var(--c-chalk); background-size: 100% 6px; }
+.site-head .nav-who { font-weight: 400; font-size: 13px; color: var(--c-muted); opacity: 0.85; }
+.site-head nav a.here .nav-who { color: var(--c-yellow); opacity: 0.92; }
 
 /* Two-column docs layout (Guide + Reference) */
 .site .docs-shell {
   position: relative;
   display: grid;
-  grid-template-columns: 236px minmax(0, 700px);
-  gap: 68px;
+  grid-template-columns: 244px minmax(0, 700px);
+  gap: 64px;
   max-width: 1240px;
   margin: 0 auto;
   padding: 46px 32px 56px;
@@ -177,7 +198,9 @@ body {
   color: var(--c-yellow);
   -webkit-mask: url("./chalk/grain.svg");
   mask: url("./chalk/grain.svg");
+  white-space: nowrap;
 }
+.site .docs-nav-heading .side-who { font-size: 19px; color: var(--c-muted); font-weight: 600; }
 .site .docs-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .site .docs-steps li a {
   display: flex;
@@ -283,21 +306,23 @@ body {
 .site .prose h3 { margin: 30px 0 10px; font: 600 19px/1.3 var(--c-display); color: var(--c-chalk); }
 .site .prose :is(h2, h3) { -webkit-mask: url("./chalk/grain.svg"); mask: url("./chalk/grain.svg"); }
 .site .prose p, .site .prose ul, .site .prose ol { margin: 0 0 17px; }
+.site .prose p, .site .prose li { font-weight: 420; text-shadow: 0 1px 2px rgba(7, 19, 14, 0.5); }
 .site .prose ul, .site .prose ol { padding-left: 22px; }
 .site .prose ul { list-style: disc; }
 .site .prose ol { list-style: decimal; }
 .site .prose li { margin: 7px 0; }
 .site .prose li::marker { color: var(--c-yellow); }
-.site .prose strong { color: var(--c-chalk); font-weight: 650; }
+.site .prose strong { color: var(--c-chalk); font-weight: 680; }
 .site .prose a { color: var(--c-yellow); text-decoration: underline; text-decoration-color: rgba(247, 220, 121, 0.45); text-underline-offset: 3px; }
 .site .prose a:hover { text-decoration-color: var(--c-yellow); }
 .site .prose :not(pre) > code {
   font: 500 0.84em var(--mono);
   color: var(--c-chalk);
-  background: rgba(11, 29, 21, 0.32);
-  border: 1px dashed rgba(245, 242, 231, 0.28);
+  background: rgba(8, 22, 16, 0.48);
+  border: 1px dashed rgba(245, 242, 231, 0.30);
   border-radius: 4px;
   padding: 1px 6px;
+  text-shadow: none;
 }
 
 /* Chalk underlines and margin notes (Chalk.tsx) */
@@ -578,10 +603,19 @@ body {
   .site.site-board { padding: 12px 12px 18px; }
   .site .board-shell { padding: 12px 12px 0; }
   .site .board-shell::before, .site .board-shell::after { top: 12px; width: 12px; background-size: 12px 512px; }
+  .site .board-surface {
+    background-image:
+      linear-gradient(90deg, rgba(11, 29, 21, 0.25) 0%, rgba(11, 29, 21, 0.62) 10%, rgba(11, 29, 21, 0.62) 90%, rgba(11, 29, 21, 0.25) 100%),
+      radial-gradient(120% 90% at 50% 40%, rgba(255, 255, 245, 0.02), rgba(0, 0, 0, 0.24)),
+      url("./chalk/green-board.jpg");
+  }
   .site .chalk-tray { margin: 0 -12px; }
   .site .docs-shell { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 24px 20px 40px; }
   .site .docs-side { display: none; }
   .site .docs-mobile-nav { display: block; }
+}
+@media (max-width: 860px) {
+  .site-head .nav-who { display: none; }
 }
 @media (max-width: 720px) {
   .site.site-board { padding: 0; }
@@ -589,9 +623,9 @@ body {
   .site .board-shell::before, .site .board-shell::after { top: 10px; width: 6px; background-size: 6px 512px; }
   .site .chalk-tray { margin: 0 -6px; }
   .site .tray-ledge { border-radius: 0; }
-  .site-head { gap: 16px; padding: 0 16px; }
-  .site-name { font-size: 15px; }
-  .site-name-for { display: none; }
+  .site-head { gap: 14px; padding: 0 16px; }
+  .site-name { font-size: 15px; gap: 8px; }
+  .site-name .brand-convex { width: 19px; height: 19px; }
   .site-head nav { gap: 14px; }
   .site-head nav a { font-size: 13.5px; }
   .site .prose h1 { font-size: 27px; gap: 14px; }
@@ -615,8 +649,8 @@ body {
   .site .chalk-tray { margin: 0; }
   .site .docs-shell { padding: 20px 14px 36px; }
 }
-@media (max-width: 370px) {
-  .site-head { flex-wrap: wrap; height: auto; row-gap: 2px; padding: 8px 14px 9px; }
+@media (max-width: 400px) {
+  .site-head { flex-wrap: wrap; height: auto; row-gap: 4px; padding: 8px 14px 9px; }
   .site-head nav { width: 100%; gap: 16px; }
   .site .playground { --mv-top: 76px; }
 }

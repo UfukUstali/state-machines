@@ -9,16 +9,21 @@ day (over whiteboard, a light editorial notebook and blueprint).
 - The look is a classic classroom green chalkboard (`src/site.css`, `src/Chalk.tsx`,
   `src/chalk/*.{svg,jpg}`), picked on 1 Dec 2026 over lecture-hall black slate and a
   studio board with pinned cream paper sheets: rich hunter-green slate with felt-eraser
-  chalk clouds inside a beveled oak wood frame on a dark studio wall, hand-printed
-  `Shantell Sans` chalk headings, chalk-scribble number badges with dark numerals, an
-  oak chalk tray bottom rail, rough `<ChalkFrame>` outlines on code and figures, chalk
-  underlines (`<Mark>`), margin notes (`<Note>`), pink crosses on refusal lists
-  (`<Refusals>`), copy buttons on code, and a chalk Shiki theme (`chalk-theme.json`).
-  Keep the top bar clean (no "Early preview, not released yet" text), no "you're here"
-  sidebar label, and no faint corner doodle watermarks. Drawn strokes go through the
-  `#chalk` / `#chalk-line` / `#chalk-box` filters; prose, code and diagram labels stay
-  crisp. The site runs the viewer's dark theme, re-coloured in classroom-green chalk, so
-  figures and the playground match. Keep playful touches tied to what the page teaches.
+  chalk clouds around the edges and a damp-wiped deeper emerald reading lane behind the
+  prose for crisp text contrast, inside a beveled oak wood frame on a dark studio wall,
+  hand-printed `Shantell Sans` chalk headings, chalk-scribble number badges with dark
+  numerals, an oak chalk tray bottom rail, real-pixel `<ChalkFrame>` outlines on code
+  and figures, chalk underlines (`<Mark>`), margin notes (`<Note>`), pink crosses on
+  refusal lists (`<Refusals>`), copy buttons on code, and a chalk Shiki theme
+  (`chalk-theme.json`). Top bar uses the Convex logo mark + `State Machines` on the left
+  with right-aligned `Guide (for humans)` / `Playground` / `Reference (for agents)`
+  (hiding the parentheticals below 860px), and the sidebar labels `Guide (for humans)`
+  and `Reference (for agents)`. Keep the top bar clean (no "Early preview, not released
+  yet" text), no "you're here" sidebar label, and no faint corner doodle watermarks.
+  Drawn strokes go through the `#chalk` / `#chalk-line` / `#chalk-box` filters; prose,
+  code and diagram labels stay crisp. The site runs the viewer's dark theme, re-coloured
+  in classroom-green chalk, so figures and the playground match. Keep playful touches
+  tied to what the page teaches.
 - Page 5's figure is `PlayBoard.tsx`: the version machine's moves out of building, built
   from the real manifest (events, guard reason, timer, refusal messages), that you can
   poke. Keep it reading the manifest rather than hard-coding the rules.

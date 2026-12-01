@@ -63,9 +63,17 @@ try {
   const headerText = await page.locator(".site-head").innerText();
   assert.doesNotMatch(headerText, /early preview|not released/i, `unexpected header badge: ${headerText}`);
   const headerLinks = await page.locator(".site-head a").allInnerTexts();
-  assert.deepEqual(headerLinks.map((t) => t.trim()), ["State machines for Convex", "Guide", "Playground", "Reference"]);
+  assert.deepEqual(headerLinks.map((t) => t.replace(/\s+/g, " ").trim()), [
+    "State Machines",
+    "Guide (for humans)",
+    "Playground",
+    "Reference (for agents)",
+  ]);
+  assert.equal(await page.locator(".site-head .brand-convex").count(), 1, "expected Convex logo mark in header");
   const sideText = await page.locator(".docs-side").innerText();
   assert.doesNotMatch(sideText, /you['’]re here/i, `unexpected sidebar pointer: ${sideText}`);
+  assert.match(sideText, /Guide \(for humans\)/, "expected Guide (for humans) sidebar heading");
+  assert.match(sideText, /Reference \(for agents\)/, "expected Reference (for agents) sidebar heading");
   const strayBoardSvgs = await page.evaluate(() =>
     [...document.querySelectorAll(".site svg")].filter(
       (el) => !el.closest(".chalk-defs, .docs-nav, .prose, .doc-figure, .code-block, .site-head, .chalk-tray"),
