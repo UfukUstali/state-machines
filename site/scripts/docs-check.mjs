@@ -286,6 +286,31 @@ for (const path of ["/", "/guide/states", "/guide/rules"]) {
   assert.deepEqual(scrolls, [], `a figure on ${path} can show scroll bars`);
 }
 
+// Page 3's chalk notes, with motion on: scrolled through, every note lights its lines and draws in,
+// and no note sits off screen (the board clips overflow, so scrollWidth wouldn't show it).
+for (const width of [390, 1440]) {
+  const moving = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "no-preference" });
+  const pageErrors = [];
+  moving.on("pageerror", (error) => pageErrors.push(error.message));
+  await moving.goto(`${base}/guide/rules`);
+  await moving.locator(".chalk-brace").first().waitFor();
+  for (let y = 0; y < 3000; y += 250) {
+    await moving.evaluate((y) => scrollTo(0, y), y);
+    await moving.waitForTimeout(60);
+  }
+  await moving.waitForTimeout(500);
+  const notes = await moving.evaluate(() => ({
+    key: document.querySelectorAll(".chalk-notes-key li").length,
+    unlit: [...document.querySelectorAll(".chalk-lines:not(.in), .chalk-brace:not(.in)")].length,
+    outside: [...document.querySelectorAll(".chalk-brace-label b")].map((b) => b.getBoundingClientRect()).filter((r) => r.right > innerWidth || r.left < 0).length,
+  }));
+  assert.equal(notes.key, 6, `chalk note key at ${width}px`);
+  assert.equal(notes.unlit, 0, `chalk notes never drew in at ${width}px`);
+  assert.equal(notes.outside, 0, `a chalk note number is off screen at ${width}px`);
+  assert.deepEqual(pageErrors, []);
+  await moving.close();
+}
+
 console.log("PASS: 7 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects, unified Reference layout, the playable board on page 5, Playground, and chalkboard-theme isolation.");
 } finally {
   await browser.close();

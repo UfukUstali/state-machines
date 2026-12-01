@@ -660,7 +660,8 @@ body {
   .site .playground { --mv-top: 76px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .site .chalk-mark path, .site .chalk-note path, .site .doc-figure, .site .chalk-pointer { transition: none; }
+  .site .chalk-mark path, .site .chalk-note path, .site .doc-figure, .site .chalk-pointer,
+  .site .chalk-lines, .site .chalk-brace path, .site .chalk-brace-label { transition: none; }
   .site .chalk-mark path, .site .chalk-note path { stroke-dashoffset: 0; }
   .site .board-ring { animation: none; }
   .site .board-refused { animation-duration: 1.5s; animation-name: board-fade; }
@@ -690,7 +691,7 @@ body {
   display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 2px;
   border: 1.8px solid currentColor; border-radius: 50%; font: 700 13px var(--c-display); vertical-align: 2px;
 }
-.site .prose .chalk-notes-key { display: none; margin: 14px 0 0; padding: 0; list-style: none; font: 600 22px/1.3 var(--c-hand); color: var(--c-yellow); columns: 2; }
+.site .prose .chalk-notes-key { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 14px 0 0; padding: 0; list-style: none; font: 600 22px/1.3 var(--c-hand); color: var(--c-yellow); columns: 2; }
 .site .prose .chalk-notes-key li { margin: 0 0 4px; padding: 0; list-style: none; }
 .site .prose .chalk-notes-key li::before, .site .prose .chalk-notes-key li::marker { content: none; }
 @media (max-width: 1340px) {
@@ -698,5 +699,11 @@ body {
   .site .chalk-brace:not(.inline) svg { transform: scaleX(-1); }
   .site .chalk-brace:not(.inline) .chalk-brace-label { left: auto; right: 22px; width: auto; }
   .site .chalk-brace:not(.inline) .chalk-brace-label span { display: none; }
-  .site .prose .chalk-notes-key { display: block; }
+  .site .prose .chalk-notes-key { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
+  /* The note that points from the end of a line moves to the right edge as a number, just inside the brace beside it. */
+  .site .chalk-brace.inline { left: auto !important; right: 30px; }
+  .site .chalk-brace.inline svg { visibility: hidden; width: 0; }
+  .site .chalk-brace.inline .chalk-brace-label { left: auto; right: 0; }
+  .site .chalk-brace.inline .chalk-brace-label span { display: none; }
+  .site .chalk-brace-label b { background: #15301f; }
 }

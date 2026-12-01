@@ -6,22 +6,28 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 /** One note: the code lines it's about (1-based, inclusive), and what it says. `inline` points at a single line from just after its text. */
 export type ChalkNoteSpec = { lines: [number, number]; label: string; inline?: boolean };
 
-type Placed = { top: number; bottom: number; left: number; codeLeft: number; codeWidth: number };
+type Placed = { note: ChalkNoteSpec; n: number; top: number; bottom: number; left: number; codeLeft: number; codeWidth: number };
 
+const still = () => typeof matchMedia !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** True once the element has scrolled into view; from the first paint when motion is reduced, so nothing animates. */
 function useInView<T extends Element>() {
   const ref = useRef<T>(null);
-  const [seen, setSeen] = useState(false);
+  const [seen, setSeen] = useState(still);
   useEffect(() => {
     const el = ref.current;
-    if (!el || typeof IntersectionObserver !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches) return setSeen(true);
+    if (seen) return;
+    if (!el || typeof IntersectionObserver !== "function") return setSeen(true);
     const io = new IntersectionObserver(([entry]) => entry.isIntersecting && (setSeen(true), io.disconnect()), { rootMargin: "0px 0px -30% 0px" });
     io.observe(el);
     return () => io.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return [ref, seen] as const;
 }
 
 function Note({ place, label, n, inline }: { place: Placed; label: string; n: number; inline?: boolean }) {
+  // Watch the lit lines, not the note: they're always inside the code block, where a note may sit off screen.
   const [ref, seen] = useInView<HTMLDivElement>();
   const h = Math.max(14, place.bottom - place.top);
   const mid = h / 2;
@@ -33,11 +39,12 @@ function Note({ place, label, n, inline }: { place: Placed; label: string; n: nu
   return (
     <>
       <div
+        ref={ref}
         className={`chalk-lines ${inline ? "inline" : ""} ${seen ? "in" : ""}`}
         style={{ top: place.top - 1, height: h + 2, left: place.codeLeft, width: place.codeWidth }}
         aria-hidden="true"
       />
-      <div ref={ref} className={`chalk-brace ${inline ? "inline" : ""} ${seen ? "in" : ""}`} style={{ top: place.top, height: h, left: place.left }} aria-hidden="true">
+      <div className={`chalk-brace ${inline ? "inline" : ""} ${seen ? "in" : ""}`} style={{ top: place.top, height: h, left: place.left }} aria-hidden="true">
         <svg width={inline ? 34 : 18} height={h}>
           <g filter="url(#chalk)">
             <path pathLength={1} d={d} />
@@ -64,11 +71,21 @@ export function ChalkNotes({ notes, children }: { notes: ChalkNoteSpec[]; childr
       const lines = [...el.querySelectorAll<HTMLElement>("code .line")];
       if (!block || !lines.length) return;
       setPlaces(
-        notes.map(({ lines: [a, b], inline }) => {
+        notes.flatMap((note, i) => {
+          const {
+            lines: [a, b],
+            inline,
+          } = note;
+          if (a < 1 || b < a || b > lines.length) {
+            console.warn(`ChalkNotes: "${note.label}" points at lines ${a}-${b}, but the code has ${lines.length}`);
+            return [];
+          }
           const first = lines[a - 1].getBoundingClientRect();
           const last = lines[b - 1].getBoundingClientRect();
           const end = lines[a - 1].lastElementChild?.getBoundingClientRect().right ?? first.right;
           return {
+            note,
+            n: i + 1,
             top: first.top - box.top,
             bottom: last.bottom - box.top,
             left: (inline ? end : block.right) - box.left + 8,
@@ -82,16 +99,23 @@ export function ChalkNotes({ notes, children }: { notes: ChalkNoteSpec[]; childr
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     document.fonts?.ready.then(measure);
-    return () => ro.disconnect();
+    // A note pointing from the end of a line has to follow it when the code scrolls sideways.
+    const pre = el.querySelector("pre");
+    pre?.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      ro.disconnect();
+      pre?.removeEventListener("scroll", measure);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(notes)]);
 
   return (
     <div className="chalk-notes" ref={wrap}>
       {children}
-      {places.map((place, i) => (
-        <Note key={notes[i].label} place={place} label={notes[i].label} n={i + 1} inline={notes[i].inline} />
+      {places.map((place) => (
+        <Note key={place.note.label} place={place} label={place.note.label} n={place.n} inline={place.note.inline} />
       ))}
+      {/* The notes for screen readers everywhere, and on screen too when the margin's too narrow for them. */}
       <ol className="chalk-notes-key">
         {notes.map((note, i) => (
           <li key={note.label}>
