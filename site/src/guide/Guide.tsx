@@ -3,6 +3,7 @@
 import { mdxComponents } from "../Reference";
 import { Link } from "../router";
 import { DocsLayout } from "./DocsLayout";
+import { ChalkNotes } from "./ChalkNotes";
 import { Figure } from "./Figure";
 import { guideByPath, guidePages } from "./pages";
 
@@ -42,7 +43,7 @@ export function Guide({ path }: { path: string }) {
 
   return (
     <DocsLayout path={page.path} pager={pager}>
-      <Page components={{ ...mdxComponents, Figure }} />
+      <Page components={{ ...mdxComponents, Figure, ChalkNotes }} />
     </DocsLayout>
   );
 }

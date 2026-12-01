@@ -2,6 +2,17 @@
 
 On page 1 we saw the rules on their own. A real machine has a second part too: the code that does the work when a transition happens.
 
+<ChalkNotes
+  notes={[
+    { lines: [7, 8], label: "what it's called" },
+    { lines: [9, 12], label: "what it can be told" },
+    { lines: [13, 15], label: "why it'd say no" },
+    { lines: [19, 19], label: "a 20s watchdog", inline: true },
+    { lines: [16, 32], label: "where it can go from each state" },
+    { lines: [34, 44], label: "the code behind the names" },
+  ]}
+>
+
 ```ts
 // convex/version.ts
 import { defineMachine } from "@convex-dev/state-machines";
@@ -49,6 +60,8 @@ export const version = defineMachine(
   },
 );
 ```
+
+</ChalkNotes>
 
 The first part is the rules. You can read it (or the diagram) and see every move the app can make without digging into the code.
 

@@ -30,6 +30,10 @@ day (over whiteboard, a light editorial notebook and blueprint).
   generated from the README by `scripts/reference.mjs`: put new detail in the README's
   reference sections (`How to use it` becomes "Setting it up, in full", plus The pieces,
   API, FAQ...) and rerun the script.
+- To explain a code block part by part, wrap it in `<ChalkNotes notes={...}>` (page 3): each part's
+  lines light up and a chalk brace and short note draw in beside it as it scrolls into view. Mike
+  picked this over build-up, highlight-as-you-scroll and a code-linked diagram (1 Dec 2026). Never
+  restyle the code's own lines to do it (that double-spaced them).
 - Figures have no title header and no caption strip, and never scroll on their own (the diagram fits its
   width). A figure's hint is chalked in the right margin in yellow with an arrow whose stem
   starts at the words and points into the figure (`MarginPointer`); under 1340px it falls
