@@ -79,13 +79,6 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         { deleted: number; more: boolean },
         Name
       >;
-      retryTimers: FunctionReference<
-        "mutation",
-        "internal",
-        { event?: string; machine?: string },
-        number,
-        Name
-      >;
       record: FunctionReference<
         "mutation",
         "internal",
@@ -102,6 +95,13 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           }>;
         },
         null,
+        Name
+      >;
+      retryTimers: FunctionReference<
+        "mutation",
+        "internal",
+        { event?: string; machine?: string },
+        number,
         Name
       >;
       timerFailed: FunctionReference<
