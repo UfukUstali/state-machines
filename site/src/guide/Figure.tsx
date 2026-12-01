@@ -56,7 +56,7 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
       return {
         title: "Version statechart (Let's Build It)",
         hint: "Hover or click any state",
-        caption: "Drawn directly from the version machine's rules. Click a state to read its plain-English description, its data fields, and the events it accepts.",
+        caption: "Drawn straight from the version machine. Click a state to see what it holds and where it can go.",
         body: <Drawn key="overview" manifest={version} all={both} />,
         settings: { direction: "horizontal" },
       };
@@ -64,7 +64,7 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
       return {
         title: "Version states",
         hint: "Detailed view",
-        caption: "Each state is a union member in schema.ts carrying only its own fields. No arrows yet, so nothing can move.",
+        caption: "Each state with only its own data. No arrows yet, so nothing can move.",
         body: <Drawn key="states" manifest={statesOnly} all={[statesOnly]} />,
         settings: { detail: "detailed", direction: narrow ? "vertical" : "horizontal" },
       };
@@ -72,7 +72,7 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
       return {
         title: "Version rules",
         hint: "Hover or click a state or arrow",
-        caption: "The rules add the four ways out of building, the guarded TRY_FALLBACK loop, and the 20-second TIMED_OUT watchdog.",
+        caption: "Now with the ways out of building, the fallback loop and the 20 second timer.",
         body: <Drawn key="rules" manifest={version} all={both} open={["building"]} />,
         settings: { direction: "horizontal" },
       };
@@ -80,7 +80,7 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
       return {
         title: "Project statechart",
         hint: "Click a state to inspect its transitions",
-        caption: "A project's BUILD creates a version row, and the version sends BUILD_SUCCEEDED or BUILD_FAILED back when it finishes.",
+        caption: "A project's BUILD creates a version, and the version tells the project when it's done.",
         body: <Drawn key="project" manifest={project} all={both} open={["noApp"]} />,
         settings: { direction: "vertical" },
       };
@@ -88,7 +88,7 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
       return {
         title: "Version transitions from building",
         hint: "Tap an arrow to send it",
-        caption: "Each arrow out of building is an event a caller, server, or timer can send. inspect checks the same rules without writing.",
+        caption: "Each arrow out of building is something you can send. Tap one and see what comes back.",
         steady: true,
         body: (
           <>
@@ -104,7 +104,7 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
     case "mermaid":
       return {
         title: "stateDiagram(version)",
-        caption: "Generated from machines.manifests. Commit it to a README or check it in CI so PRs show the statechart change alongside the code.",
+        caption: "What stateDiagram gives you for the version machine.",
         body: <pre className="doc-figure-code">{stateDiagram(version as never, both as never)}</pre>,
       };
     case "descriptions":
@@ -118,7 +118,7 @@ function sceneFor(kind: FigureKind, narrow: boolean): Scene {
     case "viewer":
       return {
         title: "Admin viewer overview",
-        caption: "One card per table with live state counts. Click through to the rows in any state, and to one row's timers, history, parent, and children.",
+        caption: "A card per table, with live counts in each state.",
         body: (
           <div className="doc-figure-cards">
             {both.map((each) => (

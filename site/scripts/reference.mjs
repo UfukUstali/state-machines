@@ -14,9 +14,11 @@ const links = (text) =>
   text
     .replaceAll("(#using-it-in-an-existing-app)", "(/existing-apps)")
     .replaceAll("(#lint-rules)", "(/testing#lint-rules)")
+    .replace(/\[([^\]]+)\]\(docs\/[^)]+\)/g, "$1")
     .replace(/\[([^\]]+)\]\(src\/eslint\/README\.md\)/g, "the rules' own README")
     .replace(/\[([^\]]+)\]\(examples\/[^)]+\)/g, "$1");
 const pages = {
+  setup: { title: "Setting it up, in full", body: [section("How to use it")] },
   "existing-apps": { title: "Using it in an existing app", body: [section("Using it in an existing app")] },
   pieces: { title: "The pieces", body: [section("The pieces")] },
   api: { title: "API", body: [section("API")] },

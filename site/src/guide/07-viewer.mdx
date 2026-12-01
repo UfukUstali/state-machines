@@ -1,19 +1,15 @@
 # <span className="step-n">7</span> The live viewer
 
-Mermaid diagrams show what your app can do in a repo or PR. `MachinesViewer` lets you see what your app is doing <Mark color="green">right now</Mark>, at the statechart level, inside your own admin page.
+The diagrams show what your app can do. The viewer shows you what it's doing <Mark color="green">right now</Mark>, in your own admin page.
 
-It draws a card per table with live counts on each state. Clicking a state lists the rows currently in it, and clicking a row shows its exact state data, pending timers, full transition history from the component, and links to its parent and child rows.
+You get a card per table with how many rows are in each state. Click a state to see its rows, and click a row to see its data, its timers and everything that's happened to it.
 
 ## Adding it to an admin page
 
-Wrap the catalog's viewer handlers in queries of your own, gated by your app's admin check as `read`:
+Expose the viewer's queries behind your own admin check:
 
 ```ts
 // convex/viewer.ts
-import { viewerArgs } from "@convex-dev/state-machines";
-import { query } from "./_generated/server";
-import { machines } from "./machines";
-
 const viewer = machines.viewer({ read: async (ctx) => await isAdmin(ctx) });
 
 export const overview = query({ args: viewerArgs.overview, handler: viewer.overview });
@@ -22,7 +18,7 @@ export const rows = query({ args: viewerArgs.rows, handler: viewer.rows });
 export const row = query({ args: viewerArgs.row, handler: viewer.row });
 ```
 
-Then mount the React component inside your admin route:
+Then drop the component on the page:
 
 ```tsx
 import { MachinesViewer } from "@convex-dev/state-machines/viewer";
@@ -33,19 +29,10 @@ export function MachinesAdminPage() {
 }
 ```
 
-`MachinesViewer` uses your app's own `ConvexProvider`, so queries run as whoever is signed in and return `null` when `read` denies access.
-
 <Figure kind="viewer" />
 
-## Try it live or dive into the reference
+## Try it
 
-The [Playground](/playground) runs this viewer against a live Convex deployment of Let's Build It with made-up data that resets every hour. Open a project, click `BUILD` on an arrow to trigger a real transition, and watch its version count down its 20-second server watchdog.
+The [Playground](/playground) runs the viewer on a live copy of Let's Build It with made-up data. Open a project, hit `BUILD` and watch the version's 20 second timer count down.
 
-When you are ready to adopt it in a project, the reference pages cover the rest:
-
-- [Using it in an existing app](/existing-apps) for migrating one table at a time
-- [The pieces](/pieces) for a complete overview of guards, effects, links, timers, and history
-- [API](/api) for the full function signatures and return shapes
-- [Patterns](/patterns) for fan-out, webhook dedupe, suspend/restore, and calling actions
-- [FAQ](/faq) for schema migrations, conflicts, costs, and what should stay plain code
-- [Testing and lint rules](/testing) for `convex-test` helpers and `@convex-dev/state-machines/eslint`
+That's the guide. The **Reference** in the sidebar has all the details for when you (or your agent) need them.

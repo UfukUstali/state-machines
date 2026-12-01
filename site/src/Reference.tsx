@@ -8,10 +8,12 @@ import ExistingApps from "./reference/existing-apps.mdx";
 import Faq from "./reference/faq.mdx";
 import Patterns from "./reference/patterns.mdx";
 import Pieces from "./reference/pieces.mdx";
+import Setup from "./reference/setup.mdx";
 import Testing from "./reference/testing.mdx";
 import { Link } from "./router";
 
 export const pages: Record<string, { title: string; Page: MDXContent }> = {
+  "/setup": { title: "Setting it up, in full", Page: Setup },
   "/existing-apps": { title: "Using it in an existing app", Page: ExistingApps },
   "/pieces": { title: "The pieces", Page: Pieces },
   "/api": { title: "API", Page: Api },

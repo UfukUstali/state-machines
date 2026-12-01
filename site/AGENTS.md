@@ -23,6 +23,13 @@ day (over whiteboard, a light editorial notebook and blueprint).
   code and diagram labels stay crisp. The site runs the viewer's dark theme, re-coloured
   in classroom-green chalk, so figures and the playground match. Keep playful touches
   tied to what the page teaches.
+- Guide copy follows Mike's own rewrite of page 1 (1 Dec 2026): short, plain, in his
+  voice ("you (or your agent)"), a simple high-level picture of how the parts fit and the
+  bits a person touches, with small code samples. No terminology dumps, bold-prefixed
+  bullet lists of rules, or edge cases. Those go in the Reference (for agents), which is
+  generated from the README by `scripts/reference.mjs`: put new detail in the README's
+  reference sections (`How to use it` becomes "Setting it up, in full", plus The pieces,
+  API, FAQ...) and rerun the script.
 - Page 5's figure is `PlayBoard.tsx`: the version machine's moves out of building, built
   from the real manifest (events, guard reason, timer, refusal messages), that you can
   poke. Keep it reading the manifest rather than hard-coding the rules.

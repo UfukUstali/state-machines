@@ -1,82 +1,36 @@
 # <span className="step-n">2</span> The states, in your schema
 
-The first guardrail you give an agent is <Mark>the table schema</Mark>. Instead of a `status` field beside a pile of optional columns that can drift out of sync:
+The states live right in your schema. Each state is one member of a union, tagged with `kind`, and it only holds the data that makes sense for that state.
 
 ```ts
-// Instead of this: every field is potentially undefined
-versions: defineTable({
-  projectId: v.id("projects"),
-  number: v.number(),
-  status: v.union(
-    v.literal("building"),
-    v.literal("ready"),
-    v.literal("failed"),
-    v.literal("timedOut"),
-    v.literal("cancelled"),
-  ),
-  model: v.optional(model),
-  builtAt: v.optional(v.number()),
-  error: v.optional(v.string()),
-  refunded: v.optional(v.number()),
-}),
-```
-
-We model the state as a single discriminated union tagged with `kind`, where each member carries only the fields that belong to that state:
-
-```ts
-// Do this: convex/states.ts
-import { v } from "convex/values";
-import { MODELS } from "./lib/letsBuildIt";
-
-const model = v.union(...MODELS.map((name) => v.literal(name)));
-
+// convex/states.ts
 export const versionState = v.union(
   v.object({ kind: v.literal("building"), model }),
   v.object({ kind: v.literal("ready"), model, builtAt: v.number() }),
-  v.object({
-    kind: v.literal("failed"),
-    model,
-    error: v.string(),
-    refunded: v.number(),
-  }),
+  v.object({ kind: v.literal("failed"), model, error: v.string(), refunded: v.number() }),
   v.object({ kind: v.literal("timedOut"), model, refunded: v.number() }),
   v.object({ kind: v.literal("cancelled"), refunded: v.number() }),
 );
 ```
 
-A version can never be stored as `failed` without an `error` and a `refunded` amount, and a `building` version cannot accidentally carry a stale `builtAt` timestamp. Convex checks every write against the union, so broken combinations fail immediately instead of showing up weeks later as a subtle bug.
+So a `failed` version always has its `error`, and a `building` one can't have an old `builtAt` hanging around. Convex checks every write against the schema, so <Mark>a row can't end up in a state that doesn't make sense</Mark>.
 
-Put that union on your table in `convex/schema.ts`, with `machineTimers` beside it for any machine that uses timers:
+Then you put it on your table as `state`:
 
 ```ts
 // convex/schema.ts
-import { defineSchema, defineTable } from "convex/server";
-import { v } from "convex/values";
 import { machineTimers } from "@convex-dev/state-machines";
-import { projectState, versionState } from "./states";
+import { versionState } from "./states";
 
 export default defineSchema({
-  projects: defineTable({
-    accountId: v.id("accounts"),
-    name: v.string(),
-    nextNumber: v.number(),
-    state: projectState,
-  }),
   versions: defineTable({
     projectId: v.id("projects"),
-    number: v.number(),
     state: versionState,
-    stateTimers: machineTimers,
-  }).index("by_project_state", ["projectId", "state.kind", "number"]),
+    stateTimers: machineTimers, // only if a state has a timer
+  }).index("by_project_state", ["projectId", "state.kind"]),
 });
 ```
 
-`state.kind` is an ordinary Convex field, so you index and query it like any other column. `stateTimers` sits on the row beside `state` so pending deadlines live with the document they belong to.
+`state.kind` is just a normal field, so you can index it and query it like anything else.
 
 <Figure kind="states" />
-
-## Field naming
-
-The catalog treats any field named `state`, or `<something>State`, holding a union tagged with `kind` as a state machine field. A table with one machine uses `state`; a table with two independent lifecycles uses names like `paymentState` and `fulfillmentState`, each with its own machine and diagram.
-
-If an existing table already has a `kind`-tagged state union that you want to migrate later, list it in `notMachines` on `defineMachines` until you move it over. See [Using it in an existing app](/existing-apps).

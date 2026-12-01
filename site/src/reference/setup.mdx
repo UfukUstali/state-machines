@@ -1,0 +1,215 @@
+{/* Written by site/scripts/reference.mjs from the README. Edit the README, then run it. */}
+
+# Setting it up, in full
+
+The walkthrough is examples/lets-build-it: Let's Build It, where kids build games by prompting an AI. A **project** goes from no app, to building, to ready, and through editing when the kid changes it. Each build is a **version**, with a 20-second watchdog, fallback models, and a refund if it fails.
+
+### 1. The states, in your schema
+
+```ts
+// convex/states.ts
+export const versionState = v.union(
+  v.object({ kind: v.literal("building"), model }),
+  v.object({ kind: v.literal("ready"), model, builtAt: v.number() }),
+  v.object({ kind: v.literal("failed"), model, error: v.string(), refunded: v.number() }),
+  v.object({ kind: v.literal("timedOut"), model, refunded: v.number() }),
+  v.object({ kind: v.literal("cancelled"), refunded: v.number() }),
+);
+
+// convex/schema.ts
+import { machineTimers } from "@convex-dev/state-machines";
+
+export default defineSchema({
+  projects: defineTable({ accountId: v.id("accounts"), name: v.string(), nextNumber: v.number(), state: projectState }),
+  versions: defineTable({ projectId: v.id("projects"), /* ... */ state: versionState, stateTimers: machineTimers }) // its timers, beside its state
+    .index("by_project_state", ["projectId", "state.kind", "number"]),
+});
+```
+
+### 2. The rules, then the code behind them
+
+The first argument is the rules, as data. The second is the code that the names in the rules point at.
+
+```ts
+// convex/version.ts
+import { defineMachine } from "@convex-dev/state-machines";
+
+export const version = defineMachine(schema, {
+  name: "version",
+  table: "versions",
+  events: {
+    server: { SUCCEEDED: {}, FAILED: { error: v.string() }, TRY_FALLBACK: {} }, // the build pipeline
+    project: { BUILD: {}, CANCEL: {} },                                          // only its project sends these
+  },
+  guards: { hasFallbackModel: "There's no other model left to try." },
+  states: {
+    start: { on: { BUILD: { to: "building", effect: "firstModel" } } }, // how a row is born
+    building: {
+      timers: { TIMED_OUT: { after: BUILD_TIMEOUT_MS } },
+      on: {
+        SUCCEEDED: { to: "ready", effect: "finish", sends: [{ machine: "project", event: "BUILD_SUCCEEDED", onRefused: "ignore" }] },
+        TIMED_OUT: { to: "timedOut", effect: "refundTimeout", sends: [{ machine: "project", event: "BUILD_FAILED", onRefused: "ignore" }] },
+        TRY_FALLBACK: { guard: "hasFallbackModel", effect: "tryNextModel" }, // no `to`: stays building
+        CANCEL: { to: "cancelled", effect: "refundCancel" },
+        // FAILED, like TIMED_OUT
+      },
+    },
+    ready: {}, failed: {}, timedOut: {}, cancelled: {}, // final: nothing more happens
+  },
+}, {
+  guards: { hasFallbackModel: (_ctx, { state }) => nextModel(state.model) !== undefined },
+  effects: {
+    firstModel: async () => ({ kind: "building", model: MODELS[0] }),
+    tryNextModel: async (_ctx, { state }) => ({ ...state, model: nextModel(state.model) ?? state.model }),
+    finish: async (_ctx, { state }) => ({ kind: "ready", model: state.model, builtAt: Date.now() }),
+    // refundTimeout, refundCancel: give the credits back, and return the next state
+  },
+  links: { "project.BUILD_SUCCEEDED": ({ row }) => row.projectId, "project.BUILD_FAILED": ({ row }) => row.projectId },
+});
+```
+
+### 3. Wiring it up
+
+Every machine goes in one catalog, which checks them together when the app loads and makes the app's builders.
+
+```ts
+// convex/machines.ts
+import { defineMachines, deliveryArgs, type Machines } from "@convex-dev/state-machines";
+
+export const machines: Machines<typeof schema> = defineMachines(schema, [project, version], {
+  ...{ mutation, internalMutation, internalQuery }, // Convex's raw builders, from ./_generated/server
+  deliver: internal.machines.deliver,
+  component: components.stateMachines,
+});
+export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver }); // timers and links
+
+// convex/functions.ts: what app code imports instead of ./_generated/server
+export const { mutation, internalMutation, internalQuery } = machines;
+```
+
+### 4. Calling it
+
+```ts
+// convex/projects.ts
+export const send = mutation({
+  args: { projectId: v.id("projects"), event: project.events.owner },
+  returns: project.results.send,
+  handler: async (ctx, { projectId, event }) => await project.send(ctx, projectId, event),
+});
+
+// What the kid can do next, and why not. Reactive, like any query.
+export const nextSteps = query({
+  args: { projectId: v.id("projects") },
+  returns: project.results.inspect,
+  handler: async (ctx, { projectId }) => await project.inspect(ctx, projectId),
+});
+```
+
+### 5. The diagram
+
+`stateDiagram(manifest)` draws one machine as Mermaid, and `linkedDiagram(manifests)` draws every machine and the links between them, from `machines.manifests`. The example's `npm run diagrams` writes them all to docs/diagrams.md, and its check fails if they're out of date. Here's the version:
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  state "building" as building
+  building : model
+  note right of building
+A model is generating this version; it
+has 20 seconds before the watchdog gives
+up.
+  end note
+  state "ready" as ready
+  ready : model, builtAt
+  note right of ready
+The build worked: this version is a
+playable game.
+  end note
+  state "failed" as failed
+  failed : model, error, refunded
+  note right of failed
+The pipeline gave up with an error, and
+the credits came back. Nothing more
+happens.
+  end note
+  state "timedOut" as timedOut
+  timedOut : model, refunded
+  note right of timedOut
+No game arrived within 20 seconds, and
+the credits came back. Nothing more
+happens.
+  end note
+  state "cancelled" as cancelled
+  cancelled : refunded
+  note right of cancelled
+Its project was deleted while it was
+building, and the credits came back.
+  end note
+  [*] --> building : BUILD from project / firstModel
+  building --> ready : SUCCEEDED (server) / finish, sends BUILD_SUCCEEDED to project (ignore)
+  building --> failed : FAILED(error) (server) / refundFailure, sends BUILD_FAILED to project (ignore)
+  building --> timedOut : TIMED_OUT after 20 seconds / refundTimeout, sends BUILD_FAILED to project (ignore)
+  building --> building : TRY_FALLBACK (server) [hasFallbackModel] / tryNextModel
+  building --> cancelled : CANCEL from project / refundCancel
+  ready --> [*]
+  failed --> [*]
+  timedOut --> [*]
+  cancelled --> [*]
+```
+
+### 6. What it all means
+
+The diagram shows what can happen. Descriptions say what it means: a plain sentence on the machine, each state, each transition and each timer, written for someone learning the system rather than reading its code. Without them the meaning lives in code comments, which never reach the diagram. With them, the diagram explains the app's architecture, not just where each row is right now. An agent writes them as it writes the rules, while it knows why each one is there.
+
+```ts
+export const version = defineMachine(schema, {
+  name: "version",
+  table: "versions",
+  description: "One attempt to build a kid's game from their prompt: it tries the models in turn, and ends once, giving the credits back if no game came of it.",
+  // ...
+  states: {
+    start: { on: { BUILD: { to: "building", effect: "firstModel", description: "Its project starts a build; it begins with the first model." } } },
+    building: {
+      description: "A model is generating this version; it has 20 seconds before the watchdog gives up.",
+      timers: { TIMED_OUT: { after: BUILD_TIMEOUT_MS, description: "The watchdog: 20 seconds have passed since the build began, with no finished game." } },
+      on: {
+        SUCCEEDED: { to: "ready", effect: "finish", sends: [/* ... */], description: "The generation pipeline reports a finished game; the project switches to it." },
+        // ...
+      },
+    },
+    ready: { description: "The build worked: this version is a playable game." },
+    // ...
+  },
+}, { /* ... */ });
+```
+
+They're optional, and the manifest carries them, so a page that draws the machines can show them. `stateDiagram` puts each state's beside it as a note, and `explainTransitions(manifest)` writes the transitions out in words, as Markdown for under the diagram. `missingDescriptions(machines.manifests)` lists whatever has none, and each example's `diagrams:check` fails on it, so a new rule arrives with its meaning. Events have none: their objects are payloads, where `description` would be a field. A guard's "why not" and a role's refusal stay as they are, as they answer a caller, not a reader.
+
+### 7. The viewer, in your own admin page
+
+The viewer draws every machine from its rules, with live counts on each state, the rows in a state, and one row's state, history, parent and children. It ships in the package as a React component. Wrap the catalog's `machines.viewer(...)` handlers in queries of your own, with your app's own admin check as `read` (every query answers null when it says no), and leave out `send` for a read-only page:
+
+```ts
+// convex/viewer.ts
+import { viewerArgs } from "@convex-dev/state-machines";
+const viewer = machines.viewer({ read: async (ctx) => await isAdmin(ctx) });
+export const overview = query({ args: viewerArgs.overview, handler: viewer.overview });
+export const counts = query({ args: viewerArgs.counts, handler: viewer.counts });
+export const rows = query({ args: viewerArgs.rows, handler: viewer.rows });
+export const row = query({ args: viewerArgs.row, handler: viewer.row });
+```
+
+```tsx
+// The admin page. React is a peer dependency, like convex.
+import { MachinesViewer } from "@convex-dev/state-machines/viewer";
+import "@convex-dev/state-machines/viewer.css";
+
+<MachinesViewer functions={api.viewer} config={{ settings: { theme: "dark" } }} />
+```
+
+- It uses the app's own `ConvexProvider` (or a `client` you pass), so the queries run as whoever's signed in.
+- It routes by the URL's hash (`#/`, `#/t/<table>`, `#/r/<table>/<id>`), and only the hash: the page that hosts it keeps its path and query, and the app's router never sees the viewer's moves.
+- It sizes to its container, and its styles are all under `.mv`. Set `--mv-top` on it or a parent to the height of the app's own sticky header, so its bar and side panel stop below it.
+- `config.settings.theme` starts it in the app's theme (`"system"`, `"dark"` or `"light"`). The person can still change it in its settings, which are kept in localStorage.
+
+`viewer/` in this repo is its dev app, and `npm run build:viewer` builds it into `dist/viewer`.

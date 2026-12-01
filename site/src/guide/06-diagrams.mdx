@@ -1,59 +1,34 @@
 # <span className="step-n">6</span> Diagrams and descriptions
 
-Once your rules live as plain data in `defineMachine`, you get a high-level view of your application straight from <Mark>the source of truth</Mark>. You can inspect how a lifecycle works at the statechart level without reading through mutation bodies.
-
-## Mermaid diagrams that stay in sync
-
-`machines.manifests` exposes every machine's states, data fields, events, guards, transitions, timers, and descriptions as plain data. `stateDiagram` renders one machine as Mermaid, and `linkedDiagram` renders every machine in the catalog along with the links between them:
+Because the rules are just data, you can draw them. `stateDiagram` turns a machine into a Mermaid diagram:
 
 ```ts
-import { linkedDiagram, stateDiagram } from "@convex-dev/state-machines";
+import { stateDiagram } from "@convex-dev/state-machines";
 
-const versionChart = stateDiagram(versionManifest, machines.manifests);
-const appChart = linkedDiagram(machines.manifests);
+const chart = stateDiagram(versionManifest, machines.manifests);
 ```
 
-In the example apps, a short script writes these diagrams to a Markdown file and CI fails if the file is out of date. Whenever an agent changes a machine in a pull request, the diff includes the updated statechart so you can review the behavioral change at a glance.
+Put that in a script that writes it to a Markdown file in your repo, and fail CI if it's out of date. Then whenever an agent changes a machine, <Mark>the PR shows you the diagram change</Mark>, not just the code.
 
 <Figure kind="mermaid" />
 
-## Plain-English descriptions on every rule
+## Saying what it means
 
-A diagram shows what transitions exist; descriptions explain what they mean. You can attach a plain sentence to the machine, each state, each transition, and each timer. An agent can write them as it writes the rules, while it still has the context for why each rule exists:
+The diagram shows what can happen. Descriptions say why. You can put a plain sentence on the machine, each state, each transition and each timer:
 
 ```ts
-export const version = defineMachine(
-  schema,
-  {
-    name: "version",
-    table: "versions",
-    description:
-      "One attempt to build a kid's game from their prompt: it tries the " +
-      "models in turn, and ends once, giving the credits back if no game came of it.",
-    states: {
-      building: {
-        description:
-          "A model is generating this version; it has 20 seconds before the " +
-          "watchdog gives up.",
-        timers: {
-          TIMED_OUT: {
-            after: BUILD_TIMEOUT_MS,
-            description:
-              "The watchdog: 20 seconds have passed since the build began, " +
-              "with no finished game.",
-          },
-        },
-        // ...
-      },
-      // ...
+building: {
+  description: "A model is generating this version; it has 20 seconds before the watchdog gives up.",
+  timers: {
+    TIMED_OUT: {
+      after: 20_000,
+      description: "20 seconds have passed since the build began, with no finished game.",
     },
   },
-  {
-    /* handlers */
-  },
-);
+  // ...
+},
 ```
 
-Descriptions are optional. `missingDescriptions(machines.manifests)` lists any state, transition, or timer that does not have one yet. Putting that check in CI makes sure every new rule an agent adds arrives with its plain-English explanation.
+They're optional, but it's worth getting your agent to write them as it writes the rules, while it still knows why each one is there. They show up on the diagrams and in the viewer.
 
 <Figure kind="descriptions" />

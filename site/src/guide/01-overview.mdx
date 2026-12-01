@@ -24,19 +24,68 @@ versions: defineTable({
 }),
 ```
 
-With `@convex-dev/state-machines`, those states and transitions are declared explicitly, and the diagram below is drawn straight from the same rules your mutations run:
+With `@convex-dev/state-machines`, it looks more like this:
+
+```ts
+// convex/schema.ts
+versions: defineTable({
+  projectId: v.id("projects"),
+  state: v.union(
+    v.object({ kind: v.literal("building"), model: v.string() }),
+    v.object({ kind: v.literal("ready"), model: v.string(), builtAt: v.number() }),
+    v.object({ kind: v.literal("failed"), error: v.string(), refunded: v.number() }),
+    v.object({ kind: v.literal("timedOut"), refunded: v.number() }),
+    v.object({ kind: v.literal("cancelled"), refunded: v.number() }),
+  ),
+}),
+```
+
+Note how each state that your data can be in is encoded in this discriminated union.
+
+Then you (or your agent) can write a state chart to define <Mark>how you can transition</Mark> between those states like so:
+
+```ts
+// convex/version.ts
+export const version = defineMachine(schema, {
+  name: "version",
+  table: "versions",
+  events: {
+    project: { BUILD: {}, CANCEL: {} },
+    server: { SUCCEEDED: {}, FAILED: { error: v.string() }, TRY_FALLBACK: {} },
+  },
+  states: {
+    start: { on: { BUILD: { to: "building" } } },
+    building: {
+      timers: { TIMED_OUT: { after: 20_000 } },
+      on: {
+        SUCCEEDED: { to: "ready" },
+        FAILED: { to: "failed" },
+        TIMED_OUT: { to: "timedOut" },
+        TRY_FALLBACK: {},
+        CANCEL: { to: "cancelled" },
+      },
+    },
+    ready: {},
+    failed: {},
+    timedOut: {},
+    cancelled: {},
+  },
+});
+```
+
+And once you have those two pieces you can now get a nice diagram like this that is always kept up to date as it directly reflects your states and state machine transitions:
 
 <Figure kind="overview" />
 
 ## What this guide walks through
 
-Over the next six pages, we build the **version** and **project** lifecycles from Let's Build It, an app where kids build games by prompting an AI. Each build creates a version with fallback models, a 20-second watchdog timer, and an automatic credit refund if no game comes back.
+Over the next six pages, we will walk through the steps to get a better picture of how the various parts work together and some of the options you can use.
 
-The component runs inside your own Convex mutations, keeps state and timers directly on your tables, and stores transition history in a Convex component.
+If you want to follow along though, the first thing you need is to install the `@convex-dev/state-machines` component:
 
 ## Installing the component
 
-The library is an early preview and is not on npm yet. Once published, it installs like any Convex component:
+The library is an early preview and isn't on npm yet. Once it is, you install it like any Convex component:
 
 ```bash
 npm install @convex-dev/state-machines
