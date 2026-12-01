@@ -6,13 +6,19 @@ day (over whiteboard, a light editorial notebook and blueprint).
 
 - Keep the traditional two-column docs layout (`Guide` 1..7 + `Reference` in the left
   sidebar, focused single page on the right, Previous/Next links at the bottom).
-- The look is a warm slate chalkboard (`src/site.css`, `src/Chalk.tsx`, `src/chalk/*.svg`):
-  chalk-scribble number badges with dark numerals, a wooden rail and chalk tray, chalk
+- The look is a classic classroom green chalkboard (`src/site.css`, `src/Chalk.tsx`,
+  `src/chalk/*.{svg,jpg}`), picked on 1 Dec 2026 over lecture-hall black slate and a
+  studio board with pinned cream paper sheets: rich hunter-green slate with felt-eraser
+  chalk clouds inside a beveled oak wood frame on a dark studio wall, hand-printed
+  `Shantell Sans` chalk headings, chalk-scribble number badges with dark numerals, an
+  oak chalk tray bottom rail, rough `<ChalkFrame>` outlines on code and figures, chalk
   underlines (`<Mark>`), margin notes (`<Note>`), pink crosses on refusal lists
   (`<Refusals>`), copy buttons on code, and a chalk Shiki theme (`chalk-theme.json`).
-  Drawn strokes go through the `#chalk` filters; prose, code and diagram labels stay crisp.
-  The site runs the viewer's dark theme, re-coloured in chalk, so figures and the
-  playground match. Keep playful touches tied to what the page teaches.
+  Keep the top bar clean (no "Early preview, not released yet" text), no "you're here"
+  sidebar label, and no faint corner doodle watermarks. Drawn strokes go through the
+  `#chalk` / `#chalk-line` / `#chalk-box` filters; prose, code and diagram labels stay
+  crisp. The site runs the viewer's dark theme, re-coloured in classroom-green chalk, so
+  figures and the playground match. Keep playful touches tied to what the page teaches.
 - Page 5's figure is `PlayBoard.tsx`: the version machine's moves out of building, built
   from the real manifest (events, guard reason, timer, refusal messages), that you can
   poke. Keep it reading the manifest rather than hard-coding the rules.

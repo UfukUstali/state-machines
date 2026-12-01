@@ -6,6 +6,7 @@ import { Mini } from "@viewer/Mini";
 import { WithSettings, type Settings } from "@viewer/settings";
 import type { Manifest } from "@viewer/types";
 import { useEffect, useState, type ReactNode } from "react";
+import { ChalkFrame } from "../Chalk";
 import { machine } from "../data";
 import { Link } from "../router";
 import { PlayBoard } from "./PlayBoard";
@@ -141,7 +142,8 @@ export function Figure({ kind }: { kind: FigureKind }) {
   const narrow = useNarrow();
   const { title, hint, caption, body, settings, steady } = sceneFor(kind, narrow);
   return (
-    <figure className="doc-figure mv-panel">
+    <figure className="doc-figure mv-panel chalk-boxed">
+      <ChalkFrame />
       <div className="doc-figure-head">
         <strong>{title}</strong>
         {hint && <span className="doc-figure-hint">{hint}</span>}

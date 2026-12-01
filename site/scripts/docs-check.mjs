@@ -53,11 +53,15 @@ try {
   await page.goto(base);
   await page.getByRole("heading", { level: 1 }).waitFor();
 
-  // Chalkboard slate even under light OS + light localStorage.
-  const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  assert.equal(bg, "rgb(39, 49, 46)", `expected slate body background, got ${bg}`);
+  // Classic classroom green chalkboard stays locked even under light OS + light localStorage.
+  const boardBg = await page.locator(".board-surface").evaluate((el) => getComputedStyle(el).backgroundColor);
+  assert.equal(boardBg, "rgb(31, 68, 52)", `expected classroom green board background, got ${boardBg}`);
   const rootTheme = await page.locator(".mv").first().getAttribute("data-theme");
   assert.equal(rootTheme, "dark");
+
+  // Clutter items Mike removed stay gone.
+  assert.equal(await page.locator(".site-early, .nav-here, .chalk-ghosts").count(), 0);
+  assert.equal(await page.getByText("Early preview, not released yet").count(), 0);
 
   // Step through all 7 guide pages via the Next pager button.
   for (let i = 0; i < GUIDE_PAGES.length; i++) {

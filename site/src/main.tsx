@@ -1,7 +1,7 @@
 import { WithSettings } from "@viewer/settings";
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { ChalkDefs, Ghosts, Tray } from "./Chalk";
+import { ChalkDefs, Tray } from "./Chalk";
 import { Guide } from "./guide/Guide";
 import { guideByPath } from "./guide/pages";
 import { Playground } from "./Playground";
@@ -28,7 +28,6 @@ function Header({ path }: { path: string }) {
           Reference
         </Link>
       </nav>
-      <span className="site-early">Early preview, not released yet</span>
     </header>
   );
 }
@@ -55,14 +54,25 @@ function App() {
     }
   }, [path]);
 
+  const isPlayground = path === "/playground";
   return (
     <WithSettings defaults={{ theme: "dark" }} persist={false}>
-      <div className="site">
+      <div className={`site ${isPlayground ? "site-playground" : "site-board"}`}>
         <ChalkDefs />
-        {path !== "/playground" && <Ghosts />}
-        <Header path={path} />
-        {path === "/playground" ? <Playground /> : path in pages ? <Reference path={path} /> : <Guide path={path} />}
-        {path !== "/playground" && <Tray />}
+        {isPlayground ? (
+          <div className="board-surface board-surface-full">
+            <Header path={path} />
+            <Playground />
+          </div>
+        ) : (
+          <div className="board-shell">
+            <div className="board-surface">
+              <Header path={path} />
+              {path in pages ? <Reference path={path} /> : <Guide path={path} />}
+            </div>
+            <Tray />
+          </div>
+        )}
       </div>
     </WithSettings>
   );

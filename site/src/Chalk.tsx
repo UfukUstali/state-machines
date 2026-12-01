@@ -1,6 +1,6 @@
 // The chalkboard's hand-drawn pieces: the SVG chalk filters every drawn stroke
-// uses, chalk underlines and margin notes for the prose, code blocks with a copy
-// button, faint rubbed-out doodles behind the page, and the chalk tray footer.
+// uses, rough chalk frames around code and figures, chalk underlines and margin
+// notes for the prose, code blocks with a copy button, and the oak chalk tray.
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -19,7 +19,7 @@ function useDrawn<T extends Element>() {
   return [ref, drawn] as const;
 }
 
-/** The filters, once per page. `chalk` roughens and grains a group of strokes; `chalk-line` does one thin line. */
+/** The filters, once per page. `chalk` roughens a group of strokes; `chalk-line` grains one thin line; `chalk-box` frames code and figures. */
 export function ChalkDefs() {
   const grain = (seed: number, base: number, alpha: string) => (
     <>
@@ -39,9 +39,23 @@ export function ChalkDefs() {
         {grain(5, 1.1, "0 0 0 -1.7 1.55")}
         <feComposite in="SourceGraphic" in2="mask" operator="in" />
       </filter>
-      <filter id="chalk-ghost" x="-10%" y="-10%" width="120%" height="120%">
-        <feGaussianBlur stdDeviation="2.2" />
+      <filter id="chalk-box" x="-4%" y="-6%" width="108%" height="112%">
+        <feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves={2} seed={11} result="warp" />
+        <feDisplacementMap in="SourceGraphic" in2="warp" scale="1.5" result="wobbly" />
+        {grain(5, 1.05, "0 0 0 -1.6 1.5")}
+        <feComposite in="wobbly" in2="mask" operator="in" />
       </filter>
+    </svg>
+  );
+}
+
+/** A rough hand-drawn chalk rectangle overlay for code blocks and figures. */
+export function ChalkFrame() {
+  return (
+    <svg className="chalk-frame" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+      <g filter="url(#chalk-box)">
+        <path d="M1.2 1.8 Q 50 0.7 98.8 1.6 L 99.1 98.4 Q 48 99.3 1.1 98.2 Z" vectorEffect="non-scaling-stroke" />
+      </g>
     </svg>
   );
 }
@@ -117,7 +131,8 @@ export function Pre(props: ComponentProps<"pre">) {
   };
   const label = { idle: "copy", busy: "copying…", ok: "copied ✓", failed: "couldn't copy" }[copy];
   return (
-    <div className="code-block">
+    <div className="code-block chalk-boxed">
+      <ChalkFrame />
       <pre ref={ref} {...props} />
       <button type="button" className={`code-copy ${copy}`} onClick={run} disabled={copy !== "idle"} aria-live="polite">
         {label}
@@ -144,35 +159,7 @@ function copyBySelection(el: HTMLElement) {
   return done;
 }
 
-/** Rubbed-out doodles from earlier lessons, very faint, at the page's edges. */
-export function Ghosts() {
-  return (
-    <div className="chalk-ghosts" aria-hidden="true">
-      <svg style={{ right: "3%", top: 880 }} width="220" height="180" viewBox="0 0 220 180">
-        <g filter="url(#chalk-ghost)">
-          <path d="M20 40 C 60 20, 120 20, 190 50" />
-          <path d="M30 100 L 70 70 L 110 110 L 150 60 L 200 100" />
-          <circle cx="60" cy="150" r="20" />
-        </g>
-      </svg>
-      <svg style={{ left: "3%", top: 1900 }} width="230" height="200" viewBox="0 0 230 200">
-        <g filter="url(#chalk-ghost)">
-          <rect x="20" y="30" width="90" height="44" rx="10" />
-          <rect x="120" y="130" width="90" height="44" rx="10" />
-          <path d="M70 76 C 80 120, 110 140, 118 150" />
-        </g>
-      </svg>
-      <svg style={{ right: "2%", top: 2500 }} width="200" height="200" viewBox="0 0 200 200">
-        <g filter="url(#chalk-ghost)">
-          <path d="M20 160 C 70 60, 140 40, 180 30" />
-          <path d="M40 40 C 90 100, 120 110, 170 170" />
-        </g>
-      </svg>
-    </div>
-  );
-}
-
-/** The wooden ledge at the bottom of the board, with chalk and an eraser on it. */
+/** The oak chalk ledge finishing the bottom of the chalkboard frame. */
 export function Tray() {
   return (
     <footer className="chalk-tray">
@@ -185,7 +172,6 @@ export function Tray() {
           <span className="tray-eraser" />
         </div>
       </div>
-      <p className="tray-foot">@convex-dev/state-machines · early preview</p>
     </footer>
   );
 }

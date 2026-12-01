@@ -1,10 +1,10 @@
 {
   "name": "chalk",
   "type": "dark",
-  "colors": { "editor.background": "#1a2120", "editor.foreground": "#e0ddd3" },
+  "colors": { "editor.background": "#12291f", "editor.foreground": "#ece9df" },
   "tokenColors": [
-    { "settings": { "foreground": "#e0ddd3" } },
-    { "scope": ["comment", "punctuation.definition.comment"], "settings": { "foreground": "#808b83", "fontStyle": "italic" } },
+    { "settings": { "foreground": "#ece9df" } },
+    { "scope": ["comment", "punctuation.definition.comment"], "settings": { "foreground": "#95ae9f", "fontStyle": "italic" } },
     { "scope": ["keyword", "storage", "storage.type", "storage.modifier", "keyword.control", "keyword.operator.new", "keyword.operator.expression", "variable.language"], "settings": { "foreground": "#f3a5b7" } },
     { "scope": ["string", "string.quoted", "string.template", "punctuation.definition.string"], "settings": { "foreground": "#b4e09e" } },
     { "scope": ["entity.name.function", "support.function", "meta.function-call entity.name.function", "variable.function"], "settings": { "foreground": "#9fd2ec" } },
