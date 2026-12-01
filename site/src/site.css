@@ -363,7 +363,6 @@ body {
 .site .chalk-pointer span { padding-top: 14px; max-width: 140px; }
 .site .chalk-pointer path { fill: none; stroke: var(--c-yellow); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 0.7s ease; }
 .site .chalk-pointer.in path { stroke-dashoffset: 0; }
-.site .doc-figure-head .doc-figure-hint { display: none; }
 /* A soft wiped-dark patch behind the sidebar, with no hard edges. */
 .site .docs-side { isolation: isolate; }
 .site .docs-side::before {
@@ -450,19 +449,10 @@ body {
   border: none !important;
   box-shadow: none !important;
 }
-.site .doc-figure-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 18px;
-  border-bottom: 1.5px dashed var(--c-line);
-  font-size: 14.5px;
-  color: var(--c-chalk);
-}
-.site .doc-figure-hint { font: 600 19px var(--c-hand); color: var(--c-yellow); white-space: nowrap; }
 .site .doc-figure .mv { background: none; display: flex; flex-direction: column; min-height: 0; }
 /* The diagram shrinks to fit its width, so the box never needs scroll bars of its own. */
+/* The recentre button sits the same distance in from the figure's top and right edges. */
+.site .doc-figure .mv-recentre { top: 12px; right: 12px; }
 .site .doc-figure-body { position: relative; min-height: 0; height: auto; overflow: clip; }
 .site .doc-figure :is(.mv-edges, .mv-state-box, .mv-state-inner, .mv-start) { filter: url(#chalk); }
 .site .doc-figure .mv-edge-line, .site .doc-figure .mv-edge-head { stroke-width: 2; }
@@ -619,8 +609,10 @@ body {
 
 /* Responsive adjustments */
 @media (max-width: 1340px) {
-  .site .chalk-pointer { display: none; }
-  .site .doc-figure-head .doc-figure-hint { display: inline; }
+  /* No right margin: the hint sits just above the figure's top right corner, without its arrow. */
+  .site .chalk-pointer { left: auto; right: 2px; top: -32px; width: auto; font-size: 20px; transform: rotate(-1.5deg); }
+  .site .chalk-pointer svg { display: none; }
+  .site .chalk-pointer span { padding-top: 0; max-width: none; }
   .site .docs-shell { gap: 56px; }
   .site .chalk-note { position: static; width: auto; margin: -4px 0 18px; transform: rotate(-1deg); }
   .site .chalk-note svg { display: none; }
@@ -654,8 +646,7 @@ body {
   .site .prose h1 { font-size: 27px; gap: 14px; }
   .site .prose h1 .step-n { width: 42px; height: 42px; font-size: 20px; }
   .site .prose h2 { font-size: 21px; }
-  .site .doc-figure-head { flex-direction: column; gap: 2px; }
-  .site .doc-figure-cards { grid-template-columns: minmax(0, 1fr); }
+    .site .doc-figure-cards { grid-template-columns: minmax(0, 1fr); }
   .site .board-foot { align-items: flex-start; }
   .site .code-block pre { padding-top: 38px; padding-right: 16px; }
   .site .page-pager { grid-template-columns: minmax(0, 1fr); }

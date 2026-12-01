@@ -132,13 +132,9 @@ export function Figure({ kind }: { kind: FigureKind }) {
   const narrow = useNarrow();
   const { title, hint, body, settings, steady } = sceneFor(kind, narrow);
   return (
-    <figure className="doc-figure mv-panel chalk-boxed">
+    <figure className="doc-figure mv-panel chalk-boxed" aria-label={title}>
       <ChalkFrame />
       {hint && <MarginPointer>{hint}</MarginPointer>}
-      <div className="doc-figure-head">
-        <strong>{title}</strong>
-        {hint && <span className="doc-figure-hint">{hint}</span>}
-      </div>
       <WithSettings key={steady ? kind : `${kind}-${narrow ? "narrow" : "wide"}`} defaults={{ theme: "dark", direction: "horizontal", ...settings }} persist={false}>
         <div className="doc-figure-body">{body}</div>
       </WithSettings>
