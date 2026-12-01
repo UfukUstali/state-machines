@@ -137,7 +137,7 @@ body {
   background-size: 100% 100%, 1024px 1024px;
 }
 
-/* Top bar: @convex-dev/state-machines package name on the left, short nav right-aligned */
+/* Top bar: Convex logo + State Machines on the left, short nav right-aligned */
 .site-head {
   position: sticky;
   top: 0;
@@ -157,15 +157,16 @@ body {
   box-shadow: 0 2px 0 #4d3017, 0 7px 0 #8b5e34, 0 9px 0 #3a2310, 0 12px 20px rgba(0, 0, 0, 0.38);
 }
 .site-name {
-  display: inline-block;
-  font: 500 14.5px var(--mono);
-  letter-spacing: -0.015em;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font: 700 17.5px var(--c-display);
+  letter-spacing: -0.01em;
   color: var(--c-chalk) !important;
   text-decoration: none;
   white-space: nowrap;
 }
-.site-name .pkg-scope { color: var(--c-muted); }
-.site-name .pkg-name { color: var(--c-chalk); font-weight: 600; }
+.site-name .brand-convex { flex: none; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)); }
 .site-head nav { display: flex; gap: 24px; }
 .site-head nav a, .site .ref-nav a, .site .docs-steps .nav-label {
   background: url("./chalk/underline.svg") left bottom / 0% 6px no-repeat;
@@ -618,7 +619,8 @@ body {
   .site .chalk-tray { margin: 0 -6px; }
   .site .tray-ledge { border-radius: 0; }
   .site-head { gap: 14px; padding: 0 16px; }
-  .site-name { font-size: 13.5px; }
+  .site-name { font-size: 15px; gap: 8px; }
+  .site-name .brand-convex { width: 19px; height: 19px; }
   .site-head nav { gap: 14px; }
   .site-head nav a { font-size: 13.5px; }
   .site .prose h1 { font-size: 27px; gap: 14px; }
@@ -636,17 +638,14 @@ body {
   .site .dust { left: 24%; width: 90px; }
   .site .tray-eraser { right: 8%; width: 74px; height: 22px; }
 }
-@media (max-width: 540px) {
-  .site-head { flex-wrap: wrap; height: auto; row-gap: 4px; padding: 8px 16px 9px; }
-  .site-head nav { width: 100%; gap: 16px; }
-  .site .playground { --mv-top: 76px; }
-}
 @media (max-width: 440px) {
   .site .board-shell { padding: 8px 0 0; }
   .site .board-shell::before, .site .board-shell::after { display: none; }
   .site .chalk-tray { margin: 0; }
   .site .docs-shell { padding: 20px 14px 36px; }
-  .site-head { padding: 8px 14px 9px; }
+  .site-head { flex-wrap: wrap; height: auto; row-gap: 4px; padding: 8px 14px 9px; }
+  .site-head nav { width: 100%; gap: 16px; }
+  .site .playground { --mv-top: 76px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .site .chalk-mark path, .site .chalk-note path { transition: none; stroke-dashoffset: 0; }
