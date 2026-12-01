@@ -101,7 +101,7 @@ body {
 .site .board-shell::before { left: 0; box-shadow: inset 2px 0 1px rgba(255, 232, 198, 0.25), inset -2px 0 3px rgba(28, 15, 5, 0.45); }
 .site .board-shell::after { right: 0; box-shadow: inset -2px 0 1px rgba(28, 15, 5, 0.5), inset 2px 0 2px rgba(255, 232, 198, 0.2); }
 
-/* Hunter-green chalkboard slate with damp-wiped reading lane (the deep emerald wash runs under the sidebar and the prose; dusty at the right edge) */
+/* Hunter-green chalkboard slate with damp-wiped reading lane (dusty around the margins, deep emerald behind prose) */
 .site .board-surface {
   position: relative;
   border-radius: 2px 2px 0 0;
@@ -109,12 +109,13 @@ body {
   background-image:
     linear-gradient(
       90deg,
-      rgba(6, 18, 13, 0.56) 0%,
-      rgba(11, 29, 21, 0.58) 24%,
-      rgba(11, 29, 21, 0.64) 54%,
-      rgba(11, 29, 21, 0.54) 80%,
-      rgba(11, 29, 21, 0.14) 94%,
-      rgba(0, 0, 0, 0.22) 100%
+      rgba(0, 0, 0, 0.16) 0%,
+      rgba(11, 29, 21, 0.10) 14%,
+      rgba(11, 29, 21, 0.62) 28%,
+      rgba(11, 29, 21, 0.66) 56%,
+      rgba(11, 29, 21, 0.56) 79%,
+      rgba(11, 29, 21, 0.12) 93%,
+      rgba(0, 0, 0, 0.20) 100%
     ),
     radial-gradient(120% 90% at 50% 40%, rgba(255, 255, 245, 0.02), rgba(0, 0, 0, 0.24)),
     url("./chalk/green-board.jpg");
@@ -185,7 +186,6 @@ body {
   padding: 46px 32px 56px;
 }
 .site .docs-side { position: sticky; top: 92px; align-self: start; }
-.site .docs-side a, .site .docs-nav-heading { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); }
 .site .docs-main { min-width: 0; }
 
 /* Sidebar navigation: numbers stay visible at every viewport width */
