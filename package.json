@@ -89,6 +89,7 @@
     }
   },
   "dependencies": {
+    "@convex-dev/batch-worker": "^0.3.7",
     "convex-helpers": "0.1.128"
   },
   "devDependencies": {

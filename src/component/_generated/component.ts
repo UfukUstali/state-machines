@@ -24,6 +24,21 @@ import type { FunctionReference } from "convex/server";
 export type ComponentApi<Name extends string | undefined = string | undefined> =
   {
     lib: {
+      failingTimers: FunctionReference<
+        "query",
+        "internal",
+        {},
+        Array<{
+          attempts: number;
+          dueAt: number;
+          error: string;
+          event: string;
+          machine: string;
+          retryAt: number;
+          subject: string;
+        }>,
+        Name
+      >;
       list: FunctionReference<
         "query",
         "internal",
@@ -64,6 +79,13 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         { deleted: number; more: boolean },
         Name
       >;
+      retryTimers: FunctionReference<
+        "mutation",
+        "internal",
+        { event?: string; machine?: string },
+        number,
+        Name
+      >;
       record: FunctionReference<
         "mutation",
         "internal",
@@ -79,6 +101,26 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
             to: string;
           }>;
         },
+        null,
+        Name
+      >;
+      timerFailed: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          dueAt: number;
+          error: string;
+          event: string;
+          machine: string;
+          subject: string;
+        },
+        null,
+        Name
+      >;
+      timerResolved: FunctionReference<
+        "mutation",
+        "internal",
+        { event: string; machine: string; subject: string },
         null,
         Name
       >;

@@ -2,9 +2,16 @@ import { paginationOptsValidator, paginationResultValidator } from "convex/serve
 import { v } from "convex/values";
 import { paginator } from "convex-helpers/server/pagination";
 import { mutation, query } from "./_generated/server.js";
-import schema, { entry, fact } from "./schema.js";
+import schema, { entry, fact, failure } from "./schema.js";
 
 const PRUNE_BATCH = 500;
+// More than the loop lets fail on one timer before it stops scanning it, across a few timers.
+const FAILURES_READ = 1_000;
+const MINUTE = 60_000;
+// 1, 5, 25 minutes, about 2 hours, then every 6 hours: a fix deployed meanwhile heals the row at its next try.
+const backoff = (attempts: number) => Math.min(MINUTE * 5 ** (attempts - 1), 360 * MINUTE);
+const failureKey = { machine: v.string(), subject: v.string(), event: v.string() };
+const failureRow = v.object({ machine: v.string(), subject: v.string(), event: v.string(), dueAt: v.number(), error: v.string(), attempts: v.number(), retryAt: v.number() });
 
 export const record = mutation({
   args: { facts: v.array(v.object(fact)) },
@@ -40,5 +47,62 @@ export const prune = mutation({
       .take(PRUNE_BATCH);
     for (const row of rows) await ctx.db.delete("history", row._id);
     return { deleted: rows.length, more: rows.length === PRUNE_BATCH };
+  },
+});
+
+/** A timer's delivery threw: the first time, or once more. Its next try is after the backoff. */
+export const timerFailed = mutation({
+  args: { machine: failure.machine, subject: failure.subject, event: failure.event, dueAt: failure.dueAt, error: failure.error },
+  returns: v.null(),
+  handler: async (ctx, { machine, subject, event, dueAt, error }) => {
+    const known = await ctx.db
+      .query("failures")
+      .withIndex("by_subject", (q) => q.eq("machine", machine).eq("subject", subject).eq("event", event))
+      .unique();
+    const attempts = (known?.attempts ?? 0) + 1;
+    const row = { machine, subject, event, dueAt, error, attempts, retryAt: Date.now() + backoff(attempts) };
+    if (known) await ctx.db.replace("failures", known._id, row);
+    else await ctx.db.insert("failures", row);
+    return null;
+  },
+});
+
+/** A timer that failed got through, or its row moved on. */
+export const timerResolved = mutation({
+  args: failureKey,
+  returns: v.null(),
+  handler: async (ctx, { machine, subject, event }) => {
+    const known = await ctx.db
+      .query("failures")
+      .withIndex("by_subject", (q) => q.eq("machine", machine).eq("subject", subject).eq("event", event))
+      .unique();
+    if (known) await ctx.db.delete("failures", known._id);
+    return null;
+  },
+});
+
+/** Every timer failing now, up to 1,000: what the loop skips, and an operator's list. */
+export const failingTimers = query({
+  args: {},
+  returns: v.array(failureRow),
+  handler: async (ctx) =>
+    (await ctx.db.query("failures").take(FAILURES_READ)).map(({ machine, subject, event, dueAt, error, attempts, retryAt }) => ({ machine, subject, event, dueAt, error, attempts, retryAt })),
+});
+
+/** Forgets the failures of a machine's timer (or all of a machine's, or every one), so the loop tries those rows at once. Returns how many. */
+export const retryTimers = mutation({
+  args: { machine: v.optional(v.string()), event: v.optional(v.string()) },
+  returns: v.number(),
+  handler: async (ctx, { machine, event }) => {
+    const rows =
+      machine === undefined
+        ? await ctx.db.query("failures").take(FAILURES_READ)
+        : await ctx.db
+            .query("failures")
+            .withIndex("by_event", (q) => (event === undefined ? q.eq("machine", machine) : q.eq("machine", machine).eq("event", event)))
+            .take(FAILURES_READ);
+    const matching = rows.filter((row) => event === undefined || row.event === event);
+    for (const row of matching) await ctx.db.delete("failures", row._id);
+    return matching.length;
   },
 });

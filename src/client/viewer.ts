@@ -91,6 +91,8 @@ export type ViewerRun = {
   table: string;
   field: string;
   timers?: string;
+  /** The row's pending timers, when they are deadlines in its state rather than a timer field. */
+  pending?(doc: Loose): { event: string; dueAt: number }[];
   manifest: Manifest;
   events: Record<string, Record<string, Record<string, AnyValidator>>>;
   survey(ctx: ReadCtx, id: string, options?: SurveyOptions): Promise<Survey | null>;
@@ -234,7 +236,7 @@ export function makeViewer<DM extends GenericDataModel>({ tables, owned, runs, r
       const state = doc[run.field] as Loose | undefined;
       const kind = String(state?.kind);
       const name = stateName(state);
-      const timers = ((run.timers && (doc[run.timers] as { event: string; dueAt: number }[])) || []).map(({ event, dueAt }) => ({ event, dueAt }));
+      const timers = run.pending ? run.pending(doc) : ((run.timers && (doc[run.timers] as { event: string; dueAt: number }[])) || []).map(({ event, dueAt }) => ({ event, dueAt }));
       const at = await since(ctx, run, doc._id as string, kind);
       states[run.name] = { kind, timers, ...(at === undefined ? {} : { since: at }), ...(name === undefined ? {} : { name: name.length > TEXT ? `${name.slice(0, TEXT)}…` : name }) };
     }

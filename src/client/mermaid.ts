@@ -37,7 +37,8 @@ function guardText(item: Transition) {
 }
 
 const timerOf = (machine: Manifest, item: Transition) => machine.states.find((state) => state.kind === item.from)?.timers.find((candidate) => candidate.event === item.event);
-const when = (timer: Manifest["states"][number]["timers"][number]) => (timer.at ? `at ${timer.at}` : `after ${duration(timer.after!)}`);
+// A deadline the library fills from `after` reads as its duration, as one with no field does.
+const when = (timer: Manifest["states"][number]["timers"][number]) => (timer.after !== undefined ? `after ${duration(timer.after)}` : `at ${timer.at}`);
 
 // Who sends it: a role or the server, with the payload's fields (`EDIT(prompt) (owner)`), a machine's link, or a timer.
 function eventText(machine: Manifest, item: Transition) {

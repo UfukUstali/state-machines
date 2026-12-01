@@ -1,0 +1,87 @@
+import { componentsGeneric, internalMutationGeneric, internalQueryGeneric, makeFunctionReference, mutationGeneric } from "convex/server";
+import { v } from "convex/values";
+import type { ComponentApi as BatchWorkerApi } from "@convex-dev/batch-worker/_generated/component.js";
+import type { ComponentApi } from "../../component/_generated/component.js";
+import { defineMachine, defineMachines, deliveryArgs, timerRunArgs, timerRunReturns, timerWorkArgs, timerWorkReturns } from "../machine.js";
+import { order } from "./order.fixture.js";
+import schema from "./schema.fixture.js";
+
+// A coffee shop's machines (its order is in order.fixture.ts), whose timers
+// are deadlines in their states, delivered by one Batch Worker loop. Two dots
+// in the name, so none of this deploys.
+
+// The app's components, as an app's generated api would have them.
+const components = componentsGeneric() as unknown as { stateMachines: ComponentApi; batchWorker: BatchWorkerApi };
+
+export const CHECK_EVERY_MS = 30_000;
+
+// A grinder checks itself every 30 seconds while it's on: a timer whose step stays put, so it repeats.
+export const grinder = defineMachine(
+  schema,
+  {
+    name: "grinder",
+    table: "grinders",
+    description: "The shop's grinder, which checks its burrs while it's on.",
+    callers: { staff: "Only staff can do that." },
+    events: { staff: { SWITCH_ON: {}, SWITCH_OFF: {} } },
+    states: {
+      start: { on: { SWITCH_ON: { to: "on", effect: "switchOn", description: "Someone switches it on." } } },
+      on: {
+        description: "Grinding, and checking itself.",
+        timers: { CHECK: { at: "checkBy", after: CHECK_EVERY_MS, description: "Every 30 seconds." } },
+        on: { CHECK: { effect: "check", description: "It checks its burrs, and stays on." }, SWITCH_OFF: { to: "off", description: "Someone switches it off." } },
+      },
+      off: { description: "Switched off." },
+    },
+  },
+  {
+    callers: { staff: () => true },
+    effects: { switchOn: async () => ({ kind: "on", checks: 0 }), check: async (_ctx, { state }) => ({ ...state, checks: state.checks + 1 }) },
+  },
+);
+
+export const COUNT_EVERY_MS = 3_600_000;
+
+// A till counts its cash at `countBy`, which its effect owns: the jammed till's count forgets to set the next one.
+export const till = defineMachine(
+  schema,
+  {
+    name: "till",
+    table: "tills",
+    description: "A till, which counts its cash every hour while it's open.",
+    callers: { staff: "Only staff can do that." },
+    events: { staff: { OPEN: { countBy: v.number() }, CLOSE: {} } },
+    states: {
+      start: { on: { OPEN: { to: "open", effect: "open", description: "Someone opens the till, and says when to count it." } } },
+      open: {
+        description: "Taking money.",
+        timers: { COUNT: { at: "countBy", description: "Its next count is due." } },
+        on: { COUNT: { effect: "count", description: "It counts the cash, and sets its next count." }, CLOSE: { to: "closed", description: "The shop closes." } },
+      },
+      closed: { description: "Closed for the day." },
+    },
+  },
+  {
+    callers: { staff: () => true },
+    effects: {
+      open: async (_ctx, { event }) => ({ kind: "open", counts: 0, countBy: event.countBy }),
+      count: async (_ctx, { row, state }) => ({ ...state, counts: state.counts + 1, countBy: row.name === "jammed" ? state.countBy : Date.now() + COUNT_EVERY_MS }),
+    },
+  },
+);
+
+// The shop's catalog, as an app's is made, with its timers delivered from deadlines.
+const ref = (name: string) => makeFunctionReference(`coffee/machines.fixture:${name}`) as never;
+export const machines = defineMachines(schema, [order, grinder, till], {
+  mutation: mutationGeneric,
+  internalMutation: internalMutationGeneric,
+  internalQuery: internalQueryGeneric,
+  deliver: ref("deliver"),
+  component: components.stateMachines,
+  timers: { worker: components.batchWorker, work: ref("timerWork"), run: ref("timerRun") },
+});
+export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver });
+export const timerWork = machines.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: machines.timerWork });
+export const timerRun = machines.internalMutation({ args: timerRunArgs, returns: timerRunReturns, handler: machines.timerRun });
+export const failingTimers = machines.internalQuery({ args: {}, handler: machines.failingTimers });
+export const retryTimers = machines.internalMutation({ args: { machine: v.optional(v.string()), event: v.optional(v.string()) }, handler: machines.retryTimers });
