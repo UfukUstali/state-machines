@@ -660,8 +660,7 @@ body {
   .site .playground { --mv-top: 76px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .site .chalk-mark path, .site .chalk-note path, .site .doc-figure, .site .chalk-pointer,
-  .site .chalk-lines, .site .chalk-brace path, .site .chalk-brace-label { transition: none; }
+  .site .chalk-mark path, .site .chalk-note path, .site .doc-figure, .site .chalk-pointer { transition: none; }
   .site .chalk-mark path, .site .chalk-note path { stroke-dashoffset: 0; }
   .site .board-ring { animation: none; }
   .site .board-refused { animation-duration: 1.5s; animation-name: board-fade; }
@@ -706,4 +705,8 @@ body {
   .site .chalk-brace.inline .chalk-brace-label { left: auto; right: 0; }
   .site .chalk-brace.inline .chalk-brace-label span { display: none; }
   .site .chalk-brace-label b { background: #15301f; }
+}
+/* After the chalk-notes rules, so it wins over their transitions at the same specificity. */
+@media (prefers-reduced-motion: reduce) {
+  .site .chalk-lines, .site .chalk-brace path, .site .chalk-brace-label { transition: none; }
 }

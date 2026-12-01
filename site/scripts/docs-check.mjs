@@ -292,6 +292,8 @@ for (const width of [390, 1440]) {
   const moving = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "no-preference" });
   const pageErrors = [];
   moving.on("pageerror", (error) => pageErrors.push(error.message));
+  // A note pointing past the end of the code is skipped with a warning: that's a failure here.
+  moving.on("console", (msg) => msg.text().startsWith("ChalkNotes:") && pageErrors.push(msg.text()));
   await moving.goto(`${base}/guide/rules`);
   await moving.locator(".chalk-brace").first().waitFor();
   for (let y = 0; y < 3000; y += 250) {
@@ -301,10 +303,14 @@ for (const width of [390, 1440]) {
   await moving.waitForTimeout(500);
   const notes = await moving.evaluate(() => ({
     key: document.querySelectorAll(".chalk-notes-key li").length,
+    braces: document.querySelectorAll(".chalk-brace").length,
+    lit: document.querySelectorAll(".chalk-lines").length,
     unlit: [...document.querySelectorAll(".chalk-lines:not(.in), .chalk-brace:not(.in)")].length,
     outside: [...document.querySelectorAll(".chalk-brace-label b")].map((b) => b.getBoundingClientRect()).filter((r) => r.right > innerWidth || r.left < 0).length,
   }));
   assert.equal(notes.key, 6, `chalk note key at ${width}px`);
+  assert.equal(notes.braces, 6, `chalk notes drawn at ${width}px`);
+  assert.equal(notes.lit, 6, `chalk note highlights at ${width}px`);
   assert.equal(notes.unlit, 0, `chalk notes never drew in at ${width}px`);
   assert.equal(notes.outside, 0, `a chalk note number is off screen at ${width}px`);
   assert.deepEqual(pageErrors, []);
