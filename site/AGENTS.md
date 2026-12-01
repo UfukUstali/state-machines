@@ -15,10 +15,9 @@ day (over whiteboard, a light editorial notebook and blueprint).
   numerals, an oak chalk tray bottom rail, real-pixel `<ChalkFrame>` outlines on code
   and figures, chalk underlines (`<Mark>`), margin notes (`<Note>`), pink crosses on
   refusal lists (`<Refusals>`), copy buttons on code, and a chalk Shiki theme
-  (`chalk-theme.json`). Top bar uses the Convex logo mark + `State Machines` on the left
-  with right-aligned `Guide (for humans)` / `Playground` / `Reference (for agents)`
-  (hiding the parentheticals below 860px), and the sidebar labels `Guide (for humans)`
-  and `Reference (for agents)`. Keep the top bar clean (no "Early preview, not released
+  (`chalk-theme.json`). Top bar uses `@convex-dev/state-machines` in monospace on the
+  left with right-aligned `Guide` / `Playground` / `Reference`, while the sidebar
+  headings carry `Guide (for humans)` and `Reference (for agents)`. Keep the top bar clean (no "Early preview, not released
   yet" text), no "you're here" sidebar label, and no faint corner doodle watermarks.
   Drawn strokes go through the `#chalk` / `#chalk-line` / `#chalk-box` filters; prose,
   code and diagram labels stay crisp. The site runs the viewer's dark theme, re-coloured

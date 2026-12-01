@@ -64,12 +64,11 @@ try {
   assert.doesNotMatch(headerText, /early preview|not released/i, `unexpected header badge: ${headerText}`);
   const headerLinks = await page.locator(".site-head a").allInnerTexts();
   assert.deepEqual(headerLinks.map((t) => t.replace(/\s+/g, " ").trim()), [
-    "State Machines",
-    "Guide (for humans)",
+    "@convex-dev/state-machines",
+    "Guide",
     "Playground",
-    "Reference (for agents)",
+    "Reference",
   ]);
-  assert.equal(await page.locator(".site-head .brand-convex").count(), 1, "expected Convex logo mark in header");
   const sideText = await page.locator(".docs-side").innerText();
   assert.doesNotMatch(sideText, /you['’]re here/i, `unexpected sidebar pointer: ${sideText}`);
   assert.match(sideText, /Guide \(for humans\)/, "expected Guide (for humans) sidebar heading");
