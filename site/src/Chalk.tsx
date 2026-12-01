@@ -39,9 +39,9 @@ export function ChalkDefs() {
         {grain(5, 1.1, "0 0 0 -1.7 1.55")}
         <feComposite in="SourceGraphic" in2="mask" operator="in" />
       </filter>
-      <filter id="chalk-box" x="-4%" y="-6%" width="108%" height="112%">
+      <filter id="chalk-box" x="0%" y="0%" width="100%" height="100%">
         <feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves={2} seed={11} result="warp" />
-        <feDisplacementMap in="SourceGraphic" in2="warp" scale="1.5" result="wobbly" />
+        <feDisplacementMap in="SourceGraphic" in2="warp" scale="1.6" result="wobbly" />
         {grain(5, 1.05, "0 0 0 -1.6 1.5")}
         <feComposite in="wobbly" in2="mask" operator="in" />
       </filter>
@@ -49,13 +49,46 @@ export function ChalkDefs() {
   );
 }
 
-/** A rough hand-drawn chalk rectangle overlay for code blocks and figures. */
+/** A rough hand-drawn chalk rectangle overlay drawn in real pixels so tall blocks never stretch. */
 export function ChalkFrame() {
+  const ref = useRef<SVGSVGElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const parent = ref.current?.parentElement;
+    if (!parent) return;
+    const measure = () => {
+      const rect = parent.getBoundingClientRect();
+      const w = Math.round(rect.width);
+      const h = Math.round(rect.height);
+      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    measure();
+    if (typeof ResizeObserver !== "function") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(parent);
+    return () => ro.disconnect();
+  }, []);
+  const pad = 4;
+  const { w, h } = size;
+  const r = w + pad;
+  const b = h + pad;
+  const d = `M ${pad} ${pad + 0.7} Q ${pad + w * 0.5} ${pad - 0.7} ${r} ${pad + 0.5} L ${r + 0.4} ${b - 0.5} Q ${pad + w * 0.48} ${b + 0.8} ${pad - 0.4} ${b - 0.6} Z`;
   return (
-    <svg className="chalk-frame" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-      <g filter="url(#chalk-box)">
-        <path d="M1.2 1.8 Q 50 0.7 98.8 1.6 L 99.1 98.4 Q 48 99.3 1.1 98.2 Z" vectorEffect="non-scaling-stroke" />
-      </g>
+    <svg
+      ref={ref}
+      className="chalk-frame"
+      width={w > 0 ? w + pad * 2 : undefined}
+      height={h > 0 ? h + pad * 2 : undefined}
+      viewBox={w > 0 && h > 0 ? `0 0 ${w + pad * 2} ${h + pad * 2}` : undefined}
+      aria-hidden="true"
+      focusable="false"
+    >
+      {w > 0 && h > 0 && (
+        <g filter="url(#chalk-box)">
+          <rect x={0} y={0} width={w + pad * 2} height={h + pad * 2} fill="transparent" />
+          <path d={d} />
+        </g>
+      )}
     </svg>
   );
 }

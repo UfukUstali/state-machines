@@ -59,9 +59,19 @@ try {
   const rootTheme = await page.locator(".mv").first().getAttribute("data-theme");
   assert.equal(rootTheme, "dark");
 
-  // Clutter items Mike removed stay gone.
-  assert.equal(await page.locator(".site-early, .nav-here, .chalk-ghosts").count(), 0);
-  assert.equal(await page.getByText("Early preview, not released yet").count(), 0);
+  // Clutter items Mike removed stay gone, checked by visible content/DOM rather than deleted class names.
+  const headerText = await page.locator(".site-head").innerText();
+  assert.doesNotMatch(headerText, /early preview|not released/i, `unexpected header badge: ${headerText}`);
+  const headerLinks = await page.locator(".site-head a").allInnerTexts();
+  assert.deepEqual(headerLinks.map((t) => t.trim()), ["State machines for Convex", "Guide", "Playground", "Reference"]);
+  const sideText = await page.locator(".docs-side").innerText();
+  assert.doesNotMatch(sideText, /you['’]re here/i, `unexpected sidebar pointer: ${sideText}`);
+  const strayBoardSvgs = await page.evaluate(() =>
+    [...document.querySelectorAll(".site svg")].filter(
+      (el) => !el.closest(".chalk-defs, .docs-nav, .prose, .doc-figure, .code-block, .site-head, .chalk-tray"),
+    ).length,
+  );
+  assert.equal(strayBoardSvgs, 0, "unexpected decorative background SVG on the board");
 
   // Step through all 7 guide pages via the Next pager button.
   for (let i = 0; i < GUIDE_PAGES.length; i++) {
@@ -75,9 +85,26 @@ try {
     );
     assert.deepEqual(visibleNumbers, ["1", "2", "3", "4", "5", "6", "7"]);
 
-    // Inline figure should render on every page.
+    // Inline figure should render on every page, and every chalk frame must settle onto its container's real pixel edges.
     const figCount = await page.locator(".doc-figure").count();
     assert.ok(figCount >= 1, `expected at least one figure on page ${expected.n}`);
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll(".chalk-boxed")].every((box) => {
+          const path = box.querySelector(".chalk-frame path");
+          if (!path) return false;
+          const b = box.getBoundingClientRect();
+          const p = path.getBoundingClientRect();
+          return (
+            Math.abs(p.top - b.top) <= 4 &&
+            Math.abs(p.bottom - b.bottom) <= 4 &&
+            Math.abs(p.left - b.left) <= 4 &&
+            Math.abs(p.right - b.right) <= 4
+          );
+        }),
+      undefined,
+      { timeout: 2_000 },
+    );
 
     if (expected.n === 1 || expected.n === 3 || expected.n === 6 || expected.n === 7) {
       await page.waitForTimeout(200);
