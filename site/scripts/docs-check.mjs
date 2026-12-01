@@ -30,7 +30,7 @@ const GUIDE_PAGES = [
   { n: 1, path: "/", heading: "Why state machines" },
   { n: 2, path: "/guide/states", heading: "The states, in your schema" },
   { n: 3, path: "/guide/rules", heading: "The rules, guards and timers" },
-  { n: 4, path: "/guide/wiring", heading: "Linked machines and the write guard" },
+  { n: 4, path: "/guide/wiring", heading: "Putting it together" },
   { n: 5, path: "/guide/calling", heading: "Calling it from mutations and UI" },
   { n: 6, path: "/guide/diagrams", heading: "Diagrams and descriptions" },
   { n: 7, path: "/guide/viewer", heading: "The live viewer" },
@@ -93,9 +93,9 @@ try {
     );
     assert.deepEqual(visibleNumbers, ["1", "2", "3", "4", "5", "6", "7"]);
 
-    // Inline figure should render on every page, and every chalk frame must settle onto its container's real pixel edges.
-    const figCount = await page.locator(".doc-figure").count();
-    assert.ok(figCount >= 1, `expected at least one figure on page ${expected.n}`);
+    // Every page has a chalk-framed figure or code block (page 4 is all code), and every chalk frame must settle onto its container's real pixel edges.
+    const framed = await page.locator(".chalk-boxed").count();
+    assert.ok(framed >= 1, `expected a framed figure or code block on page ${expected.n}`);
     await page.waitForFunction(
       () =>
         [...document.querySelectorAll(".chalk-boxed")].every((box) => {

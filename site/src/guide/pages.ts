@@ -20,7 +20,7 @@ export const guidePages: GuidePage[] = [
   { number: 1, path: "/", label: "Why state machines", title: "Why state machines", Page: Page1 },
   { number: 2, path: "/guide/states", label: "The states", title: "The states, in your schema", Page: Page2 },
   { number: 3, path: "/guide/rules", label: "The rules", title: "The rules, guards and timers", Page: Page3 },
-  { number: 4, path: "/guide/wiring", label: "Linked machines", title: "Linked machines and the write guard", Page: Page4 },
+  { number: 4, path: "/guide/wiring", label: "Putting it together", title: "Putting it together", Page: Page4 },
   { number: 5, path: "/guide/calling", label: "Calling it", title: "Calling it from mutations and UI", Page: Page5 },
   { number: 6, path: "/guide/diagrams", label: "Diagrams & descriptions", title: "Diagrams and descriptions", Page: Page6 },
   { number: 7, path: "/guide/viewer", label: "The live viewer", title: "The live viewer", Page: Page7 },

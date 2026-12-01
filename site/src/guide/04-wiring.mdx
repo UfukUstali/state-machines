@@ -1,52 +1,10 @@
-# <span className="step-n">4</span> Linked machines and the write guard
-
-Machines can talk to each other. In Let's Build It a **project** is what creates each **version**, and the version tells its project when it's done.
-
-```ts
-// convex/project.ts
-export const project = defineMachine(
-  schema,
-  {
-    name: "project",
-    table: "projects",
-    callers: { owner: "Only the kid who owns this project can do that." },
-    events: {
-      owner: { CREATE: {}, BUILD: {}, EDIT: { prompt: v.string() }, DELETE: {} },
-      version: { BUILD_SUCCEEDED: {}, BUILD_FAILED: {} },
-    },
-    guards: { canAffordBuild: "A build costs 9 credits, and there aren't enough." },
-    states: {
-      start: { on: { CREATE: { to: "noApp" } } },
-      noApp: {
-        on: {
-          BUILD: {
-            to: "building",
-            guard: "canAffordBuild",
-            effect: "startBuild",
-            creates: { machine: "version", event: "BUILD" },
-          },
-        },
-      },
-      // building, ready, editing, failed, deleted ...
-    },
-  },
-  {
-    /* the code behind it */
-  },
-);
-```
-
-`owner` is a caller: only the kid who owns the project can send it events. `creates` makes the version in the same step, and it's also what draws the link between the two machines on the diagram.
-
-<Figure kind="project" />
-
-## Putting them together
+# <span className="step-n">4</span> Putting it together
 
 All your machines go in one catalog. It checks they all fit together when your app loads, and gives you back the `mutation` builders your app uses from now on:
 
 ```ts
 // convex/machines.ts
-export const machines: Machines<typeof schema> = defineMachines(schema, [project, version], {
+export const machines: Machines<typeof schema> = defineMachines(schema, [version], {
   mutation,
   internalMutation,
   internalQuery,
