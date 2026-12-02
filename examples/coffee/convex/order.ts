@@ -3,8 +3,8 @@ import { defineMachine } from "@convex-dev/state-machines";
 import schema from "./schema";
 
 // A coffee order, as in the library's coffee fixture, with short timers so a
-// run takes minutes. Collecting is longer than the loop's one-minute
-// heartbeat, so its timer fires with no ping.
+// run takes minutes. Collecting takes long enough that the loop sleeps
+// until its deadline, which it fires with no ping.
 
 export const START_WITHIN_MS = 10_000;
 export const BREW_MS = 5_000;

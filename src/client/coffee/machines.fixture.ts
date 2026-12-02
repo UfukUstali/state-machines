@@ -70,9 +70,39 @@ export const till = defineMachine(
   },
 );
 
+export const STEAM_MS = 60_000;
+export const REST_MS = 120_000;
+
+// A jug of milk whose DONE timer is in two states: steamed, then rested. A stuck thermometer breaks the steaming's.
+export const jug = defineMachine(
+  schema,
+  {
+    name: "jug",
+    table: "jugs",
+    description: "A jug of milk, steamed and then left to rest.",
+    callers: { staff: "Only staff can do that." },
+    events: { staff: { STEAM: {} } },
+    states: {
+      start: { on: { STEAM: { to: "steaming", description: "Someone starts steaming it." } } },
+      steaming: { timers: { DONE: { at: "doneBy", after: STEAM_MS } }, on: { DONE: { to: "resting", effect: "rest", description: "Steamed." } } },
+      resting: { timers: { DONE: { at: "doneBy", after: REST_MS } }, on: { DONE: { to: "cold", description: "Left too long." } } },
+      cold: {},
+    },
+  },
+  {
+    callers: { staff: () => true },
+    effects: {
+      rest: async (ctx) => {
+        if ((await ctx.db.query("bugs").collect()).some((bug) => bug.name === "thermometer" && bug.broken)) throw new Error("The thermometer is stuck.");
+        return { kind: "resting" };
+      },
+    },
+  },
+);
+
 // The shop's catalog, as an app's is made, with its timers delivered from deadlines.
 const ref = (name: string) => makeFunctionReference(`coffee/machines.fixture:${name}`) as never;
-export const machines = defineMachines(schema, [order, grinder, till], {
+export const machines = defineMachines(schema, [order, grinder, till, jug], {
   mutation: mutationGeneric,
   internalMutation: internalMutationGeneric,
   internalQuery: internalQueryGeneric,
@@ -84,4 +114,8 @@ export const deliver = machines.internalMutation({ args: deliveryArgs, handler: 
 export const timerWork = machines.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: machines.timerWork });
 export const timerRun = machines.internalMutation({ args: timerRunArgs, returns: timerRunReturns, handler: machines.timerRun });
 export const failingTimers = machines.internalQuery({ args: {}, handler: machines.failingTimers });
-export const retryTimers = machines.internalMutation({ args: { machine: v.optional(v.string()), event: v.optional(v.string()) }, handler: machines.retryTimers });
+export const retryTimers = machines.internalMutation({
+  args: { machine: v.optional(v.string()), state: v.optional(v.string()), event: v.optional(v.string()) },
+  handler: machines.retryTimers,
+});
+export const wakeTimers = machines.internalMutation({ args: {}, handler: machines.wakeTimers });

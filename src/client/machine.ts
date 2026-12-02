@@ -644,6 +644,7 @@ const timersOf = (run: { timers?: string }, row: Loose | null | undefined) => ((
 export const deliveryArgs = {
   ...{ machine: v.string(), id: v.string(), event: v.string() },
   dueAt: v.optional(v.number()), // a timer's
+  state: v.optional(v.string()), // a deadline's: the state it's due in
   link: v.optional(v.object({ machine: v.string(), id: v.string(), depth: v.number(), budget: v.number() })), // a link's sender, and its step's limits
 };
 type DeliveryArgs = ObjectType<typeof deliveryArgs>;
@@ -661,17 +662,18 @@ type DeliveryRef = FunctionReference<"mutation", "internal", DeliveryArgs, Deliv
 
 /** The Batch Worker the catalog's deadline timers run on. */
 export const TIMER_WORKER = "stateMachines:timers";
-// The longest the loop sleeps, so a deadline written without the library (a migration's) is seen within it.
-const HEARTBEAT_MS = 60_000;
+// The longest the loop sleeps in one go: a deadline further out, or a nonsense one, only wakes it to sleep again.
+const MAX_SLEEP_MS = 7 * 24 * 3_600_000;
 // Rows one loop run delivers: each is a sub-transaction of the run, which shares its limits.
 const BATCH = 25;
-// Rows failing on one timer before the loop stops scanning it, until `retryTimers`.
+// Rows failing on one timer in one state before the loop stops scanning it, until `retryTimers`.
 const FAILING_CAP = 50;
 /** How the deadline loop paces itself, for an app's tests and dashboards. */
-export const timerLimits = { heartbeatMs: HEARTBEAT_MS, batch: BATCH, failingCap: FAILING_CAP } as const;
+export const timerLimits = { batch: BATCH, failingCap: FAILING_CAP, maxSleepMs: MAX_SLEEP_MS } as const;
 
-const timerItem = v.object({ machine: v.string(), id: v.string(), event: v.string(), dueAt: v.number(), failed: v.optional(v.boolean()) });
-const timerKey = v.object({ machine: v.string(), subject: v.string(), event: v.string() });
+// `state`: the state the deadline is in, as one event can be a timer in two states.
+const timerItem = v.object({ machine: v.string(), id: v.string(), state: v.string(), event: v.string(), dueAt: v.number(), failed: v.optional(v.boolean()) });
+const timerKey = v.object({ machine: v.string(), subject: v.string(), state: v.string(), event: v.string() });
 // `stale`: failures whose row has left that deadline, which the run clears.
 const timerValidators = defineBatchWorkerValidators({ batch: { items: v.array(timerItem), stale: v.array(timerKey) } });
 /** The deadline loop's work query: `machines.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: machines.timerWork })`. */
@@ -693,32 +695,28 @@ type ManifestState = Manifest["states"][number];
 const deadlines = (state: ManifestState | undefined, data: Loose) =>
   (state?.timers ?? []).flatMap(({ event, at }) => (at !== undefined && typeof data[at] === "number" ? [{ event, dueAt: data[at] as number }] : []));
 
-// Per transaction: whether it has pinged the worker (once is enough), seen it registered, or is the worker's own delivery,
+// Per transaction: whether it has pinged the worker (once is enough), or is the worker's own delivery,
 // whose loop looks for the next deadline itself.
 const pinged = new WeakSet<object>();
-const registered = new WeakSet<object>();
 const delivering = new WeakSet<object>();
 const pingWorker = (ctx: AnyCtx, refs: TimerRefs) => ping(ctx, refs.worker, { name: TIMER_WORKER, workQuery: refs.work, workerMutation: refs.run });
 /**
- * After a step that set deadlines: a ping if one is under a heartbeat away,
- * as the loop may be asleep for that long. A later one only needs the worker
- * to exist, as its heartbeat will see it in time. A ping while the loop runs
- * only reads.
+ * After a step that set deadlines: a ping, as the loop may be asleep until a
+ * later deadline, or fully asleep with none, and only learns of this one
+ * from it. The first registers the worker. A ping while the loop runs only reads.
  */
 async function wake(ctx: AnyCtx, refs: TimerRefs | undefined, dues: number[]) {
   const db = raw(ctx);
   if (!refs || !dues.length || delivering.has(db) || pinged.has(db)) return;
-  const soon = dues.some((dueAt) => dueAt - Date.now() < HEARTBEAT_MS);
-  if (!soon && registered.has(db)) return;
-  if (!soon && (await ctx.runQuery(refs.worker.lib.status, { name: TIMER_WORKER })) != null) return void registered.add(db);
   pinged.add(db);
   await pingWorker(ctx, refs);
 }
-// What a delivery threw, for the failure record: a ConvexError's message, or an Error's.
+// What a delivery threw, for the failure record, as one line a person reads: a ConvexError's message, or an Error's
+// without the "Uncaught Error: " a sub-transaction wraps it in (a TypeError keeps its name), or its stack.
 function errorText(error: unknown) {
   const data = error instanceof ConvexError ? (error.data as Loose) : undefined;
   const text = typeof data?.message === "string" ? data.message : error instanceof Error ? error.message : String(error);
-  return text.slice(0, 2_000);
+  return text.replace(/^Uncaught (Error: )?/, "").split("\n    at ")[0].trim().slice(0, 500);
 }
 // An index range, as the loop builds one on a table it only knows by name.
 type Range = { eq(field: string, value: unknown): Range; gte(field: string, value: unknown): Range; lte(field: string, value: unknown): Range; gt(field: string, value: unknown): Range };
@@ -1379,12 +1377,12 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
   // if the row is gone or its deadline moved (it left the state, or a step set a new one), nothing happens. A refusal,
   // or a step that leaves the row in its state with that deadline still past, throws: the loop records the failure, and
   // the row stays as it was, overdue, until a try gets through.
-  async function fire(ctx: AnyCtx, run: Runtime, { id, event, dueAt }: { id: string; event: string; dueAt: number }, shared: Run): Promise<Delivered> {
+  async function fire(ctx: AnyCtx, run: Runtime, { id, state, event, dueAt }: { id: string; state?: string; event: string; dueAt: number }, shared: Run): Promise<Delivered> {
     const db = raw(ctx);
     const normal = db.normalizeId(run.table as never, id);
     const before = (normal && ((await db.get(normal)) as Loose | null)?.[run.field]) as State | undefined;
-    const at = before && run.manifest.states.find((state) => state.kind === before.kind)?.timers.find((timer) => timer.event === event)?.at;
-    if (!before || at === undefined || before[at] !== dueAt) return { status: "skipped", reasons: [], budget: shared.budget };
+    const at = before && run.manifest.states.find((each) => each.kind === before.kind)?.timers.find((timer) => timer.event === event)?.at;
+    if (!before || at === undefined || before[at] !== dueAt || (state !== undefined && before.kind !== state)) return { status: "skipped", reasons: [], budget: shared.budget };
     delivering.add(db);
     const result = await run.apply(ctx, id, { type: event }, { kind: "timer" }, { id, depth: 0, run: shared });
     if (result.status === "rejected") fail("TIMER_REFUSED", `${run.name}'s ${before.kind} refused its ${event} timer: ${result.reasons.join(" ")}`);
@@ -1535,62 +1533,65 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
     },
     /**
      * The deadline loop's work query: `machines.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: machines.timerWork })`.
-     * For each timer, the rows in its state whose deadline has passed, oldest
-     * first, through its index: up to 25 in all. A row whose delivery failed
-     * waits for its retry, and a timer with 50 rows failing isn't scanned
-     * until `retryTimers`. With nothing due, the loop sleeps until the next
-     * deadline or retry, and at most a heartbeat.
+     * The rows whose deadline has passed, through each timer's index, oldest
+     * first across all timers: up to 25 in all. A row whose delivery failed
+     * waits for its retry, and a timer with 50 rows failing in one state isn't
+     * scanned until `retryTimers`. With nothing due, the loop sleeps until the
+     * next deadline or retry (at most 7 days at a time), and with neither, it
+     * sleeps until a step that sets a deadline, or `wakeTimers`, pings it.
      */
     async timerWork(ctx: ReadCtx<DM> & InternalCtx, _args: Infer<typeof timerWorkArgs>): Promise<TimerWork> {
       internalOnly(ctx, "machines.timerWork");
       const db = raw(ctx);
       const now = Date.now();
       const failing = catalog.component ? await ctx.runQuery(catalog.component.lib.failingTimers, {}) : [];
-      const failure = new Map(failing.map((item) => [`${item.machine} ${item.subject} ${item.event}`, item]));
+      const failure = new Map(failing.map((item) => [`${item.machine} ${item.subject} ${item.state} ${item.event}`, item]));
       const count = new Map<string, number>();
-      for (const item of failing) count.set(`${item.machine} ${item.event}`, (count.get(`${item.machine} ${item.event}`) ?? 0) + 1);
-      const capped = (watch: Watch) => (count.get(`${watch.run.name} ${watch.event}`) ?? 0) >= FAILING_CAP;
+      for (const item of failing) count.set(`${item.machine} ${item.state} ${item.event}`, (count.get(`${item.machine} ${item.state} ${item.event}`) ?? 0) + 1);
+      const failingOn = (watch: Watch) => count.get(`${watch.run.name} ${watch.kind} ${watch.event}`) ?? 0;
       const range = (watch: Watch) => (q: Range) => q.eq(`${watch.run.field}.kind`, watch.kind);
       const scan = (watch: Watch, within: (q: Range) => Range) => db.query(watch.run.table as never).withIndex(watch.index as never, within as never);
-      const items: TimerBatch["items"] = [];
+      const due: TimerBatch["items"] = [];
       for (const watch of watches) {
-        if (items.length >= BATCH) break;
-        if (capped(watch)) continue;
+        if (failingOn(watch) >= FAILING_CAP) continue;
         const atPath = `${watch.run.field}.${watch.at}`;
         // Enough to fill the batch past the rows that are waiting for a retry, which sort among the due ones.
-        const due = await scan(watch, (q) => range(watch)(q).gte(atPath, 0).lte(atPath, now)).take(BATCH + (count.get(`${watch.run.name} ${watch.event}`) ?? 0));
-        for (const row of due as Loose[]) {
-          if (items.length >= BATCH) break;
+        for (const row of (await scan(watch, (q) => range(watch)(q).gte(atPath, 0).lte(atPath, now)).take(BATCH + failingOn(watch))) as Loose[]) {
           const dueAt = (row[watch.run.field] as Loose)[watch.at] as number;
-          const known = failure.get(`${watch.run.name} ${row._id as string} ${watch.event}`);
+          const known = failure.get(`${watch.run.name} ${row._id as string} ${watch.kind} ${watch.event}`);
           if (known && known.dueAt === dueAt && known.retryAt > now) continue;
-          items.push({ machine: watch.run.name, id: row._id as string, event: watch.event, dueAt, ...(known ? { failed: true } : {}) });
+          due.push({ machine: watch.run.name, id: row._id as string, state: watch.kind, event: watch.event, dueAt, ...(known ? { failed: true } : {}) });
         }
       }
+      // The most overdue first, whichever timer, so a timer with a standing backlog doesn't hold up the others.
+      const items = due.sort((a, b) => a.dueAt - b.dueAt).slice(0, BATCH);
       // A failure whose row no longer has that deadline (it moved on, or is gone), and isn't being delivered anew.
-      const sent = new Set(items.map((item) => `${item.machine} ${item.id} ${item.event}`));
+      const sent = new Set(items.map((item) => `${item.machine} ${item.id} ${item.state} ${item.event}`));
       const stale: TimerBatch["stale"] = [];
       const waiting: number[] = [];
       for (const item of failing) {
-        if (sent.has(`${item.machine} ${item.subject} ${item.event}`)) continue;
+        if (sent.has(`${item.machine} ${item.subject} ${item.state} ${item.event}`)) continue;
         const run = byName.get(item.machine);
         const normal = run && db.normalizeId(run.table as never, item.subject);
         const state = (normal && ((await db.get(normal)) as Loose | null)?.[run.field]) as State | undefined;
-        const at = state && run!.manifest.states.find((each) => each.kind === state.kind)?.timers.find((timer) => timer.event === item.event)?.at;
-        if (at === undefined || state![at] !== item.dueAt) stale.push({ machine: item.machine, subject: item.subject, event: item.event });
-        else if ((count.get(`${item.machine} ${item.event}`) ?? 0) < FAILING_CAP) waiting.push(item.retryAt);
+        const at = state?.kind === item.state ? run!.manifest.states.find((each) => each.kind === state.kind)?.timers.find((timer) => timer.event === item.event)?.at : undefined;
+        if (at === undefined || state![at] !== item.dueAt) stale.push({ machine: item.machine, subject: item.subject, state: item.state, event: item.event });
+        else if ((count.get(`${item.machine} ${item.state} ${item.event}`) ?? 0) < FAILING_CAP) waiting.push(item.retryAt);
       }
       if (items.length || stale.length) return { kind: "work", batch: { items, stale } };
-      // Asleep until the next deadline or retry, and at most a heartbeat, so a deadline written without the library is seen.
-      let wakeAt = now + HEARTBEAT_MS;
+      // Asleep until the next deadline or retry. With neither, fully asleep: nothing runs until a ping.
+      let wakeAt = Infinity;
       for (const watch of watches) {
-        if (capped(watch)) continue;
+        if (failingOn(watch) >= FAILING_CAP) continue;
         const atPath = `${watch.run.field}.${watch.at}`;
         const next = (await scan(watch, (q) => range(watch)(q).gt(atPath, now)).first()) as Loose | null;
-        if (next) wakeAt = Math.min(wakeAt, (next[watch.run.field] as Loose)[watch.at] as number);
+        const dueAt = next && ((next[watch.run.field] as Loose)[watch.at] as number);
+        if (Number.isFinite(dueAt)) wakeAt = Math.min(wakeAt, dueAt as number);
       }
       for (const retryAt of waiting) wakeAt = Math.min(wakeAt, retryAt);
-      return { kind: "idle", cooldownMs: 0, timeoutMs: Math.max(0, wakeAt - now) };
+      if (wakeAt === Infinity) return { kind: "idle", cooldownMs: 0 };
+      // A deadline past the longest sleep (or a nonsense one, such as Number.MAX_SAFE_INTEGER) only wakes the loop to sleep again.
+      return { kind: "idle", cooldownMs: 0, timeoutMs: Math.min(MAX_SLEEP_MS, Math.max(0, wakeAt - now)) };
     },
     /**
      * The deadline loop's worker mutation: `machines.internalMutation({ args: timerRunArgs, returns: timerRunReturns, handler: machines.timerRun })`.
@@ -1604,7 +1605,7 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
       const c = ctx as unknown as AnyCtx;
       const component = catalog.component!;
       for (const { failed, ...item } of items) {
-        const key = { machine: item.machine, subject: item.id, event: item.event };
+        const key = { machine: item.machine, subject: item.id, state: item.state, event: item.event };
         try {
           await c.runMutation(catalog.deliver!, item);
         } catch (error) {
@@ -1616,18 +1617,35 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
       for (const key of stale) await c.runMutation(component.lib.timerResolved, key);
       return null;
     },
-    /** For an operator, a cron or a page: the deadline timers whose delivery is failing, with the error and the next try. It only reads. */
+    /** For an operator, a cron or a page: the deadline timers whose delivery is failing, with the state, the error and the next try. It only reads. */
     async failingTimers(ctx: ReadCtx<DM> & InternalCtx) {
       internalOnly(ctx, "machines.failingTimers");
       return catalog.component ? await ctx.runQuery(catalog.component.lib.failingTimers, {}) : [];
     },
-    /** For an operator, once the bug is fixed: forgets the failures of a machine's timer (or a machine's, or all), so the loop tries those rows now. Returns how many. */
-    async retryTimers(ctx: Omit<GenericMutationCtx<DM>, "db"> & { db: object } & InternalCtx, args: { machine?: string; event?: string } = {}) {
+    /**
+     * For an operator, once the bug is fixed: forgets the failures of a
+     * machine's timer in a state (or of a machine's state, a machine's, or
+     * all), so the loop tries those rows now. Returns how many.
+     */
+    async retryTimers(ctx: Omit<GenericMutationCtx<DM>, "db"> & { db: object } & InternalCtx, args: { machine?: string; state?: string; event?: string } = {}) {
       internalOnly(ctx, "machines.retryTimers");
       if (!catalog.component || !catalog.timers) return 0;
       const retried = await (ctx as unknown as AnyCtx).runMutation(catalog.component.lib.retryTimers, args);
       await pingWorker(ctx as unknown as AnyCtx, catalog.timers);
       return retried;
+    },
+    /**
+     * For a migration, an import, or any code that writes deadlines without
+     * the library, and after the catalog's `timers` is switched on with rows
+     * already holding deadlines: wakes the deadline loop, registering its
+     * worker if no step ever has, so it scans every timer. The loop only
+     * learns of a deadline from the library's own steps, and may be asleep
+     * until a later one, or with none, fully asleep.
+     */
+    async wakeTimers(ctx: Omit<GenericMutationCtx<DM>, "db"> & { db: object } & InternalCtx) {
+      internalOnly(ctx, "machines.wakeTimers");
+      if (catalog.timers) await pingWorker(ctx as unknown as AnyCtx, catalog.timers);
+      return null;
     },
     /** For an operator or a cron: deletes up to 500 history rows written before `before` (ms), oldest first. Run it until `more` is false. */
     async pruneHistory(ctx: StepCtx<DM> & InternalCtx, { before }: { before: number }) {

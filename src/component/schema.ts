@@ -30,12 +30,13 @@ export const entry = v.object({
 
 /**
  * A timer whose delivery threw, while it still does: the row stays overdue
- * in its state, and the loop tries it again at `retryAt`. One per row and
- * timer, deleted when a delivery gets through or the row moves on.
+ * in its state, and the loop tries it again at `retryAt`. One per row, state
+ * and timer, deleted when a delivery gets through or the row moves on.
  */
 export const failure = {
   machine: v.string(),
   subject: v.string(), // the row's ID
+  state: v.string(), // the state the deadline is in: one event can be a timer in two
   event: v.string(), // the timer's
   dueAt: v.number(), // the deadline it failed at: a row whose deadline moved is no longer this failure
   error: v.string(), // what the delivery threw, its last time
@@ -46,5 +47,5 @@ export const failure = {
 // One row per fact, written when it happens, so _creationTime is their order.
 export default defineSchema({
   history: defineTable(fact).index("by_subject", ["machine", "subject"]),
-  failures: defineTable(failure).index("by_subject", ["machine", "subject", "event"]).index("by_event", ["machine", "event"]),
+  failures: defineTable(failure).index("by_subject", ["machine", "subject", "state", "event"]).index("by_event", ["machine", "state", "event"]),
 });

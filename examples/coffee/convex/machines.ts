@@ -51,6 +51,14 @@ export const failingTimers = machines.internalQuery({
   handler: machines.failingTimers,
 });
 export const retryTimers = machines.internalMutation({
-  args: { machine: v.optional(v.string()), event: v.optional(v.string()) },
+  args: {
+    machine: v.optional(v.string()),
+    state: v.optional(v.string()),
+    event: v.optional(v.string()),
+  },
   handler: machines.retryTimers,
+});
+export const wakeTimers = machines.internalMutation({
+  args: {},
+  handler: machines.wakeTimers,
 });

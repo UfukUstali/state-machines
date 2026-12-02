@@ -35,6 +35,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           event: string;
           machine: string;
           retryAt: number;
+          state: string;
           subject: string;
         }>,
         Name
@@ -100,7 +101,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       retryTimers: FunctionReference<
         "mutation",
         "internal",
-        { event?: string; machine?: string },
+        { event?: string; machine?: string; state?: string },
         number,
         Name
       >;
@@ -112,6 +113,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           error: string;
           event: string;
           machine: string;
+          state: string;
           subject: string;
         },
         null,
@@ -120,7 +122,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       timerResolved: FunctionReference<
         "mutation",
         "internal",
-        { event: string; machine: string; subject: string },
+        { event: string; machine: string; state: string; subject: string },
         null,
         Name
       >;

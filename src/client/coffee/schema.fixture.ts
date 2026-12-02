@@ -20,6 +20,13 @@ export const grinderState = v.union(v.object({ kind: v.literal("on"), checks: v.
 // A till that counts its cash: `at` only, so its effect owns the deadline.
 export const tillState = v.union(v.object({ kind: v.literal("open"), counts: v.number(), countBy: v.number() }), v.object({ kind: v.literal("closed") }));
 
+// A jug of milk, steamed and then left to rest: DONE is a timer in both states, at the same field.
+export const jugState = v.union(
+  v.object({ kind: v.literal("steaming"), doneBy: v.number() }),
+  v.object({ kind: v.literal("resting"), doneBy: v.number() }),
+  v.object({ kind: v.literal("cold") }),
+);
+
 // Schema validation is off so a test can put rows in a state as they were before its timer
 // existed, with no deadline yet, as a deploy that adds one meets them. The library still checks
 // each state it reads and writes against the union.
@@ -31,6 +38,7 @@ export default defineSchema(
       .index("by_state_collectBy", ["state.kind", "state.collectBy"]),
     grinders: defineTable({ name: v.string(), state: grinderState }).index("by_state_checkBy", ["state.kind", "state.checkBy"]),
     tills: defineTable({ name: v.string(), state: tillState }).index("by_state_countBy", ["state.kind", "state.countBy"]),
+    jugs: defineTable({ name: v.string(), state: jugState }).index("by_state_doneBy", ["state.kind", "state.doneBy"]),
     // The shop's code's own flaws, which a test breaks and then fixes, as a deploy would.
     bugs: defineTable({ name: v.string(), broken: v.boolean() }),
   },

@@ -10,8 +10,8 @@ const FAILURES_READ = 1_000;
 const MINUTE = 60_000;
 // 1, 5, 25 minutes, about 2 hours, then every 6 hours: a fix deployed meanwhile heals the row at its next try.
 const backoff = (attempts: number) => Math.min(MINUTE * 5 ** (attempts - 1), 360 * MINUTE);
-const failureKey = { machine: v.string(), subject: v.string(), event: v.string() };
-const failureRow = v.object({ machine: v.string(), subject: v.string(), event: v.string(), dueAt: v.number(), error: v.string(), attempts: v.number(), retryAt: v.number() });
+const failureKey = { machine: v.string(), subject: v.string(), state: v.string(), event: v.string() };
+const failureRow = v.object(failure);
 
 export const record = mutation({
   args: { facts: v.array(v.object(fact)) },
@@ -52,15 +52,15 @@ export const prune = mutation({
 
 /** A timer's delivery threw: the first time, or once more. Its next try is after the backoff. */
 export const timerFailed = mutation({
-  args: { machine: failure.machine, subject: failure.subject, event: failure.event, dueAt: failure.dueAt, error: failure.error },
+  args: { ...failureKey, dueAt: failure.dueAt, error: failure.error },
   returns: v.null(),
-  handler: async (ctx, { machine, subject, event, dueAt, error }) => {
+  handler: async (ctx, { machine, subject, state, event, dueAt, error }) => {
     const known = await ctx.db
       .query("failures")
-      .withIndex("by_subject", (q) => q.eq("machine", machine).eq("subject", subject).eq("event", event))
+      .withIndex("by_subject", (q) => q.eq("machine", machine).eq("subject", subject).eq("state", state).eq("event", event))
       .unique();
     const attempts = (known?.attempts ?? 0) + 1;
-    const row = { machine, subject, event, dueAt, error, attempts, retryAt: Date.now() + backoff(attempts) };
+    const row = { machine, subject, state, event, dueAt, error, attempts, retryAt: Date.now() + backoff(attempts) };
     if (known) await ctx.db.replace("failures", known._id, row);
     else await ctx.db.insert("failures", row);
     return null;
@@ -71,10 +71,10 @@ export const timerFailed = mutation({
 export const timerResolved = mutation({
   args: failureKey,
   returns: v.null(),
-  handler: async (ctx, { machine, subject, event }) => {
+  handler: async (ctx, { machine, subject, state, event }) => {
     const known = await ctx.db
       .query("failures")
-      .withIndex("by_subject", (q) => q.eq("machine", machine).eq("subject", subject).eq("event", event))
+      .withIndex("by_subject", (q) => q.eq("machine", machine).eq("subject", subject).eq("state", state).eq("event", event))
       .unique();
     if (known) await ctx.db.delete("failures", known._id);
     return null;
@@ -86,22 +86,30 @@ export const failingTimers = query({
   args: {},
   returns: v.array(failureRow),
   handler: async (ctx) =>
-    (await ctx.db.query("failures").take(FAILURES_READ)).map(({ machine, subject, event, dueAt, error, attempts, retryAt }) => ({ machine, subject, event, dueAt, error, attempts, retryAt })),
+    (await ctx.db.query("failures").take(FAILURES_READ)).map(({ machine, subject, state, event, dueAt, error, attempts, retryAt }) => ({ machine, subject, state, event, dueAt, error, attempts, retryAt })),
 });
 
-/** Forgets the failures of a machine's timer (or all of a machine's, or every one), so the loop tries those rows at once. Returns how many. */
+/**
+ * Forgets the failures of a machine's timer in a state (or in any state, all
+ * of a machine's state's, all of a machine's, or every one), so the loop tries
+ * those rows at once. Returns how many.
+ */
 export const retryTimers = mutation({
-  args: { machine: v.optional(v.string()), event: v.optional(v.string()) },
+  args: { machine: v.optional(v.string()), state: v.optional(v.string()), event: v.optional(v.string()) },
   returns: v.number(),
-  handler: async (ctx, { machine, event }) => {
+  handler: async (ctx, { machine, state, event }) => {
     const rows =
       machine === undefined
         ? await ctx.db.query("failures").take(FAILURES_READ)
         : await ctx.db
             .query("failures")
-            .withIndex("by_event", (q) => (event === undefined ? q.eq("machine", machine) : q.eq("machine", machine).eq("event", event)))
+            .withIndex("by_event", (q) => {
+              const byMachine = q.eq("machine", machine);
+              if (state === undefined) return byMachine;
+              return event === undefined ? byMachine.eq("state", state) : byMachine.eq("state", state).eq("event", event);
+            })
             .take(FAILURES_READ);
-    const matching = rows.filter((row) => event === undefined || row.event === event);
+    const matching = rows.filter((row) => (state === undefined || row.state === state) && (event === undefined || row.event === event));
     for (const row of matching) await ctx.db.delete("failures", row._id);
     return matching.length;
   },

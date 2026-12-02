@@ -1,6 +1,6 @@
 /* eslint-disable no-restricted-imports, machines/no-direct-state-writes -- the raw seed, "migration" and defuse write machine state with the raw db on purpose: that's what they test. */
 import { v } from "convex/values";
-import { components } from "./_generated/api";
+import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import {
   internalMutation as rawInternalMutation,
@@ -171,11 +171,12 @@ export const seedBrewing = rawInternalMutation({
   },
 });
 
-// Raw "migration": writes deadlines onto those rows, with no library call and no ping.
-// The first `past` in the past, then alternately +30 s and +75 s.
+// Raw "migration": writes deadlines onto those rows with no library call, then wakes the
+// loop with wakeTimers, which `wake: false` leaves out. The first `past` in the past, then
+// alternately +30 s and +75 s.
 export const migrate = rawInternalMutation({
-  args: { prefix: v.string(), past: v.number() },
-  handler: async (ctx, { prefix, past }) => {
+  args: { prefix: v.string(), past: v.number(), wake: v.optional(v.boolean()) },
+  handler: async (ctx, { prefix, past, wake = true }) => {
     const now = Date.now();
     const rows = await ctx.db
       .query("orders")
@@ -200,6 +201,7 @@ export const migrate = rawInternalMutation({
       });
       written.push({ id: row._id, dueAt });
     }
+    if (wake) await ctx.runMutation(internal.machines.wakeTimers, {});
     return { now, written };
   },
 });
