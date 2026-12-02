@@ -1,8 +1,7 @@
 import {
   bindingOf,
   isLoose,
-  isOwnedName,
-  isTimersName,
+  isStateName,
   keyName,
   literalsAt,
   looksLikeDb,
@@ -20,7 +19,7 @@ import {
 // Only a machine changes its state, and its rows go through it. A db write
 // that sets a machine's state field is refused, and so is an insert, replace
 // or delete on a machine's table (each skips the machine: its start, its
-// timers, its links), and any write to the library's own tables. Machine
+// deadlines, its links), and any write to the library's own tables. Machine
 // modules aren't exempt: an effect returns the next state and the library
 // writes it, and the runtime guard refuses an effect's own write.
 //
@@ -66,7 +65,7 @@ const isObjectAssign = (node) =>
 export default {
   meta: {
     type: "problem",
-    docs: { description: "Only a machine writes its state and timers, and its rows go through it: no db writes to a machine's state, timers or row." },
+    docs: { description: "Only a machine writes its state, deadlines included, and its rows go through it: no db writes to a machine's state or row." },
     schema: [
       {
         type: "object",
@@ -76,13 +75,13 @@ export default {
     ],
     messages: {
       patch:
-        "This patch {{verb}} `{{key}}`{{via}}, which belongs to a machine on {{table}}. Only its machine changes it: send it an event, `<machine>.send(ctx, id, event)`. If no event does what you need, add a transition to the machine.",
+        "This patch {{verb}} `{{key}}`{{via}}, which belongs to a machine on {{table}}. Only its machine changes it: send it an event, `<machine>.send(ctx, id, event)`. If no event does what you need, add a transition to the machine. A migration that writes a deadline itself calls `machines.wakeTimers(ctx)` after, or the timers' loop may sleep past it.",
       insert:
-        "{{table}} rows hold a machine's state ({{owned}}), so they're born by an event: `<machine>.create(ctx, fields, event)` runs its start transition and arms its timers. Don't insert them directly.",
+        "{{table}} rows hold a machine's state ({{owned}}), so they're born by an event: `<machine>.create(ctx, fields, event)` runs its start transition and sets its deadlines. Don't insert them directly.",
       replace:
         "A replace on {{table}} rewrites a machine's state ({{owned}}). Patch the app's own fields instead, and change the state by sending the machine an event.",
       delete:
-        "{{table}} rows hold a machine's state ({{owned}}), and deleting one skips the machine: a pending timer, a refund or a link never happens. Send it to a final state (a deletion is a transition, like a project's DELETE), or from internal code `<machine>.purge(ctx, id)`, which cancels its timers and records it.",
+        "{{table}} rows hold a machine's state ({{owned}}), and deleting one skips the machine: a pending timer, a refund or a link never happens. Send it to a final state (a deletion is a transition, like a project's DELETE), or from internal code `<machine>.purge(ctx, id)`, which records it.",
       unknownTable:
         "This {{method}} {{verb}} `{{key}}`{{via}}, which by its name is a machine's state. If that's so, send the machine an event instead. If it isn't, name the table, `{{named}}`, so this rule can tell.",
       unresolved:
@@ -92,9 +91,9 @@ export default {
 
   create(context) {
     const types = typesOf(context);
-    // State fields that aren't machines yet, and their timers: the app's.
+    // State fields that aren't machines yet: the app's.
     const notMachines = new Set(context.options[0]?.notMachines ?? []);
-    const isFree = (table, key) => notMachines.has(`${table}.${isTimersName(key) ? key.slice(0, -"Timers".length) : key}`);
+    const isFree = (table, key) => notMachines.has(`${table}.${key}`);
     // Each table's state fields, from the app's types, less those; null without types.
     const owned = withoutFree(stateFieldsOf(types, context.filename), isFree);
 
@@ -147,7 +146,7 @@ export default {
     function keysIn(value, keys) {
       const found = new Map();
       const add = (key, node, verb, via) => {
-        if ((keys ? keys.has(key) : isOwnedName(key)) && !found.has(key)) found.set(key, { key, node, verb, via });
+        if ((keys ? keys.has(key) : isStateName(key)) && !found.has(key)) found.set(key, { key, node, verb, via });
       };
       collect(value, { at: value, via: "", keys, add, depth: 0 });
       if (types)
@@ -157,7 +156,7 @@ export default {
     }
     // The keys to look for in a value's type: the known ones, or its state-named properties.
     const typedKeys = (node, keys) =>
-      keys ?? (types ? types.checker.getApparentType(types.typeAt(unwrap(node))).getProperties().map((p) => p.name).filter(isOwnedName) : []);
+      keys ?? (types ? types.checker.getApparentType(types.typeAt(unwrap(node))).getProperties().map((p) => p.name).filter(isStateName) : []);
 
     function collect(node, { at, via, keys, add, depth }) {
       node = unwrap(node);
@@ -241,8 +240,8 @@ export default {
         // Without types, a state-named key on a table the list names is the app's.
         const written = (value ? keysIn(value, fields ? new Set(fields) : null) : []).filter((item) => !tables?.every((name) => isFree(name, item.key)));
         if (method !== "patch") {
-          // The message names the state fields; their timers go with them.
-          const named = (fields ?? written.map((item) => item.key)).filter((key) => !isTimersName(key) || !(fields ?? []).includes(key.slice(0, -"Timers".length)));
+          // The message names the state fields.
+          const named = fields ?? written.map((item) => item.key);
           if (fields || written.length) report(method, { table: table ?? "this table", owned: named.join(", ") });
           return;
         }

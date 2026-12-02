@@ -15,7 +15,7 @@ export default [{ files: ["convex/**/*.ts"], ...machines.recommended({ notMachin
 | | |
 | --- | --- |
 | `no-optional-on-machine-tables.js` | No optional or nullable fields next to a machine's state union, however deep, and no `v.any()` or `v.record` there |
-| `no-direct-state-writes.js` | No `ctx.db.insert`, `patch`, `replace` or `delete` that writes a machine's state or timers or skips its machine, and no write it can't read |
+| `no-direct-state-writes.js` | No `ctx.db.insert`, `patch`, `replace` or `delete` that writes a machine's state (its deadlines included) or skips its machine, and no write it can't read |
 | `no-brand-bypass.js` | No direct call to the machines' delivery outside `convex/machines.ts`, and no `_handler` outside tests: the two ways round the internal brand |
 | `require-disable-reason.js` | An `eslint-disable` that turns any of them off must say why |
 
@@ -53,12 +53,12 @@ It allows optional data inside one state's member (`hint?` on `failed`), a field
 
 ## `no-direct-state-writes`
 
-Refuses a write that sets a machine's state field, and an insert, replace or delete on a machine's table: an insert skips the start transition (and its guards and timers), a replace rewrites the state, and a delete leaves whatever the machine was doing half done (a building version's project stuck in `building`, its refund never paid). A machine's timers, `stateTimers` or `<name>StateTimers` beside its state, are refused the same way. It follows the db however it's reached (`ctx.db`, `const { db } = ctx`, `({ db }) =>`, `ctx.db as any`, `const { patch } = ctx.db`, `ctx.db.patch.bind(ctx.db)`, `ctx["db"]["patch"]`), and the value however it's built (shorthand, spreads, conditional spreads, computed keys with a const name, `update.state = ...` and `Object.assign(update, ...)` before the call). With types it also reads an ID's table (`patch(projectId, ...)`, `delete(versionId)`) and the fields of any typed value, spread or parameter.
+Refuses a write that sets a machine's state field, and an insert, replace or delete on a machine's table: an insert skips the start transition (and its guards and deadlines), a replace rewrites the state, and a delete leaves whatever the machine was doing half done (a building version's project stuck in `building`, its refund never paid). A timer's deadline is a field of its state, so a write to it is refused the same way: a migration that has to write one disables the rule with its reason and calls `machines.wakeTimers(ctx)` after, so the timers' loop sees it. It follows the db however it's reached (`ctx.db`, `const { db } = ctx`, `({ db }) =>`, `ctx.db as any`, `const { patch } = ctx.db`, `ctx.db.patch.bind(ctx.db)`, `ctx["db"]["patch"]`), and the value however it's built (shorthand, spreads, conditional spreads, computed keys with a const name, `update.state = ...` and `Object.assign(update, ...)` before the call). With types it also reads an ID's table (`patch(projectId, ...)`, `delete(versionId)`) and the fields of any typed value, spread or parameter.
 
 ```
 This patch writes `state`, a machine's state on projects. Only its machine changes it: send it an event, `<machine>.send(ctx, id, event)`. If no event does what you need, add a transition to the machine.
 
-versions rows hold a machine's state (state), and deleting one skips the machine: a pending timer, a refund or a link never happens. Send it to a final state (a deletion is a transition, like a project's DELETE), or from internal code `<machine>.purge(ctx, id)`, which deletes its timers and records it.
+versions rows hold a machine's state (state), and deleting one skips the machine: a pending timer, a refund or a link never happens. Send it to a final state (a deletion is a transition, like a project's DELETE), or from internal code `<machine>.purge(ctx, id)`, which records it.
 ```
 
 In this repo it runs on the example apps, and it's off for their tests, `types.check.ts` and the fixtures, which write it on purpose to prove the guards refuse it. Machine modules aren't exempt.

@@ -71,7 +71,7 @@ syntaxTester.run("no-direct-state-writes", rule, {
       errors: [
         {
           message:
-            "This patch writes `state`, which belongs to a machine on projects. Only its machine changes it: send it an event, `<machine>.send(ctx, id, event)`. If no event does what you need, add a transition to the machine.",
+            "This patch writes `state`, which belongs to a machine on projects. Only its machine changes it: send it an event, `<machine>.send(ctx, id, event)`. If no event does what you need, add a transition to the machine. A migration that writes a deadline itself calls `machines.wakeTimers(ctx)` after, or the timers' loop may sleep past it.",
         },
       ],
     },
@@ -131,7 +131,7 @@ syntaxTester.run("no-direct-state-writes", rule, {
       errors: [
         {
           message:
-            "versions rows hold a machine's state (state), so they're born by an event: `<machine>.create(ctx, fields, event)` runs its start transition and arms its timers. Don't insert them directly.",
+            "versions rows hold a machine's state (state), so they're born by an event: `<machine>.create(ctx, fields, event)` runs its start transition and sets its deadlines. Don't insert them directly.",
         },
       ],
     },
@@ -207,9 +207,12 @@ syntaxTester.run("no-direct-state-writes", rule, {
       code: `const write = ctx.db.replace; await write("projects", id, { ...project, state: next });`,
       errors: [{ messageId: "replace" }],
     },
-    // A machine's timers, beside its state: an agent "fixing" a stuck timer.
-    { code: `await ctx.db.patch("versions", id, { stateTimers: [] });`, errors: [{ messageId: "patch", data: { verb: "writes", via: "", key: "stateTimers", table: "versions" } }] },
-    { code: `await ctx.db.patch("lamps", id, { powerStateTimers: [] });`, errors: [{ messageId: "patch", data: { verb: "writes", via: "", key: "powerStateTimers", table: "lamps" } }] },
+    // A timer's deadline is in its state: an agent "fixing" a stuck timer writes the state.
+    {
+      code: `await ctx.db.patch("versions", id, { state: { ...version.state, timeoutAt: Date.now() + 20_000 } });`,
+      errors: [{ messageId: "patch", data: { verb: "writes", via: "", key: "state", table: "versions" } }],
+    },
+    { code: `await ctx.db.patch("lamps", id, { powerState: { kind: "on", offAt: 0 } });`, errors: [{ messageId: "patch", data: { verb: "writes", via: "", key: "powerState", table: "lamps" } }] },
     // A write it can't read is reported, not passed: spread arguments, as a helper extraction makes.
     {
       code: `const args = ["projects", id, { name }]; await ctx.db.patch(...args);`,
@@ -238,9 +241,8 @@ const notMachines = [{ notMachines: ["renewals.state"] }];
 syntaxTester.run("no-direct-state-writes, with notMachines", rule, {
   valid: [
     `await ctx.db.patch("renewals", renewalId, { state: { kind: "paid", paidAt: Date.now() } });`,
-    `await ctx.db.insert("renewals", { memberId, state: { kind: "pending" }, stateTimers: [] });`,
+    `await ctx.db.insert("renewals", { memberId, state: { kind: "pending" } });`,
     `await ctx.db.replace("renewals", renewalId, { memberId, state: { kind: "pending" } });`,
-    `await ctx.db.patch("renewals", renewalId, { stateTimers: [] });`,
   ].map((code) => ({ code, options: notMachines })),
   invalid: [
     // Without the list, the same write is a machine's.
@@ -281,10 +283,10 @@ typedTester.run("no-direct-state-writes, with types", rule, {
     `declare const value: Record<string, unknown>; await ctx.db.patch(accountId, value);`,
   ]),
   invalid: typed(prelude, [
-    // A version's timers, which the data model has beside its state.
+    // A building version's deadline, which the data model has in its state: a migration's write, refused like any.
     {
-      code: `await ctx.db.patch(versionId, { stateTimers: [] });`,
-      errors: [{ messageId: "patch", data: { verb: "writes", via: "", key: "stateTimers", table: "versions" } }],
+      code: `await ctx.db.patch(versionId, { state: { kind: "building", model: "primary", timeoutAt: Date.now() + 20_000 } });`,
+      errors: [{ messageId: "patch", data: { verb: "writes", via: "", key: "state", table: "versions" } }],
     },
     // The brief's example again: now the ID's type names the table.
     {
@@ -332,7 +334,7 @@ typedTester.run("no-direct-state-writes, with types", rule, {
       errors: [
         {
           message:
-            "versions rows hold a machine's state (state), and deleting one skips the machine: a pending timer, a refund or a link never happens. Send it to a final state (a deletion is a transition, like a project's DELETE), or from internal code `<machine>.purge(ctx, id)`, which cancels its timers and records it.",
+            "versions rows hold a machine's state (state), and deleting one skips the machine: a pending timer, a refund or a link never happens. Send it to a final state (a deletion is a transition, like a project's DELETE), or from internal code `<machine>.purge(ctx, id)`, which records it.",
         },
       ],
     },
@@ -352,7 +354,7 @@ typedTester.run("no-direct-state-writes, with types", rule, {
 typedTester.run("no-direct-state-writes, with types and notMachines", rule, {
   valid: typed(prelude, [
     `await ctx.db.patch(renewalId, { state: { kind: "paid", paidAt: 1 } });`,
-    `await ctx.db.insert("renewals", { memberId: "mia", state: { kind: "pending" }, stateTimers: [] });`,
+    `await ctx.db.insert("renewals", { memberId: "mia", state: { kind: "pending" } });`,
     `await ctx.db.delete(renewalId);`,
     `declare const value: Record<string, unknown>; await ctx.db.patch(renewalId, value);`,
   ]).map((test) => ({ ...test, options: notMachines })),

@@ -5,7 +5,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { color, guest, HEARTBEAT_MS, job, kit, KIT_MS, machines, MAX_RUN_MS, part, ping, poll, power, probe, room, tester, TICK_MS } from "./fixtures/machines.fixture.js";
 import schema from "./fixtures/schema.fixture.js";
-import { defineMachine, defineMachines, deliveryArgs, machineTimers, missingDescriptions, type AppCtx } from "./machine.js";
+import { defineMachine, defineMachines, deliveryArgs, missingDescriptions, type AppCtx } from "./machine.js";
 import { duration, explainTransitions, linkedDiagram, stateDiagram } from "./mermaid.js";
 import { advance, asInternal, components, historyOf, initFixtureTest, modules } from "./setup.test.js";
 
@@ -41,15 +41,14 @@ const internal = (ctx: Ctx) => asInternal(machines, ctx);
 const MIA = { subject: "mia" };
 const jobState = (t: T, id: GenericId<"jobs">) => t.run(async (ctx) => (await ctx.db.get("jobs", id))!.state);
 const history = (t: T, machine: string, subject: string) => historyOf(t, machine, subject);
-// A machine's timers on a row: `<field>Timers`, beside its state. None once the row is gone.
-const timers = (t: T, machine: string, subject: string) =>
-  t.run(async (ctx) => {
-    const { table, field } = machines.manifests.find((manifest) => manifest.name === machine)!;
-    const row = (await ctx.db.get(table as never, subject as never)) as Record<string, unknown> | null;
-    return (row?.[`${field}Timers`] ?? []) as { event: string; dueAt: number; job: GenericId<"_scheduled_functions"> }[];
-  });
-// Scheduled functions still waiting to run.
-const pendingJobs = (t: T) => t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).filter((job) => job.state.kind === "pending"));
+// A row's pending timers: the deadlines in its state, as survey reports them. None once the row is gone.
+const timers = (t: T, machine: { survey(ctx: never, id: never): Promise<{ timers: { event: string; dueAt: number }[] } | null> }, subject: string) =>
+  t.run(async (ctx) => (await machine.survey((await internal(ctx)) as never, subject as never))?.timers ?? []);
+// The app's own scheduled functions: a timer schedules none.
+const appJobs = (t: T) => t.run(async (ctx) => await ctx.db.system.query("_scheduled_functions").collect());
+type Failure = { machine: string; subject: string; state: string; event: string; dueAt: number; error: string; attempts: number; retryAt: number };
+const failing = (t: T) => t.query(makeFunctionReference<"query", Record<string, never>, Failure[]>("fixtures/machines.fixture:failingTimersLive"), {});
+const retryTimers = makeFunctionReference<"mutation", { machine?: string; state?: string; event?: string }, number>("fixtures/machines.fixture:retryTimers");
 const ledger = (t: T) => t.run(async (ctx) => (await ctx.db.query("ledger").collect()).map((row) => row.note));
 async function created<R>(result: Promise<R>) {
   const done = (await result) as { status: string; id?: unknown };
@@ -74,7 +73,7 @@ const poke = (t: T, id: GenericId<"testers">) => t.run((ctx) => tester.send(ctx,
 const builders = { mutation: mutationGeneric, internalMutation: internalMutationGeneric, internalQuery: internalQueryGeneric };
 // A tiny schema and machine, for the definition checks.
 const tiny = defineSchema({
-  things: defineTable({ state: v.union(v.object({ kind: v.literal("here") }), v.object({ kind: v.literal("gone") })), stateTimers: machineTimers }),
+  things: defineTable({ state: v.union(v.object({ kind: v.literal("here"), lateAt: v.number() }), v.object({ kind: v.literal("gone") })) }),
 });
 const defineThing = (rules: object, code: object = { callers: { anyone: () => true } }) =>
   thrown(() =>
@@ -82,7 +81,7 @@ const defineThing = (rules: object, code: object = { callers: { anyone: () => tr
   );
 
 describe("a row is born by an event", () => {
-  test("a guarded start picks the first state and its data, and arms that state's timers", async () => {
+  test("a guarded start picks the first state and its data, and that state's deadline fires", async () => {
     const t = initFixtureTest();
     const asMia = t.withIdentity(MIA);
     const retryAt = Date.now() + 5_000;
@@ -167,8 +166,9 @@ describe("timers", () => {
       await advance(t, 5_000);
     }
     expect(await jobState(t, id)).toEqual({ kind: "failed", attempt: 1, reason: "TOO_LONG" });
-    // Leaving `running` cancelled STALLED with it: nothing is pending.
-    expect(await timers(t, "job", id)).toEqual([]);
+    // Leaving `running` left STALLED's deadline with it: nothing is pending, and the app has scheduled nothing.
+    expect(await timers(t, job, id)).toEqual([]);
+    expect(await appJobs(t)).toEqual([]);
   });
 
   test("a timer chooses through guards, and the backoff grows from the data", async () => {
@@ -179,41 +179,43 @@ describe("timers", () => {
     expect(await jobState(t, id)).toEqual({ kind: "failed", attempt: 3, reason: "STALLED" });
   });
 
-  test("a timer whose step stays put fires again from now; one its guard refuses is spent, and logged with history off", async () => {
+  test("a timer whose step stays put fires again from now, and its last choice, with no guard, takes it on", async () => {
     const t = initFixtureTest();
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const watchedAt = Date.now();
     const id = await created(t.run((ctx) => poll.create(ctx, {}, { type: "WATCH", stopAt: 3 })));
     const state = () => t.run(async (ctx) => (await ctx.db.get("polls", id))!.state);
+    expect(await state()).toEqual({ kind: "watching", ticks: 0, stopAt: 3, tickAt: watchedAt + TICK_MS });
     await advance(t, TICK_MS * 2 + 100);
-    expect(await state()).toEqual({ kind: "watching", ticks: 2, stopAt: 3 });
-    expect(await timers(t, "poll", id)).toEqual([expect.objectContaining({ event: "TICK", dueAt: Date.now() - 100 + TICK_MS })]);
+    expect(await state()).toEqual({ kind: "watching", ticks: 2, stopAt: 3, tickAt: watchedAt + 3 * TICK_MS });
+    expect(await timers(t, poll, id)).toEqual([{ event: "TICK", dueAt: watchedAt + 3 * TICK_MS }]);
     await advance(t, TICK_MS * 3);
-    // The third tick, then the fourth: its guard refused it, so it's spent.
-    expect(await state()).toEqual({ kind: "watching", ticks: 3, stopAt: 3 });
-    expect(await timers(t, "poll", id)).toEqual([]);
-    // `history: false`: nothing is recorded, and the refusal goes to the logs instead.
+    // The third tick, then the fourth: its guard said no, so it went on to stopped.
+    expect(await state()).toEqual({ kind: "stopped" });
+    expect(await timers(t, poll, id)).toEqual([]);
+    expect(await failing(t)).toEqual([]);
+    // `history: false`: nothing is recorded.
     expect(await history(t, "poll", id)).toEqual([]);
-    expect(log).toHaveBeenCalledWith(`poll ${id}: refused TICK. It has ticked enough.`);
   });
 
   test("`after` is a finite number above 0, and `to` its own state isn't a re-entry: both are definition errors", () => {
     const states = (here: object) => ({ events: { anyone: { MAKE: {}, AGAIN: {} } }, states: { start: { on: { MAKE: { to: "here" } } }, here, gone: {} } });
     // `after: 0` with a step that stays would fire it in a loop.
     for (const after of [0, -1, NaN, Infinity])
-      expect(defineThing(states({ timers: { LATE: { after } }, on: { LATE: {}, AGAIN: { to: "gone" } } }))).toContain(
+      expect(defineThing(states({ timers: { LATE: { at: "lateAt", after } }, on: { LATE: {}, AGAIN: { to: "gone" } } }))).toContain(
         `"here"'s timer LATE is after ${after} ms: it must be finite and above 0.`,
       );
     expect(defineThing(states({ on: { AGAIN: { to: "here" } } }))).toContain(`"here" on AGAIN goes to its own state: leave \`to\` out to stay.`);
   });
 
-  test("a due time that isn't a finite number is WRONG_STATE, before anything is scheduled", async () => {
+  test("a deadline that isn't a finite number is WRONG_STATE, and nothing is saved", async () => {
     const t = initFixtureTest();
     const [id] = await makeTesters(t, 1);
-    for (const dueAt of [NaN, Infinity]) {
-      vi.spyOn(probe, "poke").mockImplementationOnce(async (_ctx, { state }) => ({ ...state, dueAt }));
+    const { dueAt } = (await testerState(t, id)) as { dueAt: number };
+    for (const wrong of [NaN, Infinity]) {
+      vi.spyOn(probe, "poke").mockImplementationOnce(async (_ctx, { state }) => ({ ...state, dueAt: wrong }));
       expect(await codeOf(poke(t, id))).toBe("WRONG_STATE");
     }
-    expect(await timers(t, "tester", id)).toHaveLength(1);
+    expect(await timers(t, tester, id)).toEqual([{ event: "DUE", dueAt }]);
   });
 
   test("inspect shows this caller's events and the pending timers, not their jobs; a caller with no role gets null", async () => {
@@ -233,99 +235,93 @@ describe("timers", () => {
     expect(await t.withIdentity({ subject: "sam" }).run((ctx) => job.inspect(ctx, id))).toBeNull();
   });
 
-  test("a timer whose step throws is one failed delivery: it stays, failedTimers lists it, and rearmTimer delivers it", async () => {
+  test("a timer whose step throws is recorded in the component, its writes undone, and retryTimers delivers it", async () => {
     const t = initFixtureTest();
     const [id] = await makeTesters(t, 1);
-    const spy = vi.spyOn(probe, "poke").mockImplementationOnce(async (ctx) => {
+    const { dueAt } = (await testerState(t, id)) as { dueAt: number };
+    const spy = vi.spyOn(probe, "due").mockImplementationOnce(async (ctx) => {
       await (ctx as Ctx).db.insert("ledger", { note: "half done" });
       throw new Error("payments service unavailable");
     });
     await advance(t, 61_000);
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(await testerState(t, id)).toMatchObject({ n: 0 });
+    expect(await testerState(t, id)).toMatchObject({ n: 0, dueAt });
     expect(await ledger(t)).toEqual([]);
-    expect(await t.run((ctx) => tester.inspect(ctx, id))).toMatchObject({ timers: [{ event: "DUE", dueAt: expect.any(Number) }] });
-    // An operator finds it without knowing the row, and retries it.
-    expect(await t.run(async (ctx) => machines.failedTimers(await internal(ctx), {}))).toEqual([{ machine: "tester", id, event: "DUE", dueAt: expect.any(Number) }]);
-    await t.run(async (ctx) => machines.rearmTimer(await internal(ctx), { machine: "tester", id, event: "DUE" }));
+    expect(await t.run((ctx) => tester.inspect(ctx, id))).toMatchObject({ timers: [{ event: "DUE", dueAt }] });
+    // An operator finds it without knowing the row, and once it's fixed, retries it.
+    expect(await failing(t)).toEqual([{ machine: "tester", subject: id, state: "idle", event: "DUE", dueAt, error: "payments service unavailable", attempts: 1, retryAt: dueAt + 60_000 }]);
+    expect(await t.mutation(retryTimers, { machine: "tester" })).toBe(1);
     await advance(t, 100);
-    expect(await testerState(t, id)).toMatchObject({ n: 1 });
-    // Its due time didn't move, so it's spent, and nothing is failed any more.
-    expect(await timers(t, "tester", id)).toEqual([]);
-    expect(await t.run(async (ctx) => machines.failedTimers(await internal(ctx), {}))).toEqual([]);
+    expect(await testerState(t, id)).toMatchObject({ n: 1, dueAt: Date.now() - 100 + 60_000 });
+    expect(await failing(t)).toEqual([]);
   });
 
-  test("failedTimers' limit counts failed deliveries only: other functions' failures can't hide an older stuck timer", async () => {
+  test("failingTimers runs from the app's internalQuery too, so a page can watch it live", async () => {
     const t = initFixtureTest();
     const [id] = await makeTesters(t, 1);
-    vi.spyOn(probe, "poke").mockRejectedValueOnce(new Error("payments service unavailable"));
+    expect(await failing(t)).toEqual([]);
+    vi.spyOn(probe, "due").mockRejectedValueOnce(new Error("payments service unavailable"));
     await advance(t, 61_000);
-    // Then a burst of newer failures from something else the app schedules.
-    const crashes = makeFunctionReference<"mutation", Record<string, never>>("fixtures/machines.fixture:crashes");
-    await t.run(async (ctx) => {
-      for (let i = 0; i < 3; i++) await ctx.scheduler.runAfter(0, crashes, {});
-    });
-    await advance(t, 100);
-    expect((await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).filter((job) => job.state.kind === "failed"))).length).toBe(4);
-    expect(await t.run(async (ctx) => machines.failedTimers(await internal(ctx), { limit: 1 }))).toEqual([{ machine: "tester", id, event: "DUE", dueAt: expect.any(Number) }]);
-  });
-
-  test("failedTimers runs from the app's internalQuery too, so a page can watch it live", async () => {
-    const t = initFixtureTest();
-    const [id] = await makeTesters(t, 1);
-    const failedTimersLive = makeFunctionReference<"query", { limit?: number }>("fixtures/machines.fixture:failedTimersLive");
-    expect(await t.query(failedTimersLive, {})).toEqual([]);
-    vi.spyOn(probe, "poke").mockRejectedValueOnce(new Error("payments service unavailable"));
-    await advance(t, 61_000);
-    expect(await t.query(failedTimersLive, {})).toEqual([{ machine: "tester", id, event: "DUE", dueAt: expect.any(Number) }]);
+    expect(await failing(t)).toEqual([expect.objectContaining({ machine: "tester", subject: id, event: "DUE" })]);
     // A query built with Convex's own builder has no brand.
-    expect(await codeOf(t.run((ctx) => machines.failedTimers(ctx as never, {})))).toBe("INTERNAL_ONLY");
+    expect(await codeOf(t.run((ctx) => machines.failingTimers(ctx as never)))).toBe("INTERNAL_ONLY");
   });
 
-  test("a timer's deletion is its step's first write: internal code that catches its guard's error can't commit it alone", async () => {
+  test("a failing timer goes with its state: the row can still move on another way, and the loop forgets the failure", async () => {
     const t = initFixtureTest();
     const [id] = await makeTesters(t, 1);
-    const [timer] = await timers(t, "tester", id);
-    vi.spyOn(probe, "ok").mockRejectedValueOnce(new Error("The guard crashed."));
-    const catchesDelivery = makeFunctionReference<"mutation", ObjectType<typeof deliveryArgs>>("fixtures/machines.fixture:catchesDelivery");
-    // Marked as writing only at its effect, the handler's catch would commit the deletion alone, and the timer would be gone.
-    expect(await codeOf(t.mutation(catchesDelivery, { machine: "tester", id, event: "DUE", dueAt: timer.dueAt }))).toContain("The guard crashed.");
-    expect(await timers(t, "tester", id)).toEqual([timer]);
-  });
-
-  test("armTimers arms a migrated row's timers for its state, as if it had just entered it, from internal code only", async () => {
-    const t = initFixtureTest();
-    const [id] = await makeTesters(t, 1);
-    const { dueAt } = (await testerState(t, id)) as { dueAt: number };
-    // A row a migration moved into `idle`: the state, and no timers yet.
-    await t.run((ctx) => ctx.db.patch("testers", id, { stateTimers: [] }));
-    expect(await codeOf(t.run((ctx) => tester.armTimers(ctx as never, id)))).toBe("INTERNAL_ONLY");
-    expect(await t.run(async (ctx) => tester.armTimers(await internal(ctx), id))).toEqual([{ event: "DUE", dueAt }]);
-    // Again replaces it: still one timer.
-    expect(await t.run(async (ctx) => tester.armTimers(await internal(ctx), id))).toEqual([{ event: "DUE", dueAt }]);
-    expect(await timers(t, "tester", id)).toEqual([expect.objectContaining({ event: "DUE", dueAt })]);
-    // It fires as any timer does, once.
+    vi.spyOn(probe, "due").mockRejectedValue(new Error("payments are down"));
     await advance(t, 61_000);
-    expect(await testerState(t, id)).toMatchObject({ n: 1 });
-    expect(await timers(t, "tester", id)).toEqual([]);
-  });
-
-  test("a failed timer goes with its state: the row can still move on another way", async () => {
-    const t = initFixtureTest();
-    const [id] = await makeTesters(t, 1);
-    vi.spyOn(probe, "poke").mockRejectedValue(new Error("payments are down"));
-    await advance(t, 61_000);
-    expect(await timers(t, "tester", id)).toHaveLength(1);
+    expect(await failing(t)).toHaveLength(1);
     expect(await t.run((ctx) => tester.send(ctx, id, { type: "STOP" }))).toMatchObject({ status: "done", to: "done" });
-    expect(await timers(t, "tester", id)).toEqual([]);
+    expect(await timers(t, tester, id)).toEqual([]);
+    // The failure's retry wakes the loop, which finds the deadline gone.
+    await advance(t, 60_000);
+    expect(await failing(t)).toEqual([]);
   });
 
-  test("a timer's step whose create is refused is one failed delivery too, which failedTimers lists", async () => {
+  test("a timer's step whose create is refused fails its delivery too, which failingTimers lists", async () => {
     const t = initFixtureTest();
     const kitId = await created(t.run((ctx) => kit.create(ctx, { name: "empty" }, { type: "OPEN" })));
     await advance(t, KIT_MS + 1_000);
-    expect(await t.run(async (ctx) => (await ctx.db.get("kits", kitId))!.state)).toEqual({ kind: "open" });
-    expect(await t.run(async (ctx) => machines.failedTimers(await internal(ctx), {}))).toEqual([expect.objectContaining({ machine: "kit", id: kitId, event: "LAPSED" })]);
+    expect(await t.run(async (ctx) => (await ctx.db.get("kits", kitId))!.state)).toMatchObject({ kind: "open" });
+    expect(await failing(t)).toEqual([expect.objectContaining({ machine: "kit", subject: kitId, state: "open", event: "LAPSED", error: expect.stringContaining("its start refused MADE") })]);
+  });
+
+  test("a delivery is skipped unless its row still holds that deadline, with or without the state it's due in", async () => {
+    const t = initFixtureTest();
+    const [id, other] = await makeTesters(t, 2);
+    const { dueAt } = (await testerState(t, id)) as { dueAt: number };
+    const deliver = (args: Partial<ObjectType<typeof deliveryArgs>>) => t.run(async (ctx) => (await machines.deliver(await internal(ctx), { machine: "tester", id, event: "DUE", ...args })).status);
+    // Another deadline, another state, or no deadline at all: nothing happens.
+    expect(await deliver({ dueAt: dueAt - 1 })).toBe("skipped");
+    expect(await deliver({ dueAt, state: "done" })).toBe("skipped");
+    expect(await deliver({})).toBe("skipped");
+    // The deadline it holds, before its time: a timer never fires early.
+    vi.setSystemTime(dueAt - 1);
+    expect(await deliver({ dueAt })).toBe("skipped");
+    // At its time, with no state, as a job scheduled with a timer's due time carries it: delivered once, as the deadline moves on.
+    vi.setSystemTime(dueAt);
+    expect(await deliver({ dueAt })).toBe("done");
+    expect(await deliver({ dueAt })).toBe("skipped");
+    expect(await testerState(t, id)).toMatchObject({ n: 1, dueAt: dueAt + 60_000 });
+    // A row that left the state, or is gone.
+    await t.run((ctx) => tester.send(ctx, other, { type: "STOP" }));
+    expect(await deliver({ id: other, dueAt })).toBe("skipped");
+    await t.run(async (ctx) => tester.purge(await internal(ctx), other));
+    expect(await deliver({ id: other, dueAt })).toBe("skipped");
+  });
+
+  test("a job scheduled for a timer's due time, which carries no state, and the loop deliver it once between them", async () => {
+    const t = initFixtureTest();
+    const [id] = await makeTesters(t, 1);
+    const { dueAt } = (await testerState(t, id)) as { dueAt: number };
+    const deliverRef = makeFunctionReference<"mutation", ObjectType<typeof deliveryArgs>>("fixtures/machines.fixture:deliver");
+    await t.run((ctx) => ctx.scheduler.runAt(dueAt, deliverRef, { machine: "tester", id, event: "DUE", dueAt }));
+    await advance(t, 60_000);
+    expect(await testerState(t, id)).toMatchObject({ n: 1, dueAt: dueAt + 60_000 });
+    expect((await history(t, "tester", id)).map(({ event, by }) => [event, by])).toEqual([["MAKE", "anyone"], ["DUE", "timer"]]); // prettier-ignore
+    expect(await failing(t)).toEqual([]);
   });
 });
 
@@ -438,7 +434,7 @@ describe("creates", () => {
     expect(await codeOf(t.mutation(buildKit, { kitId, count: 1, retry: true }))).toContain("The card was declined.");
     expect(await ledger(t)).toEqual([]);
     expect(await t.run((ctx) => ctx.db.query("parts").collect())).toEqual([]);
-    expect(await t.run(async (ctx) => (await ctx.db.get("kits", kitId))!.state)).toEqual({ kind: "open" });
+    expect(await t.run(async (ctx) => (await ctx.db.get("kits", kitId))!.state)).toMatchObject({ kind: "open" });
     expect(await t.mutation(buildKit, { kitId, count: 1, retry: false })).toMatchObject({ status: "done", created: { parts: [expect.any(String)] } });
     expect(await ledger(t)).toEqual(["charged for a part"]);
   });
@@ -658,7 +654,7 @@ describe("links", () => {
     const [a, ...others] = await makeTesters(t, 101);
     // The kit's FILL caught a part the empty kit's start refused and made its own, so its step fails as it returns: a refusal, ignored, its writes undone.
     expect(await t.run((ctx) => tester.send(ctx, a, { type: "STOCK" }))).toMatchObject({ status: "done" });
-    expect(await t.run(async (ctx) => (await ctx.db.get("kits", kitId))!.state)).toEqual({ kind: "open" });
+    expect(await t.run(async (ctx) => (await ctx.db.get("kits", kitId))!.state)).toMatchObject({ kind: "open" });
     expect(await ledger(t)).toEqual([]);
     expect((await history(t, "tester", a)).at(-1)).toMatchObject({
       kind: "ignored",
@@ -692,7 +688,7 @@ describe("links", () => {
       fill.mockRestore();
     }
     // The kit's step failed before saving or sending anything, and the tester's with it.
-    expect(await t.run(async (ctx) => (await ctx.db.get("kits", kitId))!.state)).toEqual({ kind: "open" });
+    expect(await t.run(async (ctx) => (await ctx.db.get("kits", kitId))!.state)).toMatchObject({ kind: "open" });
     expect(await t.run((ctx) => ctx.db.query("parts").collect())).toEqual([]);
     expect(await ledger(t)).toEqual([]);
     expect(await testerState(t, a)).toMatchObject({ n: 0 });
@@ -824,25 +820,30 @@ describe("links", () => {
 });
 
 describe("purge and the operator's functions", () => {
-  test("refuses a row that isn't in a final state unless forced, then cancels every timer on it, a stale one too, and records it", async () => {
+  test("refuses a row that isn't in a final state unless forced, then deletes it and records it: its deadlines go with it", async () => {
     const t = initFixtureTest();
     const id = await startJob(t);
-    // A timer a refactor left behind: no state has it any more.
-    const stale = await t.run(async (ctx) => (ctx.scheduler.runAfter(MAX_RUN_MS, makeFunctionReference<"mutation">("fixtures/machines.fixture:deliver"), { machine: "job", id, event: "RENAMED", dueAt: 1 })));
-    await t.run(async (ctx) => {
-      const row = (await ctx.db.get("jobs", id))!;
-      await ctx.db.patch("jobs", id, { stateTimers: [...row.stateTimers, { event: "RENAMED", dueAt: 1, job: stale }] });
-    });
-    expect(await timers(t, "job", id)).toHaveLength(3);
-    expect(await pendingJobs(t)).toHaveLength(3);
+    expect(await timers(t, job, id)).toHaveLength(2);
     expect(await codeOf(t.run((ctx) => job.purge(ctx as never, id)))).toBe("INTERNAL_ONLY");
     expect(await codeOf(t.run(async (ctx) => job.purge(await internal(ctx), id)))).toBe("NOT_FINAL");
     await t.run(async (ctx) => job.purge(await internal(ctx), id, { force: true }));
     expect(await t.run((ctx) => ctx.db.get("jobs", id))).toBeNull();
-    expect(await pendingJobs(t)).toEqual([]);
     expect((await history(t, "job", id)).at(-1)).toMatchObject({ kind: "purged", event: "", from: "running", to: "", by: "server", reasons: ["forced"] });
     await advance(t, MAX_RUN_MS + 1_000);
     expect(await history(t, "job", id)).toHaveLength(3);
+    expect(await appJobs(t)).toEqual([]);
+  });
+
+  test("a purged row's failing timer is stale, and the loop forgets it at its next run", async () => {
+    const t = initFixtureTest();
+    const [id] = await makeTesters(t, 1);
+    vi.spyOn(probe, "due").mockRejectedValue(new Error("payments are down"));
+    await advance(t, 61_000);
+    expect(await failing(t)).toHaveLength(1);
+    await t.run(async (ctx) => tester.purge(await internal(ctx), id, { force: true }));
+    expect(await failing(t)).toHaveLength(1);
+    await advance(t, 60_000);
+    expect(await failing(t)).toEqual([]);
   });
 
   test("pruning history is bounded, oldest first, and keeps what's newer", async () => {
@@ -865,8 +866,11 @@ describe("purge and the operator's functions", () => {
     // A type error without the casts (types.check.ts), and INTERNAL_ONLY with them.
     const calls: ((ctx: Ctx) => Promise<unknown>)[] = [
       (ctx: Ctx) => machines.deliver(ctx as never, { machine: "tester", id, event: "DUE", dueAt: Date.now() + 60_000 }),
-      (ctx: Ctx) => machines.rearmTimer(ctx as never, { machine: "tester", id, event: "DUE" }),
-      (ctx: Ctx) => machines.failedTimers(ctx as never, {}),
+      (ctx: Ctx) => machines.timerWork(ctx as never, {} as never),
+      (ctx: Ctx) => machines.timerRun(ctx as never, { items: [], stale: [] } as never),
+      (ctx: Ctx) => machines.failingTimers(ctx as never),
+      (ctx: Ctx) => machines.retryTimers(ctx as never, {}),
+      (ctx: Ctx) => machines.wakeTimers(ctx as never),
       (ctx: Ctx) => machines.pruneHistory(ctx as never, { before: Date.now() }),
     ];
     for (const call of calls) expect(await codeOf(t.run((ctx) => call(ctx)))).toBe("INTERNAL_ONLY");
@@ -884,7 +888,7 @@ describe("an operator's survey, and the viewer's functions", () => {
     const survey = await t.run(async (ctx) => job.survey(await internal(ctx), id));
     expect(survey).toEqual({
       kind: "running",
-      state: { kind: "running", attempt: 1, deadline: Date.now() + HEARTBEAT_MS, note: "" },
+      state: { kind: "running", attempt: 1, deadline: Date.now() + HEARTBEAT_MS, note: "", tooLongAt: Date.now() + MAX_RUN_MS },
       events: [
         { event: "HEARTBEAT", from: "server", to: null, allowed: "needs_input", reasons: [], guards: [], fields: ["note"] },
         { event: "FINISH", from: "server", to: "done", allowed: true, reasons: [], guards: [], fields: [] },
@@ -920,7 +924,7 @@ describe("an operator's survey, and the viewer's functions", () => {
     const t = initFixtureTest();
     const pollId = await created(t.run((ctx) => poll.create(ctx, {}, { type: "WATCH", stopAt: 0 })));
     expect((await t.run(async (ctx) => poll.survey(await internal(ctx), pollId)))!.events).toEqual([
-      { event: "TICK", from: "timer", to: null, allowed: false, code: "GUARD_BLOCKED", reasons: ["It has ticked enough."], guards: [{ guard: "more", passed: false }], fields: [] },
+      { event: "TICK", from: "timer", to: "stopped", allowed: true, reasons: [], guards: [{ guard: "more", passed: false }], fields: [] },
       { event: "STOP", from: "anyone", to: "stopped", allowed: true, reasons: [], guards: [], fields: [] },
     ]);
     await t.run((ctx) => poll.send(ctx, pollId, { type: "STOP" }));
@@ -962,9 +966,9 @@ describe("an operator's survey, and the viewer's functions", () => {
     const made = t.run((ctx) => viewer.create(ctx, { machine: "job", fields: { owner: "mia" }, event: { type: "SUBMIT" } }));
     expect(await made).toMatchObject({ status: "done", from: "start", to: "queued" });
     const id = (await created(made)) as GenericId<"jobs">;
-    // A server event, without the internal ctx: timers are armed as ever.
+    // A server event, without the internal ctx: its deadlines are set as ever.
     expect(await t.run((ctx) => viewer.send(ctx, { machine: "job", id, event: { type: "START" } }))).toEqual({ status: "done", from: "queued", to: "running", created: {} });
-    expect(await timers(t, "job", id)).toHaveLength(2);
+    expect(await timers(t, job, id)).toHaveLength(2);
     // What the state refuses, it refuses an operator too, and a payload is checked.
     expect(await t.run((ctx) => viewer.send(ctx, { machine: "job", id, event: { type: "CANCEL" } }))).toMatchObject({ status: "rejected", code: "NOT_ACCEPTED" });
     expect(await codeOf(t.run((ctx) => viewer.send(ctx, { machine: "job", id, event: { type: "HEARTBEAT" } })))).toBe("INVALID_EVENT");
@@ -1000,8 +1004,11 @@ describe("an operator's survey, and the viewer's functions", () => {
     expect(await t.run((ctx) => viewer.counts(ctx, { machine: "guest", limit: 1 }))).toEqual({ counts: { inside: 1, left: 1, sentHome: 0 }, capped: true, limit: 1, indexed: true });
     await startJob(t);
     await startJob(t);
-    expect(await t.run((ctx) => viewer.counts(ctx, { machine: "job" }))).toMatchObject({ counts: { queued: 0, running: 2 }, capped: false, indexed: false });
-    expect(await t.run((ctx) => viewer.counts(ctx, { machine: "job", limit: 1 }))).toMatchObject({ counts: { running: 1 }, capped: true, limit: 1 });
+    // A timer's index begins with `state.kind` too.
+    expect(await t.run((ctx) => viewer.counts(ctx, { machine: "job" }))).toMatchObject({ counts: { queued: 0, running: 2 }, capped: false, indexed: true });
+    for (let index = 0; index < 2; index++) await t.run((ctx) => ping.create(ctx, {}, { type: "CREATE", stopAt: 1 }));
+    expect(await t.run((ctx) => viewer.counts(ctx, { machine: "ping" }))).toMatchObject({ counts: { counting: 2, stopped: 0 }, capped: false, indexed: false });
+    expect(await t.run((ctx) => viewer.counts(ctx, { machine: "ping", limit: 1 }))).toMatchObject({ counts: { counting: 1 }, capped: true, limit: 1 });
     // A state's rows, newest first: the row's own fields, its state, and when it entered it.
     const inside = (await t.run((ctx) => viewer.rows(ctx, { table: "guests", machine: "guest", kind: "inside" })))!;
     expect(inside).toMatchObject({ more: false, capped: false, rows: [{ id: guests[2], fields: { name: "Ali" }, states: { guest: { kind: "inside", timers: [], since: expect.any(Number) } } }, { id: guests[1] }] });
@@ -1042,13 +1049,9 @@ describe("the checks at definition and in the catalog", () => {
       { callers: { anyone: () => true } },
     );
     expect(thrown(() => defineMachines(schema, [power, rival, ...rest], builders))).toContain("lamps.powerState belongs to power and rival: a state field has one machine.");
-    // A machine that keeps history needs the component, and one with timers its timer field.
+    // A machine that keeps history needs the component, and machines with timers the loop that delivers them.
     expect(thrown(() => defineMachines(schema, [power, ...rest], builders))).toContain("power keeps history, so install the stateMachines component and pass `component`");
-    const untimed = defineSchema({ things: defineTable({ state: v.union(v.object({ kind: v.literal("here") }), v.object({ kind: v.literal("gone") })) }) });
-    const expiring = { start: { on: { MAKE: { to: "here" } } }, here: { timers: { EXPIRE: { after: 1_000 } }, on: { EXPIRE: { to: "gone" } } }, gone: {} };
-    expect(
-      thrown(() => defineMachine(untimed, { name: "thing", table: "things", callers: { anyone: "" }, events: { anyone: { MAKE: {} } }, states: expiring } as never, { callers: { anyone: () => true } } as never)),
-    ).toContain("it has timers, so things needs `stateTimers: machineTimers` beside state.");
+    expect(thrown(() => defineMachines(schema, [power, ...rest], builders))).toContain("job, poll, kit, tester have timers, which one Batch Worker loop delivers.");
     // The fixtures' catalog has them all already.
     expect(thrown(() => defineMachines(schema, [power, ...rest], builders))).toContain("power is already in a catalog");
   });
@@ -1136,7 +1139,7 @@ describe("the checks at definition and in the catalog", () => {
     const events = { events: { anyone: { MAKE: {} }, thing: { PING: {} } } };
     const code = { callers: { anyone: () => true }, links: { "thing.PING": () => [] } };
     const sending = (on: object) => ({
-      states: { start: { on: { MAKE: { to: "here" } } }, here: { timers: { LATE: { after: 1_000 } }, on: { PING: { to: "gone" }, ...on } }, gone: {} },
+      states: { start: { on: { MAKE: { to: "here" } } }, here: { timers: { LATE: { at: "lateAt", after: 1_000 } }, on: { PING: { to: "gone" }, ...on } }, gone: {} },
       ...events,
     });
     expect(defineThing(sending({ LATE: { to: "gone", sends: [{ machine: "thing", event: "PING" }] } }), code)).toContain(
@@ -1149,7 +1152,7 @@ describe("the checks at definition and in the catalog", () => {
 
   test("an `at` timer must name a required number field: an optional one is refused", () => {
     const loose = defineSchema({
-      tasks: defineTable({ state: v.union(v.object({ kind: v.literal("waiting"), retryAt: v.optional(v.number()) }), v.object({ kind: v.literal("done") })), stateTimers: machineTimers }),
+      tasks: defineTable({ state: v.union(v.object({ kind: v.literal("waiting"), retryAt: v.optional(v.number()) }), v.object({ kind: v.literal("done") })) }),
     });
     const rules = {
       name: "task",
@@ -1170,8 +1173,8 @@ describe("state fields that aren't machines yet", () => {
   // will be machines later.
   const renewalState = v.union(v.object({ kind: v.literal("pending") }), v.object({ kind: v.literal("paid"), paidAt: v.number() }));
   const adopting = defineSchema({
-    things: defineTable({ label: v.string(), state: v.union(v.object({ kind: v.literal("here") }), v.object({ kind: v.literal("gone") })), stateTimers: machineTimers, refundState: renewalState }),
-    renewals: defineTable({ memberId: v.string(), state: renewalState, stateTimers: machineTimers }),
+    things: defineTable({ label: v.string(), state: v.union(v.object({ kind: v.literal("here") }), v.object({ kind: v.literal("gone") })), refundState: renewalState }),
+    renewals: defineTable({ memberId: v.string(), state: renewalState }),
   });
   const notMachines = ["renewals.state", "things.refundState"] as const;
   const makeThing = () =>
@@ -1225,9 +1228,9 @@ describe("state fields that aren't machines yet", () => {
     const renew = catalog.mutation({
       args: { memberId: v.string() },
       handler: async (ctx, { memberId }) => {
-        const id = await ctx.db.insert("renewals", { memberId, state: { kind: "pending" }, stateTimers: [] });
+        const id = await ctx.db.insert("renewals", { memberId, state: { kind: "pending" } });
         await ctx.db.patch("renewals", id, { state: { kind: "paid", paidAt: 1 } });
-        await ctx.db.replace("renewals", id, { memberId, state: { kind: "paid", paidAt: 2 }, stateTimers: [] });
+        await ctx.db.replace("renewals", id, { memberId, state: { kind: "paid", paidAt: 2 } });
         return id;
       },
     });
@@ -1243,7 +1246,7 @@ describe("state fields that aren't machines yet", () => {
       // @ts-expect-error things.state belongs to a machine
       handler: async (ctx, { id }) => await ctx.db.patch("things", id, { state: { kind: "gone" } }),
     });
-    const thing = await t.run((ctx) => ctx.db.insert("things", { label: "x", state: { kind: "here" }, stateTimers: [], refundState: { kind: "pending" } }));
+    const thing = await t.run((ctx) => ctx.db.insert("things", { label: "x", state: { kind: "here" }, refundState: { kind: "pending" } }));
     expect(await codeOf(t.run((ctx) => body(sneak, ctx, { id: thing })))).toBe("STATE_WRITE_OUTSIDE_MACHINE");
   });
 
@@ -1269,9 +1272,9 @@ describe("state fields that aren't machines yet", () => {
       // @ts-expect-error renewals.state is a state field, so without the list it's a machine's
       db.patch("renewals", id, { state: { kind: "pending" } }),
       // @ts-expect-error and its rows are born by an event
-      db.insert("renewals", { memberId: "mia", state: { kind: "pending" }, stateTimers: [] }),
-      free.patch("renewals", id, { state: { kind: "pending" }, stateTimers: [] }),
-      free.insert("renewals", { memberId: "mia", state: { kind: "pending" }, stateTimers: [] }),
+      db.insert("renewals", { memberId: "mia", state: { kind: "pending" } }),
+      free.patch("renewals", id, { state: { kind: "pending" } }),
+      free.insert("renewals", { memberId: "mia", state: { kind: "pending" } }),
     ];
     expect(check).toBeTypeOf("function");
   });
@@ -1281,7 +1284,7 @@ describe("state fields that aren't machines yet", () => {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars -- only its types are checked
     const tables = defineSchema({
       requests: defineTable({ at: v.number(), nearby: v.optional(v.boolean()) }),
-      things: defineTable({ label: v.optional(v.string()), state: v.union(v.object({ kind: v.literal("here") })), stateTimers: machineTimers }),
+      things: defineTable({ label: v.optional(v.string()), state: v.union(v.object({ kind: v.literal("here") })) }),
     });
     type DM = DataModelFromSchemaDefinition<typeof tables>;
     const check = (db: AppCtx<DM>["db"], request: GenericId<"requests">, thing: GenericId<"things">) => [
@@ -1290,7 +1293,7 @@ describe("state fields that aren't machines yet", () => {
       db.delete("requests", request),
       db.patch("things", thing, { label: "x" }),
       // @ts-expect-error things is still a machine's
-      db.insert("things", { state: { kind: "here" }, stateTimers: [] }),
+      db.insert("things", { state: { kind: "here" } }),
     ];
     expect(check).toBeTypeOf("function");
   });
@@ -1300,7 +1303,7 @@ describe("descriptions", () => {
   // A light that dims itself: a description on the machine, its states, a
   // timer, and its transitions, the first of a list left bare.
   const lights = defineSchema({
-    lights: defineTable({ state: v.union(v.object({ kind: v.literal("off") }), v.object({ kind: v.literal("on") })), stateTimers: machineTimers }),
+    lights: defineTable({ state: v.union(v.object({ kind: v.literal("off") }), v.object({ kind: v.literal("on"), offAt: v.number() })) }).index("by_state_offAt", ["state.kind", "state.offAt"]),
   });
   const light = defineMachine(
     lights,
@@ -1316,7 +1319,7 @@ describe("descriptions", () => {
         off: { description: "Dark, until someone switches it on.", on: { SWITCH: [{ guard: "daylight" }, { to: "on", description: "After dark, someone wants to see the hallway." }] } },
         on: {
           description: "Lit; it goes off by itself after an hour.",
-          timers: { DIM: { after: 3_600_000, description: "An hour has passed since it came on." } },
+          timers: { DIM: { at: "offAt", after: 3_600_000, description: "An hour has passed since it came on." } },
           on: { DIM: { to: "off", description: "Nobody needed it that long: it saves power." }, SWITCH: { to: "off", description: "  " } },
         },
       },
@@ -1330,8 +1333,8 @@ describe("descriptions", () => {
     expect(manifest.states).toEqual([
       { kind: "off", description: "Dark, until someone switches it on.", data: [], fields: [], final: false, timers: [] },
       {
-        ...{ kind: "on", description: "Lit; it goes off by itself after an hour.", data: [], fields: [], final: false },
-        timers: [{ event: "DIM", after: 3_600_000, description: "An hour has passed since it came on." }],
+        ...{ kind: "on", description: "Lit; it goes off by itself after an hour.", data: ["offAt"], fields: [{ name: "offAt", type: "number", optional: false }], final: false },
+        timers: [{ event: "DIM", at: "offAt", after: 3_600_000, description: "An hour has passed since it came on." }],
       },
     ]);
     expect(manifest.transitions.map(({ from, event, description }) => [from, event, description])).toEqual([
@@ -1347,8 +1350,9 @@ describe("descriptions", () => {
   });
 
   test("each event's payload has its fields' types, as TypeScript writes them, beside the names it always had", () => {
+    const plain = defineSchema({ lights: defineTable({ state: v.union(v.object({ kind: v.literal("off") }), v.object({ kind: v.literal("on") })) }) });
     const typed = defineMachine(
-      lights,
+      plain,
       {
         name: "light",
         table: "lights",
@@ -1376,7 +1380,7 @@ describe("descriptions", () => {
     expect(missingDescriptions([light.manifest])).toEqual(["light: off on SWITCH (1 of 2)", "light: on on SWITCH"]);
     expect(missingDescriptions([poll.manifest, light.manifest])).toEqual([
       ...["poll: the machine", "poll: state watching", "poll: watching's timer TICK", "poll: state stopped"],
-      ...["poll: start on WATCH", "poll: watching on TICK", "poll: watching on STOP"],
+      ...["poll: start on WATCH", "poll: watching on TICK (1 of 2)", "poll: watching on TICK (2 of 2)", "poll: watching on STOP"],
       ...["light: off on SWITCH (1 of 2)", "light: on on SWITCH"],
     ]);
     expect(missingDescriptions([])).toEqual([]);
@@ -1439,7 +1443,8 @@ describe("diagrams", () => {
     expect(jobs).toContain("waiting --> failed : CANCEL (owner) / cancel");
     // An effect may create several rows, and a stay-put timer fires again.
     expect(stateDiagram(kit.manifest)).toContain("open --> built : BUILD(count, retry) (anyone) / build, creates 1+ part by MADE");
-    expect(stateDiagram(poll.manifest)).toContain("watching --> watching : TICK after 1 second [more] / tick");
+    expect(stateDiagram(poll.manifest)).toContain("watching --> watching : TICK after 1 second [1. more] / tick");
+    expect(stateDiagram(poll.manifest)).toContain("watching --> stopped : TICK after 1 second [else]");
   });
 
   test("optional state data draws with `?`, and machines on one row are drawn born together", () => {

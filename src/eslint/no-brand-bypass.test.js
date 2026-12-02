@@ -16,8 +16,8 @@ syntaxTester.run("no-brand-bypass", rule, {
     `await ctx.runMutation(internal.projects.report, { versionId, event, reportId });`,
     // The catalog's other parts.
     `export const { mutation, internalMutation } = machines;`,
-    `await ctx.scheduler.runAfter(0, internal.machines.failedTimers, {});`,
-    `const rows = await machines.failedTimers(ctx, {});`,
+    `await ctx.scheduler.runAfter(0, internal.machines.failingTimers, {});`,
+    `const rows = await machines.failingTimers(ctx);`,
     // Something else's deliver, and a handler that isn't Convex's.
     `await runtime.deliver(ctx, args);`,
     `const { deliver } = options;`,

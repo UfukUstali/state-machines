@@ -7,12 +7,6 @@
 /** A machine's state field is named `state`, or `<name>State`. */
 export const isStateName = (name) => name === "state" || (typeof name === "string" && name.endsWith("State"));
 
-/** Its timers sit beside it: `stateTimers`, or `<name>StateTimers`. */
-export const isTimersName = (name) => typeof name === "string" && name.endsWith("Timers") && isStateName(name.slice(0, -"Timers".length));
-
-/** What only the library writes on a machine's row: its state, and its timers. */
-export const isOwnedName = (name) => isStateName(name) || isTimersName(name);
-
 const WRAPPERS = new Set([
   "TSAsExpression",
   "TSNonNullExpression",
@@ -134,12 +128,12 @@ export function typesOf(context) {
 }
 
 /**
- * Each table's state fields, and their timer fields, read off the app's
- * DataModel: the nearest `_generated/dataModel.d.ts` above the linted file. A
- * state field is named `state` or `<name>State` and holds a union of objects
- * tagged with a string `kind`, which is what `defineMachine` and the catalog
- * require. Its timers are `<field>Timers`, beside it. Null when there's no
- * type information, or no data model to read.
+ * Each table's state fields, read off the app's DataModel: the nearest
+ * `_generated/dataModel.d.ts` above the linted file. A state field is named
+ * `state` or `<name>State` and holds a union of objects tagged with a string
+ * `kind`, which is what `defineMachine` and the catalog require. A timer's
+ * deadline is a field of its state, so it's in there too. Null when there's
+ * no type information, or no data model to read.
  */
 export function stateFieldsOf(types, filename) {
   if (!types) return null;
@@ -157,8 +151,7 @@ export function stateFieldsOf(types, filename) {
     if (!document) continue;
     const properties = types.typeOfSymbol(document).getProperties();
     const fields = properties.filter((field) => isStateName(field.name) && isTaggedUnion(types, types.typeOfSymbol(field))).map((field) => field.name);
-    const timers = fields.map((field) => `${field}Timers`).filter((name) => properties.some((field) => field.name === name));
-    if (fields.length) owned.set(table.name, [...fields, ...timers]);
+    if (fields.length) owned.set(table.name, fields);
   }
   return owned;
 }

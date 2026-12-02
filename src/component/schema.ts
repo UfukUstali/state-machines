@@ -6,7 +6,8 @@ export const fact = {
   machine: v.string(),
   subject: v.string(), // the row's ID
   // "step": an event moved the row, or kept it.
-  // "refused": its state refused a timer's event, and the timer is spent.
+  // "refused": not written by the library. A timer's event its state refuses
+  // fails its delivery (TIMER_REFUSED), and the failures table records that.
   // "ignored": the step's `ignore` links whose receivers refused, and why.
   // "purged": purge() deleted the row.
   kind: v.union(v.literal("step"), v.literal("refused"), v.literal("ignored"), v.literal("purged")),

@@ -1,13 +1,14 @@
 import { internalMutationGeneric, internalQueryGeneric, makeFunctionReference, mutationGeneric, queryGeneric, type FunctionReference } from "convex/server";
 import { v, type GenericId, type ObjectType } from "convex/values";
 import { componentsGeneric } from "convex/server";
+import type { ComponentApi as BatchWorkerApi } from "@convex-dev/batch-worker/_generated/component.js";
 import type { ComponentApi } from "../../component/_generated/component.js";
-import { defineMachine, defineMachines, deliveryArgs } from "../machine.js";
+import { defineMachine, defineMachines, deliveryArgs, timerRunArgs, timerRunReturns, timerWorkArgs, timerWorkReturns } from "../machine.js";
 import { viewerArgs } from "../viewer.js";
 import schema from "./schema.fixture.js";
 
 // The app's components, as an app's generated api would have them.
-const components = componentsGeneric() as unknown as { stateMachines: ComponentApi };
+const components = componentsGeneric() as unknown as { stateMachines: ComponentApi; batchWorker: BatchWorkerApi };
 
 // Machines on the fixture tables, for the library's tests. Two dots in the
 // name, so none of this deploys.
@@ -93,8 +94,8 @@ export const job = defineMachine(
       start: { on: { SUBMIT: [{ to: "waiting", guard: "later", effect: "wait" }, { to: "queued" }] } },
       queued: { on: { START: { to: "running", effect: "start" }, ...cancellable } },
       running: {
-        // Due at the time in the data, which a heartbeat moves; and a fixed one.
-        timers: { STALLED: { at: "deadline" }, TOO_LONG: { after: MAX_RUN_MS } },
+        // Due at the time in the data, which a heartbeat moves; and a fixed one, which the library sets on entry.
+        timers: { STALLED: { at: "deadline" }, TOO_LONG: { at: "tooLongAt", after: MAX_RUN_MS } },
         on: {
           HEARTBEAT: { effect: "beat" },
           FINISH: { to: "done", effect: "finish" },
@@ -138,9 +139,9 @@ export const job = defineMachine(
 
 export const TICK_MS = 1_000;
 
-// A timer whose step stays put is periodic: TICK is armed again from now
-// each time. Its guard refuses once it's ticked enough, and the timer is
-// spent. No history, so only the refusal is recorded.
+// A timer whose step stays put is periodic: the library sets tickAt again
+// from now each time TICK fires. Once it's ticked enough, its guard sends it
+// to stopped. No history.
 export const poll = defineMachine(
   schema,
   {
@@ -152,7 +153,7 @@ export const poll = defineMachine(
     guards: { more: "It has ticked enough." },
     states: {
       start: { on: { WATCH: { to: "watching", effect: "watch" } } },
-      watching: { timers: { TICK: { after: TICK_MS } }, on: { TICK: { guard: "more", effect: "tick" }, STOP: { to: "stopped" } } },
+      watching: { timers: { TICK: { at: "tickAt", after: TICK_MS } }, on: { TICK: [{ guard: "more", effect: "tick" }, { to: "stopped" }], STOP: { to: "stopped" } } },
       stopped: {},
     },
   },
@@ -274,7 +275,8 @@ export const KIT_MS = 60_000;
 // BUILD's effect creates `count` parts, one at a time. With `retry`, it
 // first makes a flaky part, whose start writes a charge and throws, and
 // catches that: the mutation fails anyway. Left open, a kit
-// makes one part when its timer fires, and an empty kit's part refuses. A
+// makes one part when its timer fires (`lapseAt`, which the library sets),
+// and an empty kit's part refuses. A
 // tester's FILL, by an ignore link, makes the parts `probe.fill` lists,
 // catching the ones it marks, and then tells its parts MADE again by a
 // rollback link, which a made part refuses.
@@ -288,7 +290,7 @@ export const kit = defineMachine(
     states: {
       start: { on: { OPEN: { to: "open" } } },
       open: {
-        timers: { LAPSED: { after: KIT_MS } },
+        timers: { LAPSED: { at: "lapseAt", after: KIT_MS } },
         on: {
           BUILD: { to: "built", effect: "build", creates: { machine: "part", event: "MADE" } },
           LAPSED: { to: "built", effect: "buildOne", creates: { machine: "part", event: "MADE" } },
@@ -345,12 +347,14 @@ export const part = defineMachine(
 );
 
 // A machine whose code a test supplies: its effects, guard and link call
-// these, which a test replaces with vi.spyOn. Left alone, POKE and DUE
-// count by 1, ECHO by 10, and ECHO tells no one.
+// these, which a test replaces with vi.spyOn. Left alone, POKE counts by 1,
+// DUE by 1 and sets its next deadline a minute on, ECHO counts by 10, and
+// ECHO tells no one.
 type Idle = { kind: "idle"; n: number; dueAt: number; data: ArrayBuffer };
 export const probe = {
   poke: async (_ctx: unknown, args: { id: string; state: Idle }): Promise<unknown> => ({ ...args.state, n: args.state.n + 1 }),
   echo: async (_ctx: unknown, args: { id: string; state: Idle }): Promise<unknown> => ({ ...args.state, n: args.state.n + 10 }),
+  due: async (_ctx: unknown, args: { id: string; state: Idle }): Promise<unknown> => ({ ...args.state, n: args.state.n + 1, dueAt: Date.now() + 60_000 }),
   ok: async (_ctx: unknown, _args: unknown): Promise<boolean> => true,
   targets: (_args: { id: string }): unknown => [],
   // A kit's FILL: the parts it makes, in order, and which it catches. A part of the empty kit's is refused, and a flaky
@@ -380,7 +384,7 @@ export const tester = defineMachine(
           ECHO: { effect: "echo", sends: [{ machine: "tester", event: "ECHO", onRefused: "rollback" }] },
           // Fills the open kits, then echoes: an ignore receiver's caught, refused birth, and the links after it.
           STOCK: { effect: "poke", sends: [{ machine: "kit", event: "FILL", onRefused: "ignore" }, { machine: "tester", event: "ECHO", onRefused: "ignore" }] },
-          DUE: { guard: "ok", effect: "poke" },
+          DUE: { effect: "due" },
           STOP: { to: "done", effect: "stop" },
         },
       },
@@ -394,6 +398,7 @@ export const tester = defineMachine(
       make: async (_ctx, { event }) => ({ kind: "idle", n: 0, dueAt: event.dueAt, data: new ArrayBuffer(1) }),
       poke: async (ctx, args) => (await probe.poke(ctx, args)) as never,
       echo: async (ctx, args) => (await probe.echo(ctx, args)) as never,
+      due: async (ctx, args) => (await probe.due(ctx, args)) as never,
       stop: async (_ctx, { state }) => ({ kind: "done", n: state.n }),
     },
     links: {
@@ -403,16 +408,25 @@ export const tester = defineMachine(
   },
 );
 
-// The fixtures' catalog, and its builders, as an app's are made.
+// The fixtures' catalog, and its builders, as an app's are made, with its timers delivered by one Batch Worker loop.
 type DeliveryRef = FunctionReference<"mutation", "internal", ObjectType<typeof deliveryArgs>>;
+const ref = (name: string) => makeFunctionReference(`fixtures/machines.fixture:${name}`) as never;
 export const machines = defineMachines(schema, [power, color, job, poll, room, guest, ping, kit, part, tester], {
   mutation: mutationGeneric,
   internalMutation: internalMutationGeneric,
   internalQuery: internalQueryGeneric,
   deliver: makeFunctionReference("fixtures/machines.fixture:deliver") as unknown as DeliveryRef,
   component: components.stateMachines,
+  timers: { worker: components.batchWorker, work: ref("timerWork"), run: ref("timerRun") },
 });
 export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver });
+export const timerWork = machines.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: machines.timerWork });
+export const timerRun = machines.internalMutation({ args: timerRunArgs, returns: timerRunReturns, handler: machines.timerRun });
+export const retryTimers = machines.internalMutation({
+  args: { machine: v.optional(v.string()), state: v.optional(v.string()), event: v.optional(v.string()) },
+  handler: machines.retryTimers,
+});
+export const wakeTimers = machines.internalMutation({ args: {}, handler: machines.wakeTimers });
 
 // A kit's BUILD through the app's builder, which fails the mutation when a create failed, caught or not.
 export const buildKit = machines.mutation({
@@ -420,25 +434,9 @@ export const buildKit = machines.mutation({
   handler: async (ctx, { kitId, count, retry }) => await kit.send(ctx, kitId, { type: "BUILD", count, retry }),
 });
 
-// The operator's view of failed timers, live: a page watches this query.
-export const failedTimersLive = machines.internalQuery({ args: { limit: v.optional(v.number()) }, handler: machines.failedTimers });
+// The operator's view of failing timers, live: a page watches this query.
+export const failingTimersLive = machines.internalQuery({ args: {}, handler: machines.failingTimers });
 
 // An operator's survey of a job, from the app's internalQuery. And the viewer's row as a page asks for it: a public query, behind the app's check.
 export const surveyJob = machines.internalQuery({ args: { id: v.id("jobs") }, handler: (ctx, { id }) => job.survey(ctx, id) });
 export const viewerRow = queryGeneric({ args: viewerArgs.row, handler: machines.viewer({ read: () => true }).row });
-
-// Some other scheduled function that fails: a cron or a job of the app's own, nothing to do with a timer.
-export const crashes = machines.internalMutation({
-  args: {},
-  handler: async () => {
-    throw new Error("photo processing failed");
-  },
-});
-
-// Internal code that calls the delivery itself and catches its error: the
-// timer's deletion is the step's first write, so the builder fails the
-// mutation anyway, and the timer stays.
-export const catchesDelivery = machines.internalMutation({
-  args: deliveryArgs,
-  handler: async (ctx, args) => await machines.deliver(ctx, args).catch(() => null),
-});

@@ -2,10 +2,9 @@
 //
 // A machine's states are a union in the app's schema, tagged with `kind`, on
 // a field named `state` (or `<name>State` when a row holds several). Its
-// pending timers sit beside it on the row (`stateTimers`, or
-// `<name>StateTimers`), or with the catalog's `timers` they are deadline
-// fields in its states, which one Batch Worker loop delivers. Its history is
-// kept by this package's component. The rules are data: who sends each
+// timers are deadline fields in its states, which one Batch Worker loop
+// delivers (the catalog's `timers`). Its history, and the timers whose
+// delivery is failing, are kept by this package's component. The rules are data: who sends each
 // event, what each state does with it, its timers, the links it sends. The
 // code behind them is the second argument. The runtime runs the manifest the
 // diagrams are drawn from, in the caller's own transaction:
@@ -14,8 +13,11 @@
 //   send(ctx, id, event)         an event, after its role's check. `server` events need the internal ctx
 //   inspect(ctx, id)             what this caller may do now, and why not, without writing
 //   survey(ctx, id)              internal code: every event its state takes, whoever sends it, decided the same way
-//   purge(ctx, id)               internal code: delete a row in a final state, and its timers
-//   armTimers(ctx, id)           internal code: arm a row's timers for its state, as a migration needs (deadlines need none)
+//   purge(ctx, id)               internal code: delete a row in a final state
+//
+// And the catalog's: `deliver` (the loop's deliveries and `ignore` links),
+// `timerWork` and `timerRun` (the loop), `failingTimers` and `retryTimers`
+// (an operator's), and `wakeTimers` (for code that writes deadlines itself).
 //
 // `decide` is the one code path send and inspect share, so inspect predicts
 // the role check and the transition send would take (LBI #635). It can't
@@ -23,7 +25,6 @@
 import type { Auth, DataModelFromSchemaDefinition, DocumentByName, FunctionReference, PaginationOptions, PaginationResult } from "convex/server";
 import type { GenericDataModel, GenericDatabaseReader, GenericDatabaseWriter, MutationBuilder, QueryBuilder } from "convex/server";
 import type { GenericMutationCtx, GenericQueryCtx, SchemaDefinition, TableNamesInDataModel, WithoutSystemFields } from "convex/server";
-import { getFunctionName } from "convex/server";
 import { compareValues, ConvexError, convexToJson, jsonToConvex, v, type GenericId, type Infer, type ObjectType } from "convex/values";
 import type { PropertyValidators, Validator, Value } from "convex/values";
 import { defineBatchWorkerValidators, ping } from "@convex-dev/batch-worker";
@@ -34,17 +35,8 @@ import type { ComponentApi } from "../component/_generated/component.js";
 import { entry } from "../component/schema.js";
 import { makeViewer, type ViewerChecks } from "./viewer.js";
 
-// ------------------------------------------------------------- The timers
+// ------------------------------------------------------------- History
 
-/**
- * A machine's pending timers, on its row beside its state: `stateTimers:
- * machineTimers` (or `<name>StateTimers` for `<name>State`). Only the library
- * writes it. A machine with no timers needs none. `job` is the scheduled
- * delivery: if it threw, Convex marks it failed, and the timer stays until
- * rearmed.
- */
-export const machineTimers = v.array(v.object({ event: v.string(), dueAt: v.number(), job: v.id("_scheduled_functions") }));
-type Timer = Infer<typeof machineTimers>[number];
 /** One fact from a row's history, as `history()` returns it. */
 export const historyEntry = entry;
 export type HistoryEntry = Infer<typeof entry>;
@@ -78,12 +70,13 @@ type LinkRule = { machine: string; event: string; onRefused: "rollback" | "ignor
 type CreateRule = { machine: string; event: string };
 type OnRules = Record<string, Transition | readonly Transition[]>;
 /**
- * Sends the state its event `after` ms in it (and again after each firing
- * while it stays), or `at` a time in its data. Both: the library owns that
- * field, setting it to `after` from now on entering the state and on each
- * firing, and keeping it while the state stays put, whatever an effect returns.
+ * Sends the state its event at the time in its deadline field `at`, a
+ * required number in its data, which the effect entering it sets. With
+ * `after`, the library owns that field: it sets it to `after` ms from now on
+ * entering the state and on each firing (so a timer whose step stays put
+ * repeats), and keeps it while the state stays put, whatever an effect returns.
  */
-type TimerRule = ({ after: number } | { at: string; after?: number }) & Described;
+type TimerRule = { at: string; after?: number } & Described;
 /**
  * What a machine, a state, a transition or a timer means, in a plain
  * sentence for someone learning the system, not its code: the diagrams and
@@ -156,16 +149,12 @@ type StateFieldsOf<DM extends DM0, T, Free extends string = never> = T extends T
     }[keyof DocumentByName<DM, T>] &
       string
   : never;
-/** A table's timer fields: `stateTimers` or `<name>StateTimers`, beside a state field. */
-type TimerFieldsOf<DM extends DM0, T, Free extends string = never> = T extends TableNamesInDataModel<DM> ? keyof DocumentByName<DM, T> & `${StateFieldsOf<DM, T, Free>}Timers` : never;
-/** What only the library writes on a machine's row: its states and their timers. */
-type OwnedFieldsOf<DM extends DM0, T, Free extends string = never> = StateFieldsOf<DM, T, Free> | TimerFieldsOf<DM, T, Free>;
 /** Every state field in the schema, as "table.field": what `notMachines` takes. */
 type StatePaths<DM extends DM0> = { [T in TableNamesInDataModel<DM>]: `${T}.${StateFieldsOf<DM, T>}` }[TableNamesInDataModel<DM>];
 /** The rows a step created, by table: `{ versions: [id] }`. Only machines' tables have rows a step creates. */
 type Created<DM extends DM0> = { [T in TableNamesInDataModel<DM> as [StateFieldsOf<DM, T>] extends [never] ? never : T]?: GenericId<T>[] };
 /** A new row's own fields, what `create` takes: its machines pick their states. */
-type FieldsOf<DM extends DM0, C> = Expand<Omit<WithoutSystemFields<DocOf<DM, C>>, OwnedFieldsOf<DM, TableOf<C>>>>;
+type FieldsOf<DM extends DM0, C> = Expand<Omit<WithoutSystemFields<DocOf<DM, C>>, StateFieldsOf<DM, TableOf<C>>>>;
 
 type EventsOf<C> = C extends { events: infer E } ? E : Empty;
 type StatesOf<C> = C extends { states: infer S } ? S : Empty;
@@ -304,7 +293,7 @@ type TransitionCheck<DM extends DM0, C, T, Self, Timer> = Fine<
   First<
     [
       Each<Exclude<keyof T, keyof Transition>, " isn't a transition option">,
-      T extends { to: Self } ? "leave `to` out to stay put. To restart a deadline, use an `at` timer and move its field" : never,
+      T extends { to: Self } ? "leave `to` out to stay put. To restart a deadline, set its field" : never,
       T extends { to: infer To }
         ? To extends KindOf<DM, C>
           ? T extends { effect: string } ? never : HasData<DM, C, To> extends true ? `${To} has data, so entering it needs an effect that returns it` : never
@@ -329,7 +318,7 @@ type OnCheck<DM extends DM0, C, O, Timers extends string, Self> = {
 type RequiredNumbers<M> = { [F in keyof M]-?: Empty extends Pick<M, F> ? never : M[F] extends number ? F : never }[keyof M];
 type StateCheck<DM extends DM0, C, K, R> = {
   timers?: {
-    [T in keyof TimersOf<R>]: TimersOf<R>[T] extends { at: infer F } ? { at: Is<F, RequiredNumbers<Member<DM, C, K>>, "not a required number field of this state's data">; after?: number } : { after: number };
+    [T in keyof TimersOf<R>]: { at: TimersOf<R>[T] extends { at: infer F } ? Is<F, RequiredNumbers<Member<DM, C, K>>, "not a required number field of this state's data"> : unknown; after?: number };
   };
   on?: OnCheck<DM, C, OnOf<R>, keyof TimersOf<R> & string, K>;
 };
@@ -358,8 +347,8 @@ type GuardedDb<DM extends DM0, Free extends string = never> = Omit<GenericDataba
   patch<T extends TableNamesInDataModel<DM>>(
     table: T,
     id: GenericId<T>,
-    value: Partial<Omit<DocumentByName<DM, T>, "_id" | "_creationTime" | OwnedFieldsOf<DM, T, Free>>> & {
-      [K in OwnedFieldsOf<DM, T, Free>]?: `${K} belongs to a machine: send it an event`;
+    value: Partial<Omit<DocumentByName<DM, T>, "_id" | "_creationTime" | StateFieldsOf<DM, T, Free>>> & {
+      [K in StateFieldsOf<DM, T, Free>]?: `${K} belongs to a machine: send it an event`;
     },
   ): Promise<void>;
   replace<T extends TableNamesInDataModel<DM>>(
@@ -383,8 +372,6 @@ export type AppCtx<DM extends DM0, Free extends string = never> = Omit<GenericMu
 
 type StepCtx<DM extends DM0> = Omit<AppCtx<DM>, "db"> & { db: object };
 type ReadCtx<DM extends DM0> = Omit<GenericQueryCtx<DM>, "db"> & { db: object };
-/** A ctx that reads: the app's mutation ctx or a query's. */
-type ReaderCtx<DM extends DM0> = Omit<ReadCtx<DM>, "runQuery">;
 /** A query's or mutation's ctx: reading history calls the component. */
 type HistoryCtx = { runQuery: GenericQueryCtx<DM0>["runQuery"] };
 type TypeOf<E> = E extends { type: infer T extends string } ? T : never;
@@ -456,14 +443,8 @@ export type Machine<DM extends DM0, C> = {
    * caller's role check. Null if the row is gone. It doesn't write.
    */
   survey(ctx: ReadCtx<DM> & InternalCtx, id: GenericId<TableOf<C>>, options?: SurveyOptions): Promise<Survey<KindOf<DM, C>> | null>;
-  /** Internal code only: deletes a row whose machines are all in final states (or any, with `force`), cancels its timers, and records it. */
+  /** Internal code only: deletes a row whose machines are all in final states (or any, with `force`), and records it. A deadline goes with its row. */
   purge(ctx: StepCtx<DM> & InternalCtx, id: GenericId<TableOf<C>>, options?: { force?: boolean }): Promise<void>;
-  /**
-   * Internal code only: arms the timers the row's state has, as if it had
-   * just entered it, and cancels any it had. For a row a migration moved into
-   * a state, which has none yet. Returns what it armed.
-   */
-  armTimers(ctx: StepCtx<DM> & InternalCtx, id: GenericId<TableOf<C>>): Promise<{ event: string; dueAt: number }[]>;
   /** The row's history, oldest first unless `order` is "desc". Empty for a machine with `history: false`. */
   history(ctx: HistoryCtx, id: GenericId<TableOf<C>>, options: { paginationOpts: PaginationOptions; order?: "asc" | "desc" }): Promise<PaginationResult<HistoryEntry>>;
   readonly "~types": { rules: C; table: TableOf<C>; fields: FieldsOf<DM, C>; state: StateOf<DM, C>; kind: KindOf<DM, C> };
@@ -585,12 +566,6 @@ function stateUnion(validator: AnyValidator | undefined): Map<string, AnyValidat
   return members;
 }
 
-/** Each table's fields that only the library writes: its state fields, and their timer fields. `free`: the catalog's `notMachines`. */
-function ownedFields(schema: AnySchema, free: ReadonlySet<string>): Map<string, string[]> {
-  const fields = tablesOf(schema);
-  return new Map([...stateFields(schema, free)].map(([table, states]) => [table, states.flatMap((state) => [state, ...(fields[table].validator.fields?.[`${state}Timers`] ? [`${state}Timers`] : [])])]));
-}
-
 /** Each table's state fields: `state` or `<name>State`, holding a union tagged with `kind`. Those in `except` ("table.field") are left out. */
 function stateFields(schema: AnySchema, except: ReadonlySet<string> = new Set()): Map<string, string[]> {
   const found = new Map<string, string[]>();
@@ -629,22 +604,11 @@ function guardDb(db: Db, owned: Map<string, string[]>): Db {
   return guarded;
 }
 
-// Cancelling a job that's running would cancel what it schedules, so only pending ones.
-// A function's name as Convex records it on a scheduled job ("machines.js:deliver"), and as a
-// reference gives it ("machines:deliver"), brought to one form so the two can be compared.
-const functionKey = (name: string) => name.replace(/\.js:/, ":");
-
-async function cancelIfPending(ctx: AnyCtx, job: GenericId<"_scheduled_functions">) {
-  if ((await raw(ctx).system.get("_scheduled_functions", job))?.state.kind === "pending") await ctx.scheduler.cancel(job);
-}
-/** A machine's timers on a row: none if it keeps no timer field. */
-const timersOf = (run: { timers?: string }, row: Loose | null | undefined) => ((run.timers && row?.[run.timers]) || []) as readonly Timer[];
-
-/** The args of the app's one delivery mutation: a timer's event at its due time, or an `ignore` link's in a sub-transaction. */
+/** The args of the app's one delivery mutation: a timer's event at its deadline, from the loop, or an `ignore` link's in a sub-transaction. */
 export const deliveryArgs = {
   ...{ machine: v.string(), id: v.string(), event: v.string() },
-  dueAt: v.optional(v.number()), // a timer's
-  state: v.optional(v.string()), // a deadline's: the state it's due in
+  dueAt: v.optional(v.number()), // a timer's: the deadline it's delivered for
+  state: v.optional(v.string()), // a timer's: the state it's due in
   link: v.optional(v.object({ machine: v.string(), id: v.string(), depth: v.number(), budget: v.number() })), // a link's sender, and its step's limits
 };
 type DeliveryArgs = ObjectType<typeof deliveryArgs>;
@@ -653,11 +617,10 @@ type DeliveryRef = FunctionReference<"mutation", "internal", DeliveryArgs, Deliv
 
 // ------------------------------------------------------ Deadline timers
 
-// With the catalog's `timers`, a timer is a deadline field in its state, and
-// nothing else is kept: no timer field, no job per row, nothing to cancel.
-// One Batch Worker loop finds the rows whose deadline has passed, through an
-// index on the app's table, and delivers each its event in a sub-transaction
-// of its own. A delivery that throws is recorded in the component and tried
+// A timer is a deadline field in its state, and nothing else is kept: no job
+// per row, nothing to cancel. One Batch Worker loop finds the rows whose
+// deadline has passed, through an index on the app's table, and delivers
+// each its event in a sub-transaction of its own. A delivery that throws is recorded in the component and tried
 // again later, while the row stays overdue in its state.
 
 /** The Batch Worker the catalog's deadline timers run on. */
@@ -745,7 +708,7 @@ function hop(step: Step, from: string, to: string, toId: string): [By, Step] {
 
 // A machine's runtime, kept here rather than on the machine, so only the library reaches its code.
 type Runtime = {
-  name: string; table: string; field: string; timers?: string; rules: Rules; manifest: Manifest; catalog?: Catalog; // prettier-ignore
+  name: string; table: string; field: string; rules: Rules; manifest: Manifest; catalog?: Catalog; // prettier-ignore
   apply(ctx: AnyCtx, id: string, event: Event, by: By, step: Step): Promise<SendResult>;
   admit(ctx: AnyCtx, fields: Loose, event: Event, by: By): Promise<Item0 | Rejected>;
   begin(ctx: AnyCtx, fields: Loose, event: Event, by: By, transition: Item0): Promise<State>;
@@ -771,14 +734,14 @@ const machinesOn = (run: Runtime) => [...catalogOf(run).machines.values()].filte
 // A row is born by one event, which every machine on its table takes from
 // the same sender, each picking its own start state. In phases: every start
 // is decided, then every effect runs, then the row is inserted and every
-// machine's timers and history begin. A start sends nothing, so no step runs
-// on a half-born row.
+// machine's history begins. A start sends nothing, so no step runs on a
+// half-born row.
 async function birth(ctx: AnyCtx, run: Runtime, fields: Loose, event: Event, by: By, shared: Run): Promise<CreateResult> {
-  // Each machine's state and timers are its start's to pick, even past the
-  // types. Every other field is the app's, a state field on the catalog's
-  // `notMachines` included: `create`'s types can't tell that one from another
-  // machine's, so it comes in through a cast.
-  const taken = machinesOn(run).flatMap((machine) => [machine.field, ...(machine.timers ? [machine.timers] : [])]).filter((field) => field in fields);
+  // Each machine's state is its start's to pick, even past the types. Every
+  // other field is the app's, a state field on the catalog's `notMachines`
+  // included: `create`'s types can't tell that one from another machine's,
+  // so it comes in through a cast.
+  const taken = machinesOn(run).map((machine) => machine.field).filter((field) => field in fields);
   if (taken.length) fail("STATE_WRITE_OUTSIDE_MACHINE", `${taken.map((field) => `${run.table}.${field}`).join(", ")} belongs to a machine: its start picks it.`);
   const starts = [];
   for (const machine of machinesOn(run)) {
@@ -789,9 +752,7 @@ async function birth(ctx: AnyCtx, run: Runtime, fields: Loose, event: Event, by:
   shared.wrote = true;
   const states: State[] = [];
   for (const { machine, transition } of starts) states.push(await machine.begin(ctx, fields, event, by, transition));
-  // Each machine's state, and its timers (none yet: born() arms them once the row has an ID).
-  const owned = starts.flatMap(({ machine }, index) => [[machine.field, states[index]], ...(machine.timers ? [[machine.timers, []]] : [])]);
-  const row = { ...fields, ...Object.fromEntries(owned) };
+  const row = { ...fields, ...Object.fromEntries(starts.map(({ machine }, index) => [machine.field, states[index]])) };
   const id = (await raw(ctx).insert(run.table as never, row as never)) as string;
   for (const [index, { machine }] of starts.entries()) await machine.born(ctx, id, states[index], event, by);
   return { status: "done", id, from: "start", to: states[starts.findIndex(({ machine }) => machine === run)].kind };
@@ -825,14 +786,6 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
   const code = implementation as LooseCode;
   const manifest = frozen(buildManifest(rules, field, members));
   check(rules, union!, members, manifest, code);
-  // Its timers sit on the row beside its state. A machine with none needs no
-  // field, and nor does one whose timers are all deadline fields, if its
-  // catalog delivers them (defineMachines checks). An `after` alone has
-  // nowhere else to be kept.
-  const timersField = `${field}Timers`;
-  const timers = tablesOf(schema)[table]?.validator.fields?.[timersField] ? timersField : undefined;
-  if (!timers && manifest.states.some((state) => state.timers.some((timer) => timer.at === undefined)))
-    throw new Error(`defineMachine("${name}"): it has timers, so ${table} needs \`${timersField}: machineTimers\` beside ${field}.`);
   // The deadlines the library owns: each `at` timer with an `after`, by state.
   const ownedDeadlines = new Map(manifest.states.map((state) => [state.kind, state.timers.filter((timer) => timer.at !== undefined && timer.after !== undefined)]));
 
@@ -952,36 +905,16 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
       const moved = args.state?.kind !== to;
       next = { ...next, ...Object.fromEntries(owned.map(({ event, at, after }) => [at!, moved || args.event.type === event ? Date.now() + after! : args.state![at!]])) };
     }
+    // A deadline that isn't a finite time would never fire, and nothing would say why.
+    for (const { event, at } of manifest.states.find((state) => state.kind === to)?.timers ?? [])
+      if (next?.kind === to && typeof next[at!] === "number" && !Number.isFinite(next[at!]))
+        fail("WRONG_STATE", `${name}'s ${to} is due to send ${event} at ${at}, which isn't a finite time.`);
     for (const rule of transition.creates)
       if (!done.has(rule)) fail("UNDECLARED_CREATE", `${name}'s ${args.event.type} step declares it creates a ${rule.machine}, and its effect didn't.`);
     if (next?.kind !== to) fail("WRONG_STATE", `${name}'s ${transition.effect} effect returned ${String(next?.kind)}, not the whole ${to} state.`);
     checked(members!.get(to)!, next, raw(ctx), "WRONG_STATE", `${name}'s ${transition.effect} effect returned a ${to} the schema refuses.`);
     // Frozen once: what's saved, compared, given to links and returned.
     return { next: frozen(next), created };
-  }
-
-  // The row's timers once a step has run. Leaving a state cancels them, and
-  // entering one arms its own. Staying keeps them, but an `at` timer moves
-  // when its field does, and a fired `after` timer is armed again from now:
-  // so a timer whose step stays put is periodic. A fired `at` timer whose
-  // field didn't move is spent: its time has passed. A timer no state has any
-  // more (the rules changed) is cancelled. No timers before or after: no work.
-  async function nextTimers(ctx: AnyCtx, id: string, current: readonly Timer[], before: State | null, after: State, fired?: string) {
-    const moved = before?.kind !== after.kind;
-    const wanted = manifest.states.find((state) => state.kind === after.kind)!.timers;
-    const kept: Timer[] = [];
-    for (const timer of current)
-      if (moved || !wanted.some((want) => want.event === timer.event) || kept.some((other) => other.event === timer.event)) await cancelIfPending(ctx, timer.job);
-      else kept.push(timer);
-    for (const { event, after: ms, at } of wanted) {
-      const dueAt = at !== undefined ? (moved || before![at] !== after[at] ? (after[at] as number) : undefined) : moved || event === fired ? Date.now() + ms! : undefined;
-      if (dueAt === undefined) continue;
-      if (!Number.isFinite(dueAt)) fail("WRONG_STATE", `${name}'s ${after.kind} is due to send ${event} at ${at}, which isn't a finite time.`);
-      const old = kept.findIndex((timer) => timer.event === event);
-      if (old >= 0) await cancelIfPending(ctx, kept.splice(old, 1)[0].job);
-      kept.push({ event, dueAt, job: await ctx.scheduler.runAt(dueAt, catalogOf(runtime).deliver!, { machine: name, id, event, dueAt }) });
-    }
-    return kept;
   }
 
   // After a step is saved: its links, so each receiver sees this row's new
@@ -1098,11 +1031,10 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
     }
     return { kind: state.kind, state, events, timers: pending(row) };
   }
-  // The row's pending timers: its state's deadlines, when the catalog delivers them, or else its timer field.
+  // The row's pending timers: its state's deadlines.
   function pending(row: Loose) {
     const state = row[field] as State;
-    if (catalogOf(runtime).timers) return deadlines(manifest.states.find((item) => item.kind === state.kind), state);
-    return timersOf(runtime, row).map(({ event, dueAt }) => ({ event, dueAt }));
+    return deadlines(manifest.states.find((item) => item.kind === state.kind), state);
   }
   // The deadlines a step set: all its new state's if it moved, or those that changed if it stayed.
   function setDeadlines(before: State | null, after: State) {
@@ -1149,7 +1081,7 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
   };
 
   const runtime: Runtime = {
-    ...{ name, table, field, timers, rules, manifest, record, survey, operator },
+    ...{ name, table, field, rules, manifest, record, survey, operator },
 
     async apply(ctx: AnyCtx, id: string, event: Event, by: By, step: Step): Promise<SendResult> {
       const db = raw(ctx);
@@ -1164,18 +1096,11 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
       if (refused) return refused;
       const args = { id, row, state, event: snapshot(event), from: fromOf(by) };
       const transition = await decide(ctx, state.kind, args);
-      if ("status" in transition) {
-        // A timer's event its state refused: the timer is spent, and nobody else would see why.
-        if (by.kind === "timer") await record(ctx, { subject: id, kind: "refused", event: event.type, from: state.kind, to: state.kind, by, reasons: transition.reasons });
-        return transition;
-      }
+      if ("status" in transition) return transition;
       step.run.wrote = true;
       const { next, created } = await effect(ctx, transition, args, step);
-      const [timers, current] = [runtime.timers, timersOf(runtime, row)];
-      const armed = timers && (await nextTimers(ctx, id, current, state, next, by.kind === "timer" ? event.type : undefined));
       // Staying put with nothing changed doesn't write the row, so nothing reading it re-runs.
-      const changed = { ...(same(next, stored) ? {} : { [field]: next }), ...(timers && !same(armed, current) ? { [timers]: armed } : {}) };
-      if (Object.keys(changed).length) await db.patch(id as GenericId<string>, changed as never);
+      if (!same(next, stored)) await db.patch(id as GenericId<string>, { [field]: next } as never);
       await wake(ctx, catalogOf(runtime).timers, setDeadlines(stored, next));
       await record(ctx, { subject: id, kind: "step", event: event.type, from: state.kind, to: next.kind, by, reasons: [] });
       await deliver(ctx, id, state, next, transition, args.event, by, step);
@@ -1192,9 +1117,6 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
     begin: async (ctx: AnyCtx, fields: Loose, event: Event, by: By, transition: Item0) =>
       (await effect(ctx, transition, { id: undefined, row: snapshot(fields), state: undefined, event: snapshot(event), from: fromOf(by) }, null)).next,
     async born(ctx: AnyCtx, id: string, state: State, event: Event, by: By) {
-      const timers = runtime.timers;
-      const armed = timers ? await nextTimers(ctx, id, [], null, state) : [];
-      if (armed.length) await raw(ctx).patch(id as GenericId<string>, { [timers!]: armed } as never);
       await wake(ctx, catalogOf(runtime).timers, setDeadlines(null, state));
       await record(ctx, { subject: id, kind: "step", event: event.type, from: "start", to: state.kind, by, reasons: [] });
     },
@@ -1234,27 +1156,12 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
         const states = busy.map((machine) => `${machine.name} ${(row[machine.field] as State).kind}`).join(" and ");
         if (busy.length && !options.force) fail("NOT_FINAL", `The ${table} row is ${states}, not final: send it to a final state first, or force it.`);
         shared.wrote = true;
-        for (const machine of machines) for (const timer of timersOf(machine, row)) await cancelIfPending(ctx, timer.job);
+        // Its deadlines go with it. A failure the component holds for one is stale, and the loop clears it when it next runs.
         for (const machine of machines) {
           const [from, reasons] = [String((row[machine.field] as State)?.kind), busy.includes(machine) ? ["forced"] : []];
           await machine.record(ctx, { subject: id, kind: "purged", event: "", from, to: "", by: { kind: "server" }, reasons });
         }
         await db.delete(normal as GenericId<string>);
-      });
-    },
-    async armTimers(ctx: AnyCtx, id: string) {
-      catalogOf(runtime);
-      internalOnly(ctx, `${name}.armTimers`);
-      return await exclusive(ctx, async (shared) => {
-        const db = raw(ctx);
-        const row = (await loadRow(db, id)) ?? fail("NOT_FOUND", `No ${table} row with that ID.`);
-        // Deadlines are the state's own data: there's nothing to arm, only what's pending to report.
-        const timers = runtime.timers;
-        if (!timers) return pending(row);
-        shared.wrote = true;
-        const armed = await nextTimers(ctx, id, timersOf(runtime, row), null, row[field] as State);
-        await db.patch(id as GenericId<string>, { [timers]: armed } as never);
-        return armed.map(({ event, dueAt }) => ({ event, dueAt }));
       });
     },
     async history(ctx: HistoryCtx, id: string, { paginationOpts, order }: { paginationOpts: PaginationOptions; order?: "asc" | "desc" }) {
@@ -1277,15 +1184,16 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
  * or two, or if a link or a create doesn't line up. `deliver` is the app's delivery
  * mutation, which timers and `ignore` links need: `internal.machines.deliver`.
  * `component` is this package's component, installed in convex.config.ts,
- * which every machine that keeps history needs: `components.stateMachines`.
- * `notMachines` lists state fields that aren't machines yet, as
- * "table.field": the app writes them like any other field, and nothing
- * checks them, until a machine takes one and it comes off the list.
- * `timers` makes every machine's timers deadline fields in its states,
- * which one Batch Worker loop delivers: the component (`components.batchWorker`)
- * and the app's two functions that run it, `internal.machines.timerWork` and
- * `internal.machines.timerRun`. Each timer then names its field (`at`), and
- * the app's table has an index on it.
+ * which every machine that keeps history needs, and timers, whose failures
+ * it records: `components.stateMachines`. `notMachines` lists state fields
+ * that aren't machines yet, as "table.field": the app writes them like any
+ * other field, and nothing checks them, until a machine takes one and it
+ * comes off the list. `timers` is the one Batch Worker loop that delivers
+ * every machine's timers from the deadline fields in their states, which an
+ * app with timers needs: the component (`components.batchWorker`) and the
+ * app's two functions that run it, `internal.machines.timerWork` and
+ * `internal.machines.timerRun`. Each timed state's table has an index on its
+ * deadline. An app with no timers needs none of it.
  */
 export function defineMachines<Schema extends AnySchema, const Free extends StatePaths<DataModelFromSchemaDefinition<Schema>> = never>(
   schema: Schema,
@@ -1304,7 +1212,7 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
   const runs = machines.map(runtimeOf);
   const byName = new Map(runs.map((run) => [run.name, run]));
   const free = new Set<string>(options.notMachines ?? []);
-  const owned = ownedFields(schema, free);
+  const owned = stateFields(schema, free);
   const problems = linkProblems(runs.map((run) => run.manifest));
   for (const [table, fields] of stateFields(schema))
     for (const field of fields) {
@@ -1339,19 +1247,23 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
   // Each timer the loop watches: a deadline field, and the index it finds the rows due through.
   type Watch = { run: Runtime; kind: string; event: string; at: string; index: string };
   const watches: Watch[] = [];
-  for (const run of runs) {
+  const timedRuns = runs.filter((run) => run.manifest.states.some((state) => state.timers.length));
+  if (timedRuns.length && !options.timers)
+    problems.push(
+      `${timedRuns.map((run) => run.name).join(", ")} ${timedRuns.length > 1 ? "have" : "has"} timers, which one Batch Worker loop delivers. ` +
+        `Install it (npm install @convex-dev/batch-worker, and in convex/convex.config.ts \`app.use(batchWorker)\` from "@convex-dev/batch-worker/convex.config.js"), ` +
+        `pass the catalog \`timers: { worker: components.batchWorker, work: internal.machines.timerWork, run: internal.machines.timerRun }\`, and add to convex/machines.ts:\n` +
+        `  export const timerWork = machines.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: machines.timerWork });\n` +
+        `  export const timerRun = machines.internalMutation({ args: timerRunArgs, returns: timerRunReturns, handler: machines.timerRun });`,
+    );
+  for (const run of timedRuns) {
     const timed = run.manifest.states.filter((state) => state.timers.length);
-    if (!timed.length) continue;
-    if (!options.timers) {
-      if (!run.timers) problems.push(`${run.name} has timers, so ${run.table} needs \`${run.field}Timers: machineTimers\` beside ${run.field}, or pass the catalog \`timers\` to deliver them from deadline fields.`);
-      continue;
-    }
     if (!options.component) problems.push(`${run.name} has timers, whose failures the stateMachines component records, so pass \`component\`: components.stateMachines.`);
     const indexes = indexesOf(schema, run.table);
     for (const state of timed)
       for (const { event, at, after } of state.timers) {
         if (at === undefined) {
-          problems.push(`${run.name}'s ${state.kind} has timer ${event} with only \`after\`: each timer names the deadline field in its state that holds when it's due, \`{ at: "<field>", after: ${after} }\`.`);
+          problems.push(`${run.name}'s ${state.kind} has timer ${event} with only \`after\`: each timer names the deadline field in its state that holds when it's due, \`{ at: "<field>", after: ${after} }\`, with \`<field>: v.number()\` in ${state.kind}'s member of the union, and its index.`);
           continue;
         }
         const [kindPath, atPath] = [`${run.field}.kind`, `${run.field}.${at}`];
@@ -1366,8 +1278,6 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
   if (problems.length) throw new Error(`defineMachines:\n- ${[...new Set(problems)].join("\n- ")}`);
   const catalog: Catalog = { machines: byName, owned, deliver: options.deliver, component: options.component, timers: options.timers };
   for (const run of runs) run.catalog = catalog;
-  // Delivered from deadlines, a machine's timers never touch a timer field, even if its table still has one.
-  if (options.timers) for (const run of runs) run.timers = undefined;
   const machineOf = (name: string) => {
     const run = byName.get(name);
     if (!run) throw new Error(`No machine "${name}" in the catalog.`);
@@ -1382,7 +1292,8 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
     const normal = db.normalizeId(run.table as never, id);
     const before = (normal && ((await db.get(normal)) as Loose | null)?.[run.field]) as State | undefined;
     const at = before && run.manifest.states.find((each) => each.kind === before.kind)?.timers.find((timer) => timer.event === event)?.at;
-    if (!before || at === undefined || before[at] !== dueAt || (state !== undefined && before.kind !== state)) return { status: "skipped", reasons: [], budget: shared.budget };
+    // Only the deadline the row holds, in its state, once it has passed: a timer never fires early.
+    if (!before || at === undefined || before[at] !== dueAt || dueAt > Date.now() || (state !== undefined && before.kind !== state)) return { status: "skipped", reasons: [], budget: shared.budget };
     delivering.add(db);
     const result = await run.apply(ctx, id, { type: event }, { kind: "timer" }, { id, depth: 0, run: shared });
     if (result.status === "rejected") fail("TIMER_REFUSED", `${run.name}'s ${before.kind} refused its ${event} timer: ${result.reasons.join(" ")}`);
@@ -1391,14 +1302,6 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
       fail("STILL_DUE", `${run.name}'s ${event} timer fired, and the row is still ${before.kind} with ${at} in the past: its step must set a later ${at}, or leave ${before.kind}.`);
     return { status: result.status, reasons: [], budget: shared.budget };
   }
-  // A machine's pending timer on a row, by its event (and its due time, for a delivery), with the row's list it's in.
-  async function pendingTimer(db: Db, run: Runtime, { id, event, dueAt }: { id: string; event: string; dueAt?: number }) {
-    const normal = run.timers ? db.normalizeId(run.table as never, id) : null;
-    const list = timersOf(run, normal && ((await db.get(normal)) as Loose | null));
-    const timer = list.find((item) => item.event === event && (dueAt === undefined || item.dueAt === dueAt));
-    return timer && { id: normal!, list, timer };
-  }
-
   // The app's mutation builders (convex-helpers' customMutation): a guarded
   // db, and after the handler returns, a machine step that threw once it had
   // begun writing fails the mutation, even if the handler caught it. Only
@@ -1421,82 +1324,38 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
     mutation: customMutation(options.mutation, builder({})),
     /** The app's `internalMutation`: the same, and the internal brand, which `server` events, purge and the functions below need. */
     internalMutation: customMutation(options.internalMutation, builder({ [INTERNAL]: true } as InternalCtx)),
-    /** The app's `internalQuery`: the internal brand on a query's ctx, so a page can watch `failedTimers` live. A query can't write, so its db isn't guarded. */
+    /** The app's `internalQuery`: the internal brand on a query's ctx, so a page can watch `failingTimers` live. A query can't write, so its db isn't guarded. */
     internalQuery: customQuery(options.internalQuery, { args: {}, input: () => ({ ctx: { [INTERNAL]: true } as InternalCtx, args: {} }) }),
     /**
      * The delivery mutation's handler: `machines.internalMutation({ args: deliveryArgs, handler: machines.deliver })`.
-     * A timer's event at its due time: one delivery, so if its step throws,
-     * it all rolls back and the timer stays pending, its job failed, until
-     * rearmTimer. Or an `ignore` link's event, which its sender runs by
-     * ctx.runMutation: a sub-transaction, whose refusal comes back as
-     * LINK_REFUSED with the budget it left.
+     * A timer's event at its deadline (`dueAt`), as the loop delivers it:
+     * skipped unless the row still holds that deadline and it has passed, and a refusal, or a
+     * step that leaves it due, throws for the loop to record. Or an `ignore`
+     * link's event, which its sender runs by ctx.runMutation: a
+     * sub-transaction, whose refusal comes back as LINK_REFUSED with the
+     * budget it left. Anything else is skipped.
      */
     async deliver(ctx: StepCtx<DM> & InternalCtx, args: DeliveryArgs): Promise<Delivered> {
       internalOnly(ctx, "machines.deliver");
       const [run, c, link] = [machineOf(args.machine), ctx as unknown as AnyCtx, args.link];
       const db = raw(c);
-      if (catalog.timers && !link && args.dueAt !== undefined) return await exclusive(c, (shared) => fire(c, run, { ...args, dueAt: args.dueAt! }, shared));
+      if (!link)
+        return await exclusive(c, async (shared) => (args.dueAt === undefined ? { status: "skipped", reasons: [], budget: shared.budget } : await fire(c, run, { ...args, dueAt: args.dueAt }, shared)));
       return await exclusive(
         c,
         async (shared) => {
           try {
-            // A timer that was superseded (its state was left, or its `at` field moved it), or whose row is gone, does nothing.
-            const pending = link || args.dueAt === undefined ? undefined : await pendingTimer(db, run, { ...args, dueAt: args.dueAt });
-            // Taking it off the row is the step's first write, so a guard that throws can't commit it alone.
-            if (pending) {
-              shared.wrote = true;
-              await db.patch(pending.id, { [run.timers!]: pending.list.filter((item) => item !== pending.timer) } as never);
-            }
-            const live = link || pending;
-            const by: By = link ? { kind: "link", machine: link.machine, id: link.id } : { kind: "timer" };
-            const depth = link ? within(link.depth, MAX_LINK_DEPTH) : 0;
-            const result = live ? await run.apply(c, args.id, { type: args.event }, by, { id: args.id, depth, run: shared }) : undefined;
-            return { status: result?.status ?? "skipped", reasons: result?.status === "rejected" ? result.reasons : [], budget: shared.budget };
+            const by: By = { kind: "link", machine: link.machine, id: link.id };
+            const result = await run.apply(c, args.id, { type: args.event }, by, { id: args.id, depth: within(link.depth, MAX_LINK_DEPTH), run: shared });
+            return { status: result.status, reasons: result.status === "rejected" ? result.reasons : [], budget: shared.budget };
           } catch (error) {
             // A refusal goes back with the budget its branch left. A bug the step remembered can't pass for one.
             const failure = failures.has(db) && !refused(failures.get(db)) ? failures.get(db) : error;
-            throw link && refused(failure) ? new ConvexError({ ...(failure as ConvexError<{ code: string; message: string }>).data, budget: shared.budget }) : failure;
+            throw refused(failure) ? new ConvexError({ ...(failure as ConvexError<{ code: string; message: string }>).data, budget: shared.budget }) : failure;
           }
         },
-        link && within(link.budget, LINK_BUDGET),
+        within(link.budget, LINK_BUDGET),
       );
-    },
-    /** For an operator: schedules a pending timer's delivery again, at its due time (now, if that's past). */
-    async rearmTimer(ctx: StepCtx<DM> & InternalCtx, args: { machine: string; id: string; event: string }) {
-      internalOnly(ctx, "machines.rearmTimer");
-      const db = raw(ctx);
-      const pending = (await pendingTimer(db, machineOf(args.machine), args)) ?? fail("NOT_FOUND", `${args.machine} has no pending ${args.event} timer on that row.`);
-      await cancelIfPending(ctx as unknown as AnyCtx, pending.timer.job);
-      const job = await ctx.scheduler.runAt(pending.timer.dueAt, catalog.deliver!, { ...args, dueAt: pending.timer.dueAt });
-      await db.patch(pending.id, { [machineOf(args.machine).timers!]: pending.list.map((item) => (item === pending.timer ? { ...item, job } : item)) } as never);
-    },
-    /**
-     * For an operator, a cron or a page: timers whose delivery threw, newest
-     * first. Each stays pending on its row until rearmTimer delivers it. It
-     * only reads, so it runs from the app's internalQuery too, where a page
-     * watches it live. Read from Convex's own record of scheduled functions,
-     * which it keeps for 7 days: `limit` is how many failed deliveries to
-     * look through. Other functions' failures (crons, actions) aren't
-     * counted, so a burst of them can't hide an older stuck timer.
-     */
-    async failedTimers(ctx: ReaderCtx<DM> & InternalCtx, { limit = 100 }: { limit?: number } = {}) {
-      internalOnly(ctx, "machines.failedTimers");
-      const db = raw(ctx);
-      const failed: { machine: string; id: string; event: string; dueAt: number }[] = [];
-      if (!catalog.deliver) return failed;
-      const delivery = functionKey(getFunctionName(catalog.deliver));
-      // There's no index on a job's state or name, so this reads newest first until it has seen `limit` failed deliveries.
-      let seen = 0;
-      for await (const job of db.system.query("_scheduled_functions").order("desc")) {
-        if (job.state.kind !== "failed" || functionKey(job.name) !== delivery) continue;
-        if (seen++ >= limit) break;
-        const args = job.args[0] as Partial<DeliveryArgs> | undefined;
-        const run = typeof args?.machine === "string" ? byName.get(args.machine) : undefined;
-        if (!run || typeof args?.id !== "string" || typeof args.event !== "string" || typeof args.dueAt !== "number") continue;
-        const pending = await pendingTimer(db, run, { id: args.id, event: args.event, dueAt: args.dueAt });
-        if (pending?.timer.job === job._id) failed.push({ machine: run.name, id: args.id, event: args.event, dueAt: args.dueAt });
-      }
-      return failed;
     },
     /**
      * For a page that draws the machines (viewer/): its reads, and an
@@ -1518,9 +1377,9 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
           owned,
           raw,
           runs: runs.map((run) => ({
-            ...{ name: run.name, table: run.table, field: run.field, timers: run.timers, manifest: run.manifest, events: run.rules.events as never },
-            // Deadlines are the state's own fields.
-            ...(catalog.timers ? { pending: (doc: Loose) => deadlines(run.manifest.states.find((state) => state.kind === (doc[run.field] as State)?.kind), doc[run.field] as Loose) } : {}),
+            ...{ name: run.name, table: run.table, field: run.field, manifest: run.manifest, events: run.rules.events as never },
+            // Its pending timers: the deadlines in its state.
+            pending: (doc: Loose) => deadlines(run.manifest.states.find((state) => state.kind === (doc[run.field] as State)?.kind), (doc[run.field] ?? {}) as Loose),
             survey: (ctx, id, options) => run.survey(ctx as unknown as AnyCtx, id, options),
             history: (ctx, id, numItems) => history(run, ctx, id, numItems),
             // Past the role's check, and recorded as the operator's. Everything else is `send`'s and `create`'s.
@@ -1778,7 +1637,7 @@ function check(rules: Rules, union: AnyValidator, members: Map<string, AnyValida
     const timer = Object.keys(rules.states[item.from]?.timers ?? {}).includes(item.event);
     if (!events.has(item.event) && !timer) problems.push(`${where}: no such event, or timer of this state.`);
     if (item.to !== null && !kinds.has(item.to)) problems.push(`${where} goes to unknown state "${item.to}".`);
-    if (item.to === item.from) problems.push(`${where} goes to its own state: leave \`to\` out to stay. For a new deadline, move an \`at\` timer's field.`);
+    if (item.to === item.from) problems.push(`${where} goes to its own state: leave \`to\` out to stay. For a new deadline, set its timer's field.`);
     if (item.from === "start" && item.to === null) problems.push(`${where} needs \`to\`: the state the row starts in.`);
     if (item.from === "start" && item.creates.length) problems.push(`${where} can't create: its row doesn't exist yet.`);
     if (item.from === "start" && item.sends.length) problems.push(`${where} can't send: its row may be born inside its creator's step.`);
@@ -1789,7 +1648,7 @@ function check(rules: Rules, union: AnyValidator, members: Map<string, AnyValida
     for (const rule of item.creates) if (typeof rule.machine !== "string" || typeof rule.event !== "string") problems.push(`${where}: \`creates\` is { machine, event }.`);
     for (const send of item.sends) {
       if (send.onRefused !== "rollback" && send.onRefused !== "ignore") problems.push(`${where} sends ${send.event} to ${send.machine}: say \`onRefused: "rollback"\` or \`"ignore"\`.`);
-      if (timer && send.onRefused === "rollback") problems.push(`${where} is a timer's: its link sends with \`onRefused: "ignore"\`, or a refusal would fail the timer's step every time it's rearmed.`);
+      if (timer && send.onRefused === "rollback") problems.push(`${where} is a timer's: its link sends with \`onRefused: "ignore"\`, or a refusal would fail the timer's step every time it's retried.`);
       if (!code.links?.[`${send.machine}.${send.event}`]) problems.push(`Link "${send.machine}.${send.event}" has no code in \`links\`.`);
     }
     if (item.order && !item.guards.length && item.order.index < item.order.of) problems.push(`${where}: item ${item.order.index} has no guard, so the rest never run.`);

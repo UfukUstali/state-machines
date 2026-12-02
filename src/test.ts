@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 // Helpers for testing an app's machines with convex-test and vitest:
 // `import { register } from "@convex-dev/state-machines/test"`.
+import batchWorker from "@convex-dev/batch-worker/test";
 import type { TestConvex } from "convex-test";
 import { componentsGeneric, type GenericDataModel, type GenericQueryCtx, type GenericSchema, type SchemaDefinition } from "convex/server";
 import { vi } from "vitest";
@@ -15,6 +16,14 @@ const modules = import.meta.glob("./component/**/*.ts");
 export function register<Schema extends SchemaDefinition<GenericSchema, boolean>>(t: TestConvex<Schema>, name: string = "stateMachines") {
   t.registerComponent(name, schema, modules);
   return componentsGeneric()[name] as unknown as ComponentApi;
+}
+
+/**
+ * Registers Batch Worker, which the catalog's timers run on, under the name
+ * it has in the app's convex.config.ts. An app with timers registers both.
+ */
+export function registerTimers<Schema extends SchemaDefinition<GenericSchema, boolean>>(t: TestConvex<Schema>, name: string = "batchWorker") {
+  batchWorker.register(t, name);
 }
 
 /** A row's history, oldest first, as the component keeps it. */
@@ -49,8 +58,9 @@ export const asInternal = <C extends Catalog, Ctx extends object>(catalog: C, ct
 
 /**
  * Moves fake time on by `ms` (with `vi.useFakeTimers()`), letting every
- * scheduled function due on the way run. A delivery can arm the next state's
- * timer, so time moves in small steps and each step runs until it settles.
+ * scheduled function due on the way run, the timers' loop included. A
+ * delivery can set the next state's deadline, so time moves in small steps
+ * and each step runs until it settles.
  */
 export async function advance(t: { finishInProgressScheduledFunctions(): Promise<void> }, ms: number) {
   const until = Date.now() + ms;
@@ -64,5 +74,33 @@ export async function advance(t: { finishInProgressScheduledFunctions(): Promise
   }
 }
 const STEP_MS = 50;
+
+/**
+ * Moves fake time on by `ms` in one leap, then runs what fell due until it
+ * settles: for a wait in which the timers' loop runs at most once, which
+ * `advance` would step through 50 ms at a time.
+ */
+export async function leap(t: { finishInProgressScheduledFunctions(): Promise<void> }, ms: number) {
+  vi.advanceTimersByTime(ms);
+  await advance(t, 0);
+}
+
+/** One run of the timers' loop, at the current instant: the run a ping or a sleep scheduled, and nothing it schedules after it. */
+export async function oneRun(t: { finishInProgressScheduledFunctions(): Promise<void> }) {
+  vi.advanceTimersByTime(0);
+  await t.finishInProgressScheduledFunctions();
+}
+
+type ScheduledReader = { db: { system: { query(table: "_scheduled_functions"): { collect(): Promise<{ name: string; state: { kind: string }; scheduledTime: number }[]> } } } };
+/**
+ * The timers' loop's pending runs in Batch Worker (`loop:loop`, and its
+ * `monitor:monitor`), with when each is due: empty while the loop is fully
+ * asleep, with no deadline anywhere.
+ */
+export async function workerJobs(t: object, name: string = "batchWorker") {
+  const app = t as { runInComponent<R>(path: string, fn: (ctx: ScheduledReader) => Promise<R>): Promise<R> };
+  const jobs = await app.runInComponent(name, async (ctx) => await ctx.db.system.query("_scheduled_functions").collect());
+  return jobs.filter((job) => job.state.kind === "pending").map((job) => ({ name: job.name, at: job.scheduledTime }));
+}
 
 export default { register, schema, modules };
