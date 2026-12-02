@@ -15,8 +15,8 @@ For example, after a session with an agent your schema can end up looking like t
 orders: defineTable({
   customer: v.string(),
   status: v.string(),
-  shots: v.optional(v.number()),
-  barista: v.optional(v.string()),
+  sugars: v.optional(v.number()),
+  madeBy: v.optional(v.string()),
   startedAt: v.optional(v.number()),
   readyAt: v.optional(v.number()),
   collectedAt: v.optional(v.number()),
@@ -32,14 +32,15 @@ With `@convex-dev/state-machines`, it looks more like this:
 orders: defineTable({
   customer: v.string(),
   state: v.union(
-    v.object({ kind: v.literal("waiting"), shots: v.number(), startBy: v.number() }),
+    v.object({ kind: v.literal("waiting"), sugars: v.number(), startBy: v.number() }),
     v.object({
-      kind: v.literal("brewing"), shots: v.number(), barista: v.string(), brewedBy: v.number(),
+      kind: v.literal("steeping"), sugars: v.number(),
+      madeBy: v.string(), steepUntil: v.number(),
     }),
     v.object({ kind: v.literal("ready"), readyAt: v.number(), collectBy: v.number() }),
     v.object({ kind: v.literal("collected"), collectedAt: v.number() }),
     v.object({ kind: v.literal("refunded"), reason: v.string() }),
-    v.object({ kind: v.literal("abandoned") }),
+    v.object({ kind: v.literal("cold") }),
   ),
 }),
 ```
@@ -54,8 +55,8 @@ export const order = defineMachine(schema, {
   name: "order",
   table: "orders",
   events: {
-    customer: { PLACE: {}, ADD_SHOT: {}, CANCEL: {}, COLLECT: {} },
-    barista: { START: { barista: v.string() } },
+    customer: { PLACE: {}, ADD_SUGAR: {}, CANCEL: {}, COLLECT: {} },
+    staff: { START: { madeBy: v.string() } },
   },
   states: {
     start: { on: { PLACE: { to: "waiting" } } },
@@ -63,22 +64,22 @@ export const order = defineMachine(schema, {
       timers: { NOBODY_STARTED: { at: "startBy", after: 2 * 60_000 } },
       on: {
         NOBODY_STARTED: { to: "refunded" },
-        ADD_SHOT: {},
-        START: { to: "brewing" },
+        ADD_SUGAR: {},
+        START: { to: "steeping" },
         CANCEL: { to: "refunded" },
       },
     },
-    brewing: {
-      timers: { BREWED: { at: "brewedBy", after: 3 * 60_000 } },
-      on: { BREWED: { to: "ready" } },
+    steeping: {
+      timers: { STEEPED: { at: "steepUntil", after: 3 * 60_000 } },
+      on: { STEEPED: { to: "ready" } },
     },
     ready: {
-      timers: { NOT_COLLECTED: { at: "collectBy", after: 15 * 60_000 } },
-      on: { NOT_COLLECTED: { to: "abandoned" }, COLLECT: { to: "collected" } },
+      timers: { WENT_COLD: { at: "collectBy", after: 15 * 60_000 } },
+      on: { WENT_COLD: { to: "cold" }, COLLECT: { to: "collected" } },
     },
     collected: {},
     refunded: {},
-    abandoned: {},
+    cold: {},
   },
 });
 ```

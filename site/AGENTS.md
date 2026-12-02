@@ -42,11 +42,11 @@ day (over whiteboard, a light editorial notebook and blueprint).
   that right margin (fading out `MarginPointer` while expanded) so opened and multi-pinned
   states fit without clipping (Mike picked A on 1 Dec 2026; B always-wide and C fixed-width
   auto-pan were passed over). The sidebar sits directly on the chalkboard with no extra patch, wash, or box behind it (1 Dec 2026).
-- Page 5's figure is `PlayBoard.tsx`: the coffee order's moves out of `waiting` (Add shot,
+- Page 5's figure is `PlayBoard.tsx`: the tea order's moves out of `waiting` (Add sugar,
   Start, Cancel, and the 2 minute NOBODY_STARTED timer, both of whose arrows end in
   `refunded`), built from the real manifest (events, guard reason, timer and its duration,
-  refusal messages), that you can poke. The shot limit is the example's own `MAX_SHOTS`,
-  which `scripts/manifests.ts` writes to `src/data/coffee-limits.json`. The timer counts the
+  refusal messages), that you can poke. The sugar limit is the example's own `MAX_SUGARS`,
+  which `scripts/manifests.ts` writes to `src/data/tea-limits.json`. The timer counts the
   real 2 minutes down as m:ss, and a chalk "skip ahead" control (or the timer's own label)
   fires it at once. Keep it reading the manifest rather than hard-coding the rules.
 - Step numbers (`1`..`7`) must stay visible beside guide titles at every viewport width
@@ -59,7 +59,7 @@ day (over whiteboard, a light editorial notebook and blueprint).
     the statechart level (in PR diagrams and the live admin viewer) without digging down
     into syntax.
 - Diagrams in the guide use the real viewer (`@viewer/Diagram`, `@viewer/Mini`) and
-  `stateDiagram` on the coffee example's real manifest (`examples/coffee`, the order machine), isolated from saved
+  `stateDiagram` on the tea example's real manifest (`examples/tea`, the order machine), isolated from saved
   viewer settings (`persist={false}`), switching to vertical on narrow screens.
 - Preserve legacy `/#step-1..7`, `/#chapter-1..5`, and `/example` links via redirects.
 - See `README.md` for narrow checks. Keep builds background-priority and Chromium at

@@ -10,10 +10,10 @@ https://convex-state-machines-docs.mikeysee.workers.dev
   the real viewer and `stateDiagram`.
 - `src/reference/*.mdx`: written from the root README by `node site/scripts/reference.mjs`.
   Edit the README, then run it.
-- `src/data/coffee.json`, `src/data/coffee-limits.json`: the coffee example's order
-  machine and its shot limit, from `npx tsx site/scripts/manifests.ts`. Rerun when the
+- `src/data/tea.json`, `src/data/tea-limits.json`: the tea example's order
+  machine and its sugar limit, from `npx tsx site/scripts/manifests.ts`. Rerun when the
   machine changes. Every figure and the page 5 board draw from these.
-- `src/Playground.tsx`: the viewer on the coffee example (`examples/coffee`), deployed to
+- `src/Playground.tsx`: the viewer on the tea example (`examples/tea`), deployed to
   its own Convex project (`mikec:state-machines-playground`, dev deployment
   `disciplined-falcon-742`). It has `MACHINES_VIEWER`, `MACHINES_VIEWER_SEND`,
   `DEMO_RESET` and `MACHINES_VIEWER_MAX_ROWS` set, so anyone can send and create,
@@ -37,6 +37,6 @@ PLAYWRIGHT_FROM=/folder/with/playwright taskpolicy -c utility node site/scripts/
 
 The browser check verifies all seven guide pages, visible step numbers at every
 width (320/390/1280/1440/2400px), Previous/Next navigation, legacy URL redirects,
-reference pages, the playable coffee-order board on page 5 (the guard's refusal, a refusal once
-it's brewing, skip ahead, and the real 2:00 timer through a sleeping tab), the playground, and chalkboard-theme
+reference pages, the playable tea-order board on page 5 (the guard's refusal, a refusal once
+it's steeping, skip ahead, and the real 2:00 timer through a sleeping tab), the playground, and chalkboard-theme
 isolation against light system/saved preferences. `DOCS_URL` and `DOCS_SHOTS` override the URL and screenshot folder.

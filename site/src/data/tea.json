@@ -1,21 +1,21 @@
 [
   {
     "name": "order",
-    "description": "A coffee, from the customer paying to them walking off with it, or getting their money back.",
+    "description": "A cup of tea, from the customer paying to them walking off with it, or getting their money back.",
     "table": "orders",
     "field": "state",
     "history": true,
     "states": [
       {
         "kind": "waiting",
-        "description": "Paid for, and in the queue for a barista.",
+        "description": "Paid for, and in the queue to be made.",
         "data": [
-          "shots",
+          "sugars",
           "startBy"
         ],
         "fields": [
           {
-            "name": "shots",
+            "name": "sugars",
             "type": "number",
             "optional": false
           },
@@ -36,26 +36,26 @@
         ]
       },
       {
-        "kind": "brewing",
-        "description": "A barista is making it.",
+        "kind": "steeping",
+        "description": "The tea is steeping in the pot.",
         "data": [
-          "shots",
-          "barista",
-          "brewedBy"
+          "sugars",
+          "madeBy",
+          "steepUntil"
         ],
         "fields": [
           {
-            "name": "shots",
+            "name": "sugars",
             "type": "number",
             "optional": false
           },
           {
-            "name": "barista",
+            "name": "madeBy",
             "type": "string",
             "optional": false
           },
           {
-            "name": "brewedBy",
+            "name": "steepUntil",
             "type": "number",
             "optional": false
           }
@@ -63,16 +63,16 @@
         "final": false,
         "timers": [
           {
-            "event": "BREWED",
-            "at": "brewedBy",
+            "event": "STEEPED",
+            "at": "steepUntil",
             "after": 180000,
-            "description": "It takes three minutes to make."
+            "description": "It steeps for three minutes."
           }
         ]
       },
       {
         "kind": "ready",
-        "description": "On the counter, waiting for the customer.",
+        "description": "It sits on the counter, waiting for the customer.",
         "data": [
           "readyAt",
           "collectBy"
@@ -92,10 +92,10 @@
         "final": false,
         "timers": [
           {
-            "event": "NOT_COLLECTED",
+            "event": "WENT_COLD",
             "at": "collectBy",
             "after": 900000,
-            "description": "Nobody collected it within fifteen minutes."
+            "description": "Nobody collected it within fifteen minutes, and it has gone cold."
           }
         ]
       },
@@ -132,8 +132,8 @@
         "timers": []
       },
       {
-        "kind": "abandoned",
-        "description": "Made, and never collected.",
+        "kind": "cold",
+        "description": "Made, never collected, and poured away.",
         "data": [],
         "fields": [],
         "final": true,
@@ -148,7 +148,7 @@
         "payload": []
       },
       {
-        "type": "ADD_SHOT",
+        "type": "ADD_SUGAR",
         "from": "customer",
         "fields": [],
         "payload": []
@@ -167,13 +167,13 @@
       },
       {
         "type": "START",
-        "from": "barista",
+        "from": "staff",
         "fields": [
-          "barista"
+          "madeBy"
         ],
         "payload": [
           {
-            "name": "barista",
+            "name": "madeBy",
             "type": "string",
             "optional": false
           }
@@ -182,10 +182,10 @@
     ],
     "callers": {
       "customer": "Only the customer can do that.",
-      "barista": "Only a barista can do that."
+      "staff": "Only the staff can do that."
     },
     "guards": {
-      "underFourShots": "That's already four shots."
+      "underFourSugars": "That's already four sugars."
     },
     "transitions": [
       {
@@ -196,7 +196,7 @@
         "effect": "place",
         "sends": [],
         "creates": [],
-        "description": "The customer pays for a single-shot coffee."
+        "description": "The customer pays for a cup of tea, with no sugar yet."
       },
       {
         "from": "waiting",
@@ -210,25 +210,25 @@
       },
       {
         "from": "waiting",
-        "event": "ADD_SHOT",
+        "event": "ADD_SUGAR",
         "to": null,
         "guards": [
-          "underFourShots"
+          "underFourSugars"
         ],
-        "effect": "addShot",
+        "effect": "addSugar",
         "sends": [],
         "creates": [],
-        "description": "The customer adds a shot while it waits, which keeps its place in the queue."
+        "description": "The customer adds a sugar while it waits, which keeps its place in the queue."
       },
       {
         "from": "waiting",
         "event": "START",
-        "to": "brewing",
+        "to": "steeping",
         "guards": [],
-        "effect": "startBrewing",
+        "effect": "startSteeping",
         "sends": [],
         "creates": [],
-        "description": "A barista picks it up."
+        "description": "Someone behind the counter pours the water on."
       },
       {
         "from": "waiting",
@@ -241,19 +241,19 @@
         "description": "The customer changes their mind before it's made."
       },
       {
-        "from": "brewing",
-        "event": "BREWED",
+        "from": "steeping",
+        "event": "STEEPED",
         "to": "ready",
         "guards": [],
         "effect": "serve",
         "sends": [],
         "creates": [],
-        "description": "It goes on the counter."
+        "description": "It's poured and goes on the counter."
       },
       {
         "from": "ready",
-        "event": "NOT_COLLECTED",
-        "to": "abandoned",
+        "event": "WENT_COLD",
+        "to": "cold",
         "guards": [],
         "sends": [],
         "creates": [],

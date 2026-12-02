@@ -23,7 +23,7 @@
   `wakeTimers`.
 - The test entry point adds `registerTimers`, `leap`, `oneRun` and
   `workerJobs`.
-- `examples/coffee` is the walkthrough: a coffee order with three timers.
+- `examples/tea` is the walkthrough: a tea order with three timers.
 
 Upgrading an app with timers:
 

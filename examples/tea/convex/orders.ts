@@ -13,10 +13,10 @@ export const place = mutation({
   handler: async (ctx, { customer }) => await order.create(ctx, { customer }, { type: "PLACE" }),
 });
 
-export const addShot = mutation({
+export const addSugar = mutation({
   args: { orderId: v.id("orders") },
   returns: order.results.send,
-  handler: async (ctx, { orderId }) => await order.send(ctx, orderId, { type: "ADD_SHOT" }),
+  handler: async (ctx, { orderId }) => await order.send(ctx, orderId, { type: "ADD_SUGAR" }),
 });
 
 export const cancel = mutation({
@@ -26,9 +26,9 @@ export const cancel = mutation({
 });
 
 export const start = mutation({
-  args: { orderId: v.id("orders"), barista: v.string() },
+  args: { orderId: v.id("orders"), madeBy: v.string() },
   returns: order.results.send,
-  handler: async (ctx, { orderId, barista }) => await order.send(ctx, orderId, { type: "START", barista }),
+  handler: async (ctx, { orderId, madeBy }) => await order.send(ctx, orderId, { type: "START", madeBy }),
 });
 
 export const collect = mutation({

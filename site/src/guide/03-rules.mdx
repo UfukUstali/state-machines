@@ -23,11 +23,11 @@ export const order = defineMachine(
     name: "order",
     table: "orders",
     events: {
-      customer: { PLACE: {}, ADD_SHOT: {}, CANCEL: {}, COLLECT: {} },
-      barista: { START: { barista: v.string() } },
+      customer: { PLACE: {}, ADD_SUGAR: {}, CANCEL: {}, COLLECT: {} },
+      staff: { START: { madeBy: v.string() } },
     },
     guards: {
-      underFourShots: "That's already four shots.",
+      underFourSugars: "That's already four sugars.",
     },
     states: {
       start: { on: { PLACE: { to: "waiting", effect: "place" } } },
@@ -37,30 +37,30 @@ export const order = defineMachine(
         },
         on: {
           NOBODY_STARTED: { to: "refunded", effect: "refundUnstarted" },
-          ADD_SHOT: { guard: "underFourShots", effect: "addShot" },
-          START: { to: "brewing", effect: "startBrewing" },
+          ADD_SUGAR: { guard: "underFourSugars", effect: "addSugar" },
+          START: { to: "steeping", effect: "startSteeping" },
           CANCEL: { to: "refunded", effect: "cancel" },
         },
       },
-      brewing: {
-        timers: { BREWED: { at: "brewedBy", after: 3 * 60_000 } },
-        on: { BREWED: { to: "ready", effect: "serve" } },
+      steeping: {
+        timers: { STEEPED: { at: "steepUntil", after: 3 * 60_000 } },
+        on: { STEEPED: { to: "ready", effect: "serve" } },
       },
-      // ready works the same way: COLLECT, or NOT_COLLECTED after 15 minutes
+      // ready works the same way: COLLECT, or WENT_COLD after 15 minutes
       collected: {},
       refunded: {},
-      abandoned: {},
+      cold: {},
     },
   },
   {
     guards: {
-      underFourShots: (_ctx, { state }) => state.shots < MAX_SHOTS,
+      underFourSugars: (_ctx, { state }) => state.sugars < MAX_SUGARS,
     },
     effects: {
-      place: async () => ({ kind: "waiting", shots: 1 }), // the library sets startBy
-      addShot: async (_ctx, { state }) => ({ ...state, shots: state.shots + 1 }),
+      place: async () => ({ kind: "waiting", sugars: 0 }), // the library sets startBy
+      addSugar: async (_ctx, { state }) => ({ ...state, sugars: state.sugars + 1 }),
       serve: async () => ({ kind: "ready", readyAt: Date.now() }),
-      // startBrewing, collect, refundUnstarted and cancel return the state they enter
+      // startSteeping, collect, refundUnstarted and cancel return the next state
     },
   },
 );

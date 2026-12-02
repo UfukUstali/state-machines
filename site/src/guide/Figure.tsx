@@ -1,5 +1,5 @@
 // Inline figures for the step-by-step guide: the real viewer drawing the real
-// rules of the coffee example's order machine, plus its generated Mermaid output.
+// rules of the tea example's order machine, plus its generated Mermaid output.
 import { stateDiagram } from "@lib/mermaid";
 import { Diagram } from "@viewer/Diagram";
 import { Mini } from "@viewer/Mini";
@@ -53,27 +53,27 @@ function sceneFor(kind: FigureKind, narrow: boolean, onOpenChange: (count: numbe
   switch (kind) {
     case "overview":
       return {
-        title: "Coffee order statechart",
+        title: "Tea order statechart",
         hint: "Hover or click any state",
         body: <Drawn key="overview" manifest={order} all={all} onOpenChange={onOpenChange} />,
         settings: { direction: "horizontal" },
       };
     case "states":
       return {
-        title: "Coffee order states",
+        title: "Tea order states",
         body: <Drawn key="states" manifest={statesOnly} all={[statesOnly]} onOpenChange={onOpenChange} />,
         settings: { detail: "detailed", direction: narrow ? "vertical" : "horizontal" },
       };
     case "rules":
       return {
-        title: "Coffee order rules",
+        title: "Tea order rules",
         hint: "Hover or click a state or arrow",
         body: <Drawn key="rules" manifest={order} all={all} open={["waiting"]} onOpenChange={onOpenChange} />,
         settings: { direction: "horizontal" },
       };
     case "calling":
       return {
-        title: "A coffee order's moves while it waits",
+        title: "A tea order's moves while it waits",
         hint: "Tap an arrow to send it",
         steady: true,
         body: (
@@ -94,9 +94,9 @@ function sceneFor(kind: FigureKind, narrow: boolean, onOpenChange: (count: numbe
       };
     case "descriptions":
       return {
-        title: "Coffee order with descriptions open",
+        title: "Tea order with descriptions open",
         hint: "Click any state to pin or unpin",
-        body: <Drawn key="descriptions" manifest={order} all={all} open={["waiting", "abandoned"]} onOpenChange={onOpenChange} />,
+        body: <Drawn key="descriptions" manifest={order} all={all} open={["waiting", "cold"]} onOpenChange={onOpenChange} />,
         settings: { direction: "horizontal" },
       };
     case "viewer":

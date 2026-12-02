@@ -26,7 +26,7 @@ A deadline is data, so rows already waiting keep the one they have. Change an `a
 Its field is required, and Convex refuses a deploy that adds a required field while rows lack it. So add the field as optional first, backfill a deadline for every row in that state with a migration, then make it required and add the timer in one deploy (run the backfill again just before, for rows that entered the state since). Then call `wakeTimers` once, so the loop sees the deadlines it didn't set.
 
 **What if I write a deadline myself?**
-The loop only hears of a deadline from the library's own steps, and may be asleep until a later one, or fully asleep with none. A migration, an import or a seed that writes deadlines with the raw `db` calls `machines.wakeTimers(ctx)` after, as the coffee example's `seed.ts` does.
+The loop only hears of a deadline from the library's own steps, and may be asleep until a later one, or fully asleep with none. A migration, an import or a seed that writes deadlines with the raw `db` calls `machines.wakeTimers(ctx)` after, as the tea example's `seed.ts` does.
 
 **How do I migrate a machine's rows?**
 With a migration, like any Convex data ([the migrations component](https://www.convex.dev/components/migrations) helps). A migration that sets `state` goes round the machine on purpose: no guards, no effects, no history. Build it with Convex's own `internalMutation`, as the catalog's refuses that write, and give the lint rule's `eslint-disable` a reason. A row that lands in a state with a timer needs its deadline in the same write, and `wakeTimers` after. [Using it in an existing app](/existing-apps) walks through it.

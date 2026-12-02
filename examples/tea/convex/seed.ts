@@ -9,9 +9,9 @@ import { COLLECT_WITHIN_MS, order } from "./order";
 //   npx convex run seed:seed
 //
 // The ones still moving get there by the machine's own events, so their
-// history and deadlines are real: two waiting (Noah added two shots), two
-// brewing, and one cancelled. The ones past a timer (ready, collected,
-// refunded because nobody started it, abandoned) are written straight in, as
+// history and deadlines are real: two waiting (Noah added three sugars), two
+// steeping, and one cancelled. The ones past a timer (ready, collected,
+// refunded because nobody started it, cold) are written straight in, as
 // an import would. That's a raw write of a deadline, so it wakes the timers'
 // loop after, which any code that writes deadlines itself does.
 export const seed = rawInternalMutation({
@@ -31,12 +31,13 @@ export const seed = rawInternalMutation({
 
     await place("Ava");
     const noah = await place("Noah");
-    await send(noah, { type: "ADD_SHOT" });
-    await send(noah, { type: "ADD_SHOT" });
+    await send(noah, { type: "ADD_SUGAR" });
+    await send(noah, { type: "ADD_SUGAR" });
+    await send(noah, { type: "ADD_SUGAR" });
     const mia = await place("Mia");
-    await send(mia, { type: "ADD_SHOT" });
-    await send(mia, { type: "START", barista: "Sam" });
-    await send(await place("Leo"), { type: "START", barista: "Priya" });
+    await send(mia, { type: "ADD_SUGAR" });
+    await send(mia, { type: "START", madeBy: "Sam" });
+    await send(await place("Leo"), { type: "START", madeBy: "Priya" });
     await send(await place("Ruby"), { type: "CANCEL" });
 
     const now = Date.now();
@@ -47,7 +48,7 @@ export const seed = rawInternalMutation({
       { customer: "Ivy", state: { kind: "collected", collectedAt: now - minutes(12) } },
       { customer: "Ben", state: { kind: "collected", collectedAt: now - minutes(9) } },
       { customer: "Kai", state: { kind: "refunded", reason: "Nobody started it." } },
-      { customer: "Ella", state: { kind: "abandoned" } },
+      { customer: "Ella", state: { kind: "cold" } },
     ] as const;
     // eslint-disable-next-line machines/no-direct-state-writes -- seed rows in states only a timer reaches; the loop is woken below
     for (const row of written) await ctx.db.insert("orders", row);

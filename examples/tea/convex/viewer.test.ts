@@ -43,25 +43,25 @@ test("the seed's orders, counted; a waiting order's survey, with its live timer;
   vi.stubEnv("MACHINES_VIEWER", "1");
   vi.stubEnv("MACHINES_VIEWER_SEND", "1");
   const { t, named } = await seeded();
-  expect((await t.query(api.viewer.counts, { machine: "order" }))!.counts).toEqual({ waiting: 2, brewing: 2, ready: 2, collected: 2, refunded: 2, abandoned: 1 });
-  // Noah has three shots: one more is allowed, and the survey says so beside his live timer.
+  expect((await t.query(api.viewer.counts, { machine: "order" }))!.counts).toEqual({ waiting: 2, steeping: 2, ready: 2, collected: 2, refunded: 2, cold: 1 });
+  // Noah has three sugars: one more is allowed, and the survey says so beside his live timer.
   const noah = (await t.query(api.viewer.row, { table: "orders", id: await named("Noah") }))!;
   const survey = noah.machines[0].survey!;
-  expect(survey).toMatchObject({ kind: "waiting", state: { kind: "waiting", shots: 3 }, timers: [{ event: "NOBODY_STARTED", dueAt: Date.now() + START_WITHIN_MS }] });
+  expect(survey).toMatchObject({ kind: "waiting", state: { kind: "waiting", sugars: 3 }, timers: [{ event: "NOBODY_STARTED", dueAt: Date.now() + START_WITHIN_MS }] });
   expect(survey.events.map((event) => [event.event, event.from, event.allowed])).toEqual([
     ["NOBODY_STARTED", "timer", true],
-    ["ADD_SHOT", "customer", true],
-    ["START", "barista", "needs_input"],
+    ["ADD_SUGAR", "customer", true],
+    ["START", "staff", "needs_input"],
     ["CANCEL", "customer", true],
   ]);
-  // Try it: the operator adds Noah's fourth shot, then a fifth is refused by the guard.
-  expect(await t.mutation(api.viewer.send, { machine: "order", id: noah.summary.id, event: { type: "ADD_SHOT" } })).toMatchObject({ status: "done", from: "waiting", to: "waiting" });
-  expect(await t.mutation(api.viewer.send, { machine: "order", id: noah.summary.id, event: { type: "ADD_SHOT" } })).toMatchObject({
+  // Try it: the operator adds Noah's fourth sugar, then a fifth is refused by the guard.
+  expect(await t.mutation(api.viewer.send, { machine: "order", id: noah.summary.id, event: { type: "ADD_SUGAR" } })).toMatchObject({ status: "done", from: "waiting", to: "waiting" });
+  expect(await t.mutation(api.viewer.send, { machine: "order", id: noah.summary.id, event: { type: "ADD_SUGAR" } })).toMatchObject({
     status: "rejected",
     code: "GUARD_BLOCKED",
-    reasons: ["That's already four shots."],
+    reasons: ["That's already four sugars."],
   });
-  expect((await t.query(api.viewer.row, { table: "orders", id: noah.summary.id }))!.machines[0].history[0]).toMatchObject({ event: "ADD_SHOT", by: "operator as customer" });
+  expect((await t.query(api.viewer.row, { table: "orders", id: noah.summary.id }))!.machines[0].history[0]).toMatchObject({ event: "ADD_SUGAR", by: "operator as customer" });
 });
 
 test("the playground's cap: no more orders once MACHINES_VIEWER_MAX_ROWS are there", async () => {

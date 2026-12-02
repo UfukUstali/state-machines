@@ -1,6 +1,6 @@
-# Coffee
+# Tea
 
-The app the root README and the docs site teach with: a little coffee shop with one table of orders. An **order** is paid for and waits for a barista, gets brewed, goes on the counter, and is collected. Three timers keep it moving: nobody starts it within 2 minutes and it's refunded, it takes 3 minutes to brew, and if nobody collects it within 15 minutes it's poured away. Each timer is a deadline in its state. It installs `@convex-dev/state-machines` the way any app would.
+The app the root README and the docs site teach with: a little tea shop with one table of orders. An **order** is paid for and waits to be made, steeps, goes on the counter, and is collected. Three timers keep it moving: nobody starts it within 2 minutes and it's refunded, it steeps for 3 minutes, and if nobody collects it within 15 minutes it has gone cold and is poured away. Each timer is a deadline in its state. It installs `@convex-dev/state-machines` the way any app would.
 
 ## Running it
 
@@ -9,8 +9,8 @@ Run `npm install` at the repo root first: this folder's package resolves to the 
 ```bash
 npm run dev        # an anonymous local backend on 3330/3331
 npx convex run orders:place '{"customer":"Ava"}'           # prints the order's ID
-npx convex run orders:addShot '{"orderId":"<order>"}'
-npx convex run orders:start '{"orderId":"<order>","barista":"Sam"}'
+npx convex run orders:addSugar '{"orderId":"<order>"}'
+npx convex run orders:start '{"orderId":"<order>","madeBy":"Sam"}'
 npx convex run orders:nextSteps '{"orderId":"<order>"}'    # what it can do now, and its timer
 npm run diagrams   # rewrite docs/diagrams.md from the machine
 ```
@@ -30,13 +30,13 @@ cd ../../viewer && npm install && npm run dev   # http://localhost:5191
 
 ## Files
 
-- `convex/states.ts`, `convex/schema.ts`: the order's states as a union, and the `orders` table it's on. Each timer's deadline is a field in its state (`startBy`, `brewedBy`, `collectBy`), with an index the timers' loop reads.
-- `convex/order.ts`: the machine, its rules then the code behind them, and the shot limit and durations as constants.
+- `convex/states.ts`, `convex/schema.ts`: the order's states as a union, and the `orders` table it's on. Each timer's deadline is a field in its state (`startBy`, `steepUntil`, `collectBy`), with an index the timers' loop reads.
+- `convex/order.ts`: the machine, its rules then the code behind them, and the sugar limit and durations as constants.
 - `convex/machines.ts`: the catalog, the delivery mutation, the timers' loop (`timerWork`, `timerRun`, on Batch Worker), and the operator's `failingTimers`, `retryTimers`, `wakeTimers` and `pruneHistory`.
 - `convex/functions.ts`: the guarded `mutation` and `internalMutation`, and the branded `internalQuery`, which the app's code imports.
-- `convex/orders.ts`: the shop's functions: place, add a shot, cancel, start, collect, and what an order can do next.
+- `convex/orders.ts`: the shop's functions: place, add a sugar, cancel, start, collect, and what an order can do next.
 - `convex/viewer.ts`: the viewer's functions, behind `MACHINES_VIEWER` and `MACHINES_VIEWER_SEND`.
 - `convex/seed.ts`: made-up orders in every state, and a reset. It writes the orders past a timer straight in, then calls `wakeTimers`.
 - `convex/demo.ts`, `convex/crons.ts`: the docs site's playground starts again from the seed every hour, only where `DEMO_RESET` is on. That's the only cron: the timers need none.
-- `convex/coffee.test.ts`, `convex/viewer.test.ts`: each timer at its deadline and not before, the guard, refusals, the seed, and the viewer's functions.
+- `convex/tea.test.ts`, `convex/viewer.test.ts`: each timer at its deadline and not before, the guard, refusals, the seed, and the viewer's functions.
 - `convex/types.check.ts`: compile-time probes. Each `@ts-expect-error` must be an error.

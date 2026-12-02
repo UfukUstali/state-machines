@@ -2,7 +2,7 @@
 
 # Setting it up, in full
 
-The walkthrough is examples/coffee: a little coffee shop with one table of orders. An **order** is paid for and waits for a barista, gets brewed, goes on the counter, and is collected. Nobody starts it within 2 minutes and it's refunded, it takes 3 minutes to brew, and if nobody collects it within 15 minutes it's poured away.
+The walkthrough is examples/tea: a little tea shop with one table of orders. An **order** is paid for and waits to be made, steeps, goes on the counter, and is collected. Nobody starts it within 2 minutes and it's refunded, it steeps for 3 minutes, and if nobody collects it within 15 minutes it has gone cold and is poured away.
 
 ### 1. The states, in your schema
 
@@ -11,12 +11,12 @@ Each state holds only its own data. A timer's deadline is a field in its state, 
 ```ts
 // convex/states.ts
 export const orderState = v.union(
-  v.object({ kind: v.literal("waiting"), shots: v.number(), startBy: v.number() }),
-  v.object({ kind: v.literal("brewing"), shots: v.number(), barista: v.string(), brewedBy: v.number() }),
+  v.object({ kind: v.literal("waiting"), sugars: v.number(), startBy: v.number() }),
+  v.object({ kind: v.literal("steeping"), sugars: v.number(), madeBy: v.string(), steepUntil: v.number() }),
   v.object({ kind: v.literal("ready"), readyAt: v.number(), collectBy: v.number() }),
   v.object({ kind: v.literal("collected"), collectedAt: v.number() }),
   v.object({ kind: v.literal("refunded"), reason: v.string() }),
-  v.object({ kind: v.literal("abandoned") }),
+  v.object({ kind: v.literal("cold") }),
 );
 
 // convex/schema.ts
@@ -24,7 +24,7 @@ export default defineSchema({
   orders: defineTable({ customer: v.string(), state: orderState })
     // One index per timer, so the timers' loop finds the orders due without a scan.
     .index("by_state_startBy", ["state.kind", "state.startBy"])
-    .index("by_state_brewedBy", ["state.kind", "state.brewedBy"])
+    .index("by_state_steepUntil", ["state.kind", "state.steepUntil"])
     .index("by_state_collectBy", ["state.kind", "state.collectBy"]),
 });
 ```
@@ -40,40 +40,40 @@ import { defineMachine } from "@convex-dev/state-machines";
 export const order = defineMachine(schema, {
   name: "order",
   table: "orders",
-  callers: { customer: "Only the customer can do that.", barista: "Only a barista can do that." },
+  callers: { customer: "Only the customer can do that.", staff: "Only the staff can do that." },
   events: {
-    customer: { PLACE: {}, ADD_SHOT: {}, CANCEL: {}, COLLECT: {} },
-    barista: { START: { barista: v.string() } },
+    customer: { PLACE: {}, ADD_SUGAR: {}, CANCEL: {}, COLLECT: {} },
+    staff: { START: { madeBy: v.string() } },
   },
-  guards: { underFourShots: "That's already four shots." },
+  guards: { underFourSugars: "That's already four sugars." },
   states: {
     start: { on: { PLACE: { to: "waiting", effect: "place" } } }, // how a row is born
     waiting: {
       timers: { NOBODY_STARTED: { at: "startBy", after: START_WITHIN_MS } }, // 2 minutes
       on: {
         NOBODY_STARTED: { to: "refunded", effect: "refundUnstarted" },
-        ADD_SHOT: { guard: "underFourShots", effect: "addShot" }, // no `to`: stays waiting
-        START: { to: "brewing", effect: "startBrewing" },
+        ADD_SUGAR: { guard: "underFourSugars", effect: "addSugar" }, // no `to`: stays waiting
+        START: { to: "steeping", effect: "startSteeping" },
         CANCEL: { to: "refunded", effect: "cancel" },
       },
     },
-    brewing: {
-      timers: { BREWED: { at: "brewedBy", after: BREW_MS } },
-      on: { BREWED: { to: "ready", effect: "serve" } },
+    steeping: {
+      timers: { STEEPED: { at: "steepUntil", after: STEEP_MS } },
+      on: { STEEPED: { to: "ready", effect: "serve" } },
     },
     ready: {
-      timers: { NOT_COLLECTED: { at: "collectBy", after: COLLECT_WITHIN_MS } },
-      on: { NOT_COLLECTED: { to: "abandoned" }, COLLECT: { to: "collected", effect: "collect" } },
+      timers: { WENT_COLD: { at: "collectBy", after: COLLECT_WITHIN_MS } },
+      on: { WENT_COLD: { to: "cold" }, COLLECT: { to: "collected", effect: "collect" } },
     },
-    collected: {}, refunded: {}, abandoned: {}, // final: nothing more happens
+    collected: {}, refunded: {}, cold: {}, // final: nothing more happens
   },
 }, {
-  callers: { customer: () => true, barista: () => true }, // a real app checks ctx.auth here
-  guards: { underFourShots: (_ctx, { state }) => state.shots < MAX_SHOTS },
+  callers: { customer: () => true, staff: () => true }, // a real app checks ctx.auth here
+  guards: { underFourSugars: (_ctx, { state }) => state.sugars < MAX_SUGARS },
   effects: {
-    place: async () => ({ kind: "waiting", shots: 1 }), // the library fills in startBy
-    addShot: async (_ctx, { state }) => ({ ...state, shots: state.shots + 1 }),
-    startBrewing: async (_ctx, { state, event }) => ({ kind: "brewing", shots: state.shots, barista: event.barista }),
+    place: async () => ({ kind: "waiting", sugars: 0 }), // the library fills in startBy
+    addSugar: async (_ctx, { state }) => ({ ...state, sugars: state.sugars + 1 }),
+    startSteeping: async (_ctx, { state, event }) => ({ kind: "steeping", sugars: state.sugars, madeBy: event.madeBy }),
     serve: async () => ({ kind: "ready", readyAt: Date.now() }),
     // collect, refundUnstarted, cancel: return the state they enter
   },
@@ -82,7 +82,7 @@ export const order = defineMachine(schema, {
 
 A timer comes in two forms, and they differ in who sets the field:
 
-- `{ at: "startBy", after: ms }`: the library sets `startBy` to now + `after` on entering the state, so the effect leaves it out. A transition with no `to` keeps it, so adding a shot doesn't move the order's place in the queue. A timer's own transition that stays sets it afresh, which makes a repeating timer.
+- `{ at: "startBy", after: ms }`: the library sets `startBy` to now + `after` on entering the state, so the effect leaves it out. A transition with no `to` keeps it, so adding a sugar doesn't move the order's place in the queue. A timer's own transition that stays sets it afresh, which makes a repeating timer.
 - `{ at: "countBy" }`: the effect writes the field, and the timer moves when the field does. A timer's own transition that stays must leave a later deadline.
 
 ### 3. Wiring it up
@@ -118,10 +118,10 @@ export const { mutation, internalMutation, internalQuery } = machines;
 
 ```ts
 // convex/orders.ts
-export const addShot = mutation({
+export const addSugar = mutation({
   args: { orderId: v.id("orders") },
   returns: order.results.send,
-  handler: async (ctx, { orderId }) => await order.send(ctx, orderId, { type: "ADD_SHOT" }),
+  handler: async (ctx, { orderId }) => await order.send(ctx, orderId, { type: "ADD_SUGAR" }),
 });
 
 // What the order can do next, and why not, with its pending timer. Reactive, like any query.
@@ -132,10 +132,10 @@ export const nextSteps = query({
 });
 ```
 
-A fifth shot doesn't throw. `send` returns the refusal, and the order stays as it was:
+A fifth sugar doesn't throw. `send` returns the refusal, and the order stays as it was:
 
 ```ts
-{ status: "rejected", code: "GUARD_BLOCKED", reasons: ["That's already four shots."] }
+{ status: "rejected", code: "GUARD_BLOCKED", reasons: ["That's already four sugars."] }
 ```
 
 ### 5. The diagram
@@ -146,20 +146,19 @@ A fifth shot doesn't throw. `send` returns the refusal, and the order stays as i
 stateDiagram-v2
   direction LR
   state "waiting" as waiting
-  waiting : shots, startBy
+  waiting : sugars, startBy
   note right of waiting
-Paid for, and in the queue for a
-barista.
+Paid for, and in the queue to be made.
   end note
-  state "brewing" as brewing
-  brewing : shots, barista, brewedBy
-  note right of brewing
-A barista is making it.
+  state "steeping" as steeping
+  steeping : sugars, madeBy, steepUntil
+  note right of steeping
+The tea is steeping in the pot.
   end note
   state "ready" as ready
   ready : readyAt, collectBy
   note right of ready
-On the counter, waiting for the
+It sits on the counter, waiting for the
 customer.
   end note
   state "collected" as collected
@@ -172,21 +171,21 @@ The customer has it.
   note right of refunded
 The customer got their money back.
   end note
-  state "abandoned" as abandoned
-  note right of abandoned
-Made, and never collected.
+  state "cold" as cold
+  note right of cold
+Made, never collected, and poured away.
   end note
   [*] --> waiting : PLACE (customer) / place
   waiting --> refunded : NOBODY_STARTED after 2 minutes / refundUnstarted
-  waiting --> waiting : ADD_SHOT (customer) [underFourShots] / addShot
-  waiting --> brewing : START(barista) (barista) / startBrewing
+  waiting --> waiting : ADD_SUGAR (customer) [underFourSugars] / addSugar
+  waiting --> steeping : START(madeBy) (staff) / startSteeping
   waiting --> refunded : CANCEL (customer) / cancel
-  brewing --> ready : BREWED after 3 minutes / serve
-  ready --> abandoned : NOT_COLLECTED after 15 minutes
+  steeping --> ready : STEEPED after 3 minutes / serve
+  ready --> cold : WENT_COLD after 15 minutes
   ready --> collected : COLLECT (customer) / collect
   collected --> [*]
   refunded --> [*]
-  abandoned --> [*]
+  cold --> [*]
 ```
 
 ### 6. What it all means
@@ -197,12 +196,12 @@ The diagram shows what can happen. Descriptions say what it means: a plain sente
 export const order = defineMachine(schema, {
   name: "order",
   table: "orders",
-  description: "A coffee, from the customer paying to them walking off with it, or getting their money back.",
+  description: "A cup of tea, from the customer paying to them walking off with it, or getting their money back.",
   // ...
   states: {
-    start: { on: { PLACE: { to: "waiting", effect: "place", description: "The customer pays for a single-shot coffee." } } },
+    start: { on: { PLACE: { to: "waiting", effect: "place", description: "The customer pays for a cup of tea, with no sugar yet." } } },
     waiting: {
-      description: "Paid for, and in the queue for a barista.",
+      description: "Paid for, and in the queue to be made.",
       timers: { NOBODY_STARTED: { at: "startBy", after: START_WITHIN_MS, description: "Nobody started it within two minutes of paying." } },
       on: {
         NOBODY_STARTED: { to: "refunded", effect: "refundUnstarted", description: "The shop refunds an order nobody got to." },

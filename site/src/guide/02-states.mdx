@@ -5,14 +5,15 @@ The states live right in your schema. Each state is one member of a union, tagge
 ```ts
 // convex/states.ts
 export const orderState = v.union(
-  v.object({ kind: v.literal("waiting"), shots: v.number(), startBy: v.number() }),
+  v.object({ kind: v.literal("waiting"), sugars: v.number(), startBy: v.number() }),
   v.object({
-    kind: v.literal("brewing"), shots: v.number(), barista: v.string(), brewedBy: v.number(),
+    kind: v.literal("steeping"), sugars: v.number(),
+    madeBy: v.string(), steepUntil: v.number(),
   }),
   v.object({ kind: v.literal("ready"), readyAt: v.number(), collectBy: v.number() }),
   v.object({ kind: v.literal("collected"), collectedAt: v.number() }),
   v.object({ kind: v.literal("refunded"), reason: v.string() }),
-  v.object({ kind: v.literal("abandoned") }),
+  v.object({ kind: v.literal("cold") }),
 );
 ```
 
@@ -31,7 +32,7 @@ export default defineSchema({
   })
     // One index per timer, so the timers' loop finds the orders due without a scan.
     .index("by_state_startBy", ["state.kind", "state.startBy"])
-    .index("by_state_brewedBy", ["state.kind", "state.brewedBy"])
+    .index("by_state_steepUntil", ["state.kind", "state.steepUntil"])
     .index("by_state_collectBy", ["state.kind", "state.collectBy"]),
 });
 ```

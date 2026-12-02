@@ -1,15 +1,17 @@
-// Page 5's figure: a coffee order's moves out of waiting, drawn in chalk, that
+// Page 5's figure: a tea order's moves out of waiting, drawn in chalk, that
 // you can poke. Each arrow's label sends its event to a pretend order, using the
-// real rules from the coffee example's manifest: its events, its guard and
+// real rules from the tea example's manifest: its events, its guard and
 // reason, its timer and how long it waits, and the refusal messages `send`
-// gives. The shot limit is the example's own constant (scripts/manifests.ts).
+// gives. The sugar limit is the example's own constant (scripts/manifests.ts).
 import { human } from "@viewer/words";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { coffeeLimits, machine } from "../data";
+import { machine, teaLimits } from "../data";
 
 const FROM = "waiting";
-// A made-up barista, for START's payload.
-const BARISTA = "Sam";
+// A made-up member of staff, for START's payload. The field's name comes from the manifest.
+const STAFF = "Sam";
+// What the example's place effect counts from: a new order has no sugar.
+const FIRST_COUNT = 0;
 const NS = "http://www.w3.org/2000/svg";
 const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 /** 120 seconds as "2:00". */
@@ -59,7 +61,7 @@ function useBoard() {
     const edges: Edge[] = outs.map((t) => {
       const box = boxes[t.to!];
       const fields = payloads[t.event] ?? [];
-      const payload = fields.length ? `${fields[0].replace(/\?$/, "")}: "${BARISTA}"` : undefined;
+      const payload = fields.length ? `${fields[0].replace(/\?$/, "")}: "${STAFF}"` : undefined;
       const description = t.description ?? "";
       if (isTimer(t.event)) {
         const [x0, y0, x1, y1] = [waiting.x + waiting.w / 2, waiting.y + waiting.h, box.x + box.w / 2, box.y + box.h + 4];
@@ -83,7 +85,7 @@ function useBoard() {
       timer,
       seconds: Math.round((timer?.after ?? 0) / 1000),
       counted,
-      maxCount: coffeeLimits.maxShots,
+      maxCount: teaLimits.maxSugars,
       guardReason,
       notAccepted,
       mid,
@@ -113,7 +115,7 @@ export function PlayBoard() {
   const puffRef = useRef<SVGGElement>(null);
   const eraserRef = useRef<HTMLDivElement>(null);
   const [kind, setKind] = useState(FROM);
-  const [count, setCount] = useState(1);
+  const [count, setCount] = useState(FIRST_COUNT);
   const [left, setLeft] = useState(b.seconds);
   const [armed, setArmed] = useState(false);
   const [deadline, setDeadline] = useState<number | null>(null);
@@ -122,11 +124,11 @@ export function PlayBoard() {
   const [rings, setRings] = useState(0);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [readout, setReadout] = useState<{ result: ReactNode; why?: string }>({ result: armedText });
-  const fresh = kind === FROM && count === 1 && left === b.seconds;
+  const fresh = kind === FROM && count === FIRST_COUNT && left === b.seconds;
   const kindRef = useRef(kind);
   kindRef.current = kind;
 
-  // The timer starts once the board is on screen, and keeps its one deadline through added shots.
+  // The timer starts once the board is on screen, and keeps its one deadline through added sugar.
   useEffect(() => {
     const el = figRef.current;
     if (!el || typeof IntersectionObserver !== "function") return setArmed(true);
@@ -239,7 +241,7 @@ export function PlayBoard() {
     setBusy(true);
     const finish = () => {
       setKind(FROM);
-      setCount(1);
+      setCount(FIRST_COUNT);
       setLeft(b.seconds);
       setSkipped(false);
       setDeadline(armed && b.timer ? Date.now() + b.seconds * 1000 : null);

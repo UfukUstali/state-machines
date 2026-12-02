@@ -8,12 +8,14 @@ import { mutation } from "./functions";
 
 export const place = mutation({
   args: { customer: v.string() },
-  handler: async (ctx, { customer }) => await order.create(ctx, { customer }, { type: "PLACE" }),
+  handler: async (ctx, { customer }) =>
+    await order.create(ctx, { customer }, { type: "PLACE" }),
 });
 
-export const addShot = mutation({
+export const addSugar = mutation({
   args: { orderId: v.id("orders") },
-  handler: async (ctx, { orderId }) => await order.send(ctx, orderId, { type: "ADD_SHOT" }),
+  handler: async (ctx, { orderId }) =>
+    await order.send(ctx, orderId, { type: "ADD_SUGAR" }),
 });
 ```
 
@@ -38,11 +40,11 @@ If a move isn't allowed, `send` doesn't throw. It tells you why, and the row sta
 {
   status: "rejected",
   code: "GUARD_BLOCKED",
-  reasons: ["That's already four shots."],
+  reasons: ["That's already four sugars."],
 }
 ```
 
-<Note>Keep tapping Add shot on the board below.</Note>
+<Note>Keep tapping Add sugar on the board below.</Note>
 
 So a double click or an event that turns up late just gets a polite no.
 

@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { BREW_MS, COLLECT_WITHIN_MS, MAX_SHOTS, START_WITHIN_MS } from "./order";
+import { COLLECT_WITHIN_MS, MAX_SUGARS, START_WITHIN_MS, STEEP_MS } from "./order";
 import { advance, historyOf, initConvexTest, leap, workerJobs } from "./test.setup";
 
-// The coffee shop on convex-test: a real scheduler, the library's component,
+// The tea shop on convex-test: a real scheduler, the library's component,
 // and the Batch Worker loop that delivers the timers. Fake time, so two
 // minutes takes no time at all.
 
@@ -26,7 +26,7 @@ describe("an order", () => {
     const placedAt = Date.now();
     const { t, id, state } = await setup();
     // The library set the deadline from the timer's `after`: place returned none.
-    expect(await state()).toEqual({ kind: "waiting", shots: 1, startBy: placedAt + START_WITHIN_MS });
+    expect(await state()).toEqual({ kind: "waiting", sugars: 0, startBy: placedAt + START_WITHIN_MS });
     expect((await t.query(api.orders.nextSteps, { orderId: id }))!.timers).toEqual([{ event: "NOBODY_STARTED", dueAt: placedAt + START_WITHIN_MS }]);
     await advance(t, START_WITHIN_MS - 1_000);
     expect((await state()).kind).toBe("waiting");
@@ -40,37 +40,37 @@ describe("an order", () => {
     expect(await workerJobs(t)).toEqual([]);
   });
 
-  test(`a fifth shot is refused with the guard's sentence, and the order keeps its ${MAX_SHOTS}`, async () => {
+  test(`a fifth sugar is refused with the guard's sentence, and the order keeps its ${MAX_SUGARS}`, async () => {
     const { t, id, state } = await setup();
-    for (let shot = 1; shot < MAX_SHOTS; shot++) expect((await t.mutation(api.orders.addShot, { orderId: id })).status).toBe("done");
-    expect(await t.mutation(api.orders.addShot, { orderId: id })).toEqual({ status: "rejected", code: "GUARD_BLOCKED", reasons: ["That's already four shots."] });
-    expect(await state()).toMatchObject({ kind: "waiting", shots: MAX_SHOTS });
+    for (let sugar = 0; sugar < MAX_SUGARS; sugar++) expect((await t.mutation(api.orders.addSugar, { orderId: id })).status).toBe("done");
+    expect(await t.mutation(api.orders.addSugar, { orderId: id })).toEqual({ status: "rejected", code: "GUARD_BLOCKED", reasons: ["That's already four sugars."] });
+    expect(await state()).toMatchObject({ kind: "waiting", sugars: MAX_SUGARS });
   });
 
-  test("adding a shot keeps its place in the queue: the deadline doesn't move", async () => {
+  test("adding a sugar keeps its place in the queue: the deadline doesn't move", async () => {
     const { t, id, state } = await setup();
     const before = await state();
     await advance(t, 30_000);
-    await t.mutation(api.orders.addShot, { orderId: id });
-    expect(await state()).toEqual({ ...before, shots: 2 });
+    await t.mutation(api.orders.addSugar, { orderId: id });
+    expect(await state()).toEqual({ ...before, sugars: 1 });
   });
 
-  test("started, brewed three minutes later, then collected", async () => {
+  test("started, steeped three minutes later, then collected", async () => {
     const { t, id, state } = await setup();
     await advance(t, 60_000);
     const startedAt = Date.now();
-    expect(await t.mutation(api.orders.start, { orderId: id, barista: "Sam" })).toMatchObject({ status: "done", from: "waiting", to: "brewing" });
-    expect(await state()).toEqual({ kind: "brewing", shots: 1, barista: "Sam", brewedBy: startedAt + BREW_MS });
+    expect(await t.mutation(api.orders.start, { orderId: id, madeBy: "Sam" })).toMatchObject({ status: "done", from: "waiting", to: "steeping" });
+    expect(await state()).toEqual({ kind: "steeping", sugars: 0, madeBy: "Sam", steepUntil: startedAt + STEEP_MS });
     // The two-minute timer went with the waiting state.
-    await advance(t, BREW_MS - 1_000);
-    expect((await state()).kind).toBe("brewing");
+    await advance(t, STEEP_MS - 1_000);
+    expect((await state()).kind).toBe("steeping");
     await advance(t, 1_000);
-    expect(await state()).toEqual({ kind: "ready", readyAt: startedAt + BREW_MS, collectBy: startedAt + BREW_MS + COLLECT_WITHIN_MS });
+    expect(await state()).toEqual({ kind: "ready", readyAt: startedAt + STEEP_MS, collectBy: startedAt + STEEP_MS + COLLECT_WITHIN_MS });
     expect(await t.mutation(api.orders.collect, { orderId: id })).toMatchObject({ status: "done", to: "collected" });
     expect(kindsOf(await historyOf(t, id))).toEqual([
       ["PLACE", "waiting", "customer"],
-      ["START", "brewing", "barista"],
-      ["BREWED", "ready", "timer"],
+      ["START", "steeping", "staff"],
+      ["STEEPED", "ready", "timer"],
       ["COLLECT", "collected", "customer"],
     ]);
     // The loop sleeps until the deadline it last saw. It wakes then, finds nothing due, and stops.
@@ -78,18 +78,18 @@ describe("an order", () => {
     expect(await workerJobs(t)).toEqual([]);
   });
 
-  test("not collected: poured away fifteen minutes after it's ready", async () => {
+  test("not collected: gone cold fifteen minutes after it's ready", async () => {
     const { t, id, state } = await setup();
-    await t.mutation(api.orders.start, { orderId: id, barista: "Sam" });
-    await advance(t, BREW_MS);
+    await t.mutation(api.orders.start, { orderId: id, madeBy: "Sam" });
+    await advance(t, STEEP_MS);
     const readyAt = Date.now();
     expect((await state()).kind).toBe("ready");
     // A long wait in one leap: the loop sleeps until the deadline, and wakes once.
     await leap(t, COLLECT_WITHIN_MS - 1_000);
     expect((await state()).kind).toBe("ready");
     await advance(t, 1_000);
-    expect(await state()).toEqual({ kind: "abandoned" });
-    expect((await historyOf(t, id)).at(-1)).toMatchObject({ event: "NOT_COLLECTED", from: "ready", to: "abandoned", by: "timer", at: readyAt + COLLECT_WITHIN_MS });
+    expect(await state()).toEqual({ kind: "cold" });
+    expect((await historyOf(t, id)).at(-1)).toMatchObject({ event: "WENT_COLD", from: "ready", to: "cold", by: "timer", at: readyAt + COLLECT_WITHIN_MS });
   });
 
   test("cancelled while it waits: refunded, and its timer never fires", async () => {
@@ -110,7 +110,7 @@ describe("an order", () => {
     expect(result.status === "rejected" && result.reasons[0]).toMatch(/waiting/);
     await t.mutation(api.orders.cancel, { orderId: id });
     // A final state takes nothing more.
-    expect(await t.mutation(api.orders.addShot, { orderId: id })).toMatchObject({ status: "rejected", code: "NOT_ACCEPTED" });
+    expect(await t.mutation(api.orders.addSugar, { orderId: id })).toMatchObject({ status: "rejected", code: "NOT_ACCEPTED" });
     expect((await state()).kind).toBe("refunded");
   });
 
@@ -118,9 +118,9 @@ describe("an order", () => {
     const { t, id } = await setup();
     const steps = (await t.query(api.orders.nextSteps, { orderId: id }))!;
     expect(steps.kind).toBe("waiting");
-    // START has a payload, the barista's name: it needs one to try.
+    // START has a payload, who made it: it needs one to try.
     expect(steps.events.map(({ event, allowed }) => [event, allowed])).toEqual([
-      ["ADD_SHOT", true],
+      ["ADD_SUGAR", true],
       ["CANCEL", true],
       ["COLLECT", false],
       ["START", "needs_input"],
@@ -145,13 +145,13 @@ describe("the timers' loop", () => {
     await advance(t, 0);
     const counts = async () =>
       (await t.run((ctx) => ctx.db.query("orders").collect())).reduce<Record<string, number>>((all, row) => ({ ...all, [row.state.kind]: (all[row.state.kind] ?? 0) + 1 }), {});
-    expect(await counts()).toEqual({ waiting: 2, brewing: 2, ready: 2, collected: 2, refunded: 2, abandoned: 1 });
+    expect(await counts()).toEqual({ waiting: 2, steeping: 2, ready: 2, collected: 2, refunded: 2, cold: 1 });
     // The two ready orders were written straight in: the loop finds them anyway.
     await leap(t, COLLECT_WITHIN_MS);
-    expect(await counts()).toEqual({ refunded: 4, ready: 2, collected: 2, abandoned: 3 });
-    // The two that were brewing went on the counter at three minutes: fifteen more, and they're gone too.
+    expect(await counts()).toEqual({ refunded: 4, ready: 2, collected: 2, cold: 3 });
+    // The two that were steeping went on the counter at three minutes: fifteen more, and they're cold too.
     await leap(t, COLLECT_WITHIN_MS);
-    expect(await counts()).toEqual({ refunded: 4, collected: 2, abandoned: 5 });
+    expect(await counts()).toEqual({ refunded: 4, collected: 2, cold: 5 });
     expect(await workerJobs(t)).toEqual([]);
   });
 

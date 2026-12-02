@@ -15,7 +15,7 @@ await leap(t, COLLECT_WITHIN_MS); // a long wait in one jump, in which the loop 
 expect(await workerJobs(t)).toEqual([]); // with no deadline pending, nothing is scheduled
 ```
 
-`asInternal(machines, ctx)` gives a test the internal ctx, for `server` events and purge, and `oneRun(t)` runs the loop once at the current instant. examples/coffee tests each timer at its deadline and not before.
+`asInternal(machines, ctx)` gives a test the internal ctx, for `server` events and purge, and `oneRun(t)` runs the loop once at the current instant. examples/tea tests each timer at its deadline and not before.
 
 ## Lint rules
 

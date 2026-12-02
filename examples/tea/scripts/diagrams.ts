@@ -21,7 +21,7 @@ const markdown = [
     `## \`${machine.name}\`, on \`${machine.table}.${machine.field}\``,
     "",
     ...(machine.description ? [machine.description, ""] : []),
-    "Under each state are its own data fields. `[*] -->` is how an order is born, and `--> [*]` marks a final state: nothing more happens to it. Each event says who sends it: a role (`(customer)`, `(barista)`) with its payload's fields (`START(barista)`), or its timer. A timer is due at the time in one of its state's fields: `after 2 minutes` sets that field on entering the state. It fires at or after that time, never before, and once. An arrow from a state to itself stays in it. The notes and the list under the diagram are the rules' own descriptions: what each state means, and why each transition happens.",
+    "Under each state are its own data fields. `[*] -->` is how an order is born, and `--> [*]` marks a final state: nothing more happens to it. Each event says who sends it: a role (`(customer)`, `(staff)`) with its payload's fields (`START(madeBy)`), or its timer. A timer is due at the time in one of its state's fields: `after 2 minutes` sets that field on entering the state. It fires at or after that time, never before, and once. An arrow from a state to itself stays in it. The notes and the list under the diagram are the rules' own descriptions: what each state means, and why each transition happens.",
     "",
     fence(stateDiagram(machine, machines)),
     "",
