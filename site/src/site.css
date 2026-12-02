@@ -710,3 +710,11 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .site .chalk-lines, .site .chalk-brace path, .site .chalk-brace-label { transition: none; }
 }
+
+/* Page 5's board: its skip-ahead and rub-out controls */
+.site .board-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex: none; }
+.site .board-skip { color: var(--c-yellow); font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) {
+  .site .board-foot { flex-wrap: wrap; }
+  .site .board-actions { width: 100%; justify-content: flex-start; }
+}

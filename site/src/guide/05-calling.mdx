@@ -3,17 +3,17 @@
 You create a row with `create` and move it along with `send`, from inside your own mutations:
 
 ```ts
-// convex/versions.ts
+// convex/orders.ts
 import { mutation } from "./functions";
 
-export const build = mutation({
-  args: { projectId: v.id("projects") },
-  handler: async (ctx, { projectId }) => await version.create(ctx, { projectId }, { type: "BUILD" }),
+export const place = mutation({
+  args: { customer: v.string() },
+  handler: async (ctx, { customer }) => await order.create(ctx, { customer }, { type: "PLACE" }),
 });
 
-export const cancel = mutation({
-  args: { versionId: v.id("versions") },
-  handler: async (ctx, { versionId }) => await version.send(ctx, versionId, { type: "CANCEL" }),
+export const addShot = mutation({
+  args: { orderId: v.id("orders") },
+  handler: async (ctx, { orderId }) => await order.send(ctx, orderId, { type: "ADD_SHOT" }),
 });
 ```
 
@@ -25,8 +25,8 @@ Everything in a step happens in that one mutation. If anything throws, <Mark>not
 
 ```ts
 export const nextSteps = query({
-  args: { versionId: v.id("versions") },
-  handler: async (ctx, { versionId }) => await version.inspect(ctx, versionId),
+  args: { orderId: v.id("orders") },
+  handler: async (ctx, { orderId }) => await order.inspect(ctx, orderId),
 });
 ```
 
@@ -38,11 +38,11 @@ If a move isn't allowed, `send` doesn't throw. It tells you why, and the row sta
 {
   status: "rejected",
   code: "GUARD_BLOCKED",
-  reasons: ["There's no other model left to try."],
+  reasons: ["That's already four shots."],
 }
 ```
 
-<Note>Keep tapping Try fallback on the board below.</Note>
+<Note>Keep tapping Add shot on the board below.</Note>
 
 So a double click or an event that turns up late just gets a polite no.
 

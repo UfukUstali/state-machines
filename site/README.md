@@ -10,13 +10,14 @@ https://convex-state-machines-docs.mikeysee.workers.dev
   the real viewer and `stateDiagram`.
 - `src/reference/*.mdx`: written from the root README by `node site/scripts/reference.mjs`.
   Edit the README, then run it.
-- `src/data/*.json`: every example's machines, from `npx tsx site/scripts/manifests.ts`.
-  Rerun when a machine changes.
-- `src/Playground.tsx`: the viewer on the Let's Build It example, deployed to its own
-  Convex project (`mikec:state-machines-playground`, dev deployment
+- `src/data/coffee.json`, `src/data/coffee-limits.json`: the coffee example's order
+  machine and its shot limit, from `npx tsx site/scripts/manifests.ts`. Rerun when the
+  machine changes. Every figure and the page 5 board draw from these.
+- `src/Playground.tsx`: the viewer on the coffee example (`examples/coffee`), deployed to
+  its own Convex project (`mikec:state-machines-playground`, dev deployment
   `disciplined-falcon-742`). It has `MACHINES_VIEWER`, `MACHINES_VIEWER_SEND`,
   `DEMO_RESET` and `MACHINES_VIEWER_MAX_ROWS` set, so anyone can send and create,
-  at most 40 projects, and it starts again from `seed:spread` every hour (`convex/demo.ts`).
+  up to the row cap, and it starts again from `seed:seed` every hour (`convex/demo.ts`).
   To push a change to it, copy the example's `convex/` into a folder whose `.env.local`
   points there and run `npx convex dev --once`.
 
@@ -36,5 +37,6 @@ PLAYWRIGHT_FROM=/folder/with/playwright taskpolicy -c utility node site/scripts/
 
 The browser check verifies all seven guide pages, visible step numbers at every
 width (320/390/1280/1440/2400px), Previous/Next navigation, legacy URL redirects,
-reference pages, the playable board on page 5, the playground, and chalkboard-theme
+reference pages, the playable coffee-order board on page 5 (the guard's refusal, a refusal once
+it's brewing, skip ahead, and the real 2:00 timer through a sleeping tab), the playground, and chalkboard-theme
 isolation against light system/saved preferences. `DOCS_URL` and `DOCS_SHOTS` override the URL and screenshot folder.

@@ -7,55 +7,60 @@ On page 1 we saw the rules on their own. A real machine has a second part too: t
     { lines: [7, 8], label: "what it's called" },
     { lines: [9, 12], label: "what it can be told" },
     { lines: [13, 15], label: "why it'd say no" },
-    { lines: [19, 19], label: "a 20s watchdog", inline: true },
-    { lines: [16, 32], label: "where it can go from each state" },
-    { lines: [34, 44], label: "the code behind the names" },
+    { lines: [20, 20], label: "2 min to start", inline: true },
+    { lines: [16, 37], label: "where it can go from each state" },
+    { lines: [39, 49], label: "the code behind the names" },
   ]}
 >
 
 ```ts
-// convex/version.ts
+// convex/order.ts
 import { defineMachine } from "@convex-dev/state-machines";
 
-export const version = defineMachine(
+export const order = defineMachine(
   schema,
   {
-    name: "version",
-    table: "versions",
+    name: "order",
+    table: "orders",
     events: {
-      project: { BUILD: {}, CANCEL: {} },
-      server: { SUCCEEDED: {}, FAILED: { error: v.string() }, TRY_FALLBACK: {} },
+      customer: { PLACE: {}, ADD_SHOT: {}, CANCEL: {}, COLLECT: {} },
+      barista: { START: { barista: v.string() } },
     },
     guards: {
-      hasFallbackModel: "There's no other model left to try.",
+      underFourShots: "That's already four shots.",
     },
     states: {
-      start: { on: { BUILD: { to: "building", effect: "firstModel" } } },
-      building: {
-        timers: { TIMED_OUT: { after: 20_000 } },
+      start: { on: { PLACE: { to: "waiting", effect: "place" } } },
+      waiting: {
+        timers: {
+          NOBODY_STARTED: { at: "startBy", after: 2 * 60_000 },
+        },
         on: {
-          SUCCEEDED: { to: "ready", effect: "finish" },
-          TIMED_OUT: { to: "timedOut", effect: "refund" },
-          TRY_FALLBACK: { guard: "hasFallbackModel", effect: "tryNextModel" },
-          CANCEL: { to: "cancelled", effect: "refund" },
-          // FAILED works like TIMED_OUT
+          NOBODY_STARTED: { to: "refunded", effect: "refundUnstarted" },
+          ADD_SHOT: { guard: "underFourShots", effect: "addShot" },
+          START: { to: "brewing", effect: "startBrewing" },
+          CANCEL: { to: "refunded", effect: "cancel" },
         },
       },
-      ready: {},
-      failed: {},
-      timedOut: {},
-      cancelled: {},
+      brewing: {
+        timers: { BREWED: { at: "brewedBy", after: 3 * 60_000 } },
+        on: { BREWED: { to: "ready", effect: "serve" } },
+      },
+      // ready works the same way: COLLECT, or NOT_COLLECTED after 15 minutes
+      collected: {},
+      refunded: {},
+      abandoned: {},
     },
   },
   {
     guards: {
-      hasFallbackModel: (_ctx, { state }) => nextModel(state.model) !== undefined,
+      underFourShots: (_ctx, { state }) => state.shots < MAX_SHOTS,
     },
     effects: {
-      firstModel: async () => ({ kind: "building", model: MODELS[0] }),
-      tryNextModel: async (_ctx, { state }) => ({ ...state, model: nextModel(state.model)! }),
-      finish: async (_ctx, { state }) => ({ kind: "ready", model: state.model, builtAt: Date.now() }),
-      // refund gives the credits back and returns the next state
+      place: async () => ({ kind: "waiting", shots: 1 }), // the library sets startBy
+      addShot: async (_ctx, { state }) => ({ ...state, shots: state.shots + 1 }),
+      serve: async () => ({ kind: "ready", readyAt: Date.now() }),
+      // startBrewing, collect, refundUnstarted and cancel return the state they enter
     },
   },
 );

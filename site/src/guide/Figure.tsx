@@ -1,5 +1,5 @@
 // Inline figures for the step-by-step guide: the real viewer drawing the real
-// rules from the Let's Build It example, plus its generated Mermaid output.
+// rules of the coffee example's order machine, plus its generated Mermaid output.
 import { stateDiagram } from "@lib/mermaid";
 import { Diagram } from "@viewer/Diagram";
 import { Mini } from "@viewer/Mini";
@@ -11,13 +11,13 @@ import { machine } from "../data";
 import { Link } from "../router";
 import { PlayBoard } from "./PlayBoard";
 
-const version = machine("version");
-const project = machine("project");
-const both = [project, version];
+const order = machine("order");
+const all = [order];
+// The states and their data, joined by plain arrows: the events and timers come on page 3.
 const statesOnly: Manifest = {
-  ...version,
-  transitions: [],
-  states: version.states.map((state) => ({ ...state, timers: [] })),
+  ...order,
+  transitions: order.transitions.map((t) => ({ ...t, guards: [], effect: undefined, description: undefined })),
+  states: order.states.map((state) => ({ ...state, timers: [] })),
 };
 
 function useNarrow() {
@@ -38,7 +38,7 @@ function Drawn({ manifest, all, open = [], onOpenChange }: { manifest: Manifest;
   return <Diagram manifest={manifest} all={all} pinned={pins} onPin={setPins} maxGrow={1.15} onOpenChange={onOpenChange} />;
 }
 
-export type FigureKind = "overview" | "states" | "rules" | "project" | "calling" | "mermaid" | "descriptions" | "viewer";
+export type FigureKind = "overview" | "states" | "rules" | "calling" | "mermaid" | "descriptions" | "viewer";
 
 type Scene = {
   title: string;
@@ -53,34 +53,27 @@ function sceneFor(kind: FigureKind, narrow: boolean, onOpenChange: (count: numbe
   switch (kind) {
     case "overview":
       return {
-        title: "Version statechart (Let's Build It)",
+        title: "Coffee order statechart",
         hint: "Hover or click any state",
-        body: <Drawn key="overview" manifest={version} all={both} onOpenChange={onOpenChange} />,
+        body: <Drawn key="overview" manifest={order} all={all} onOpenChange={onOpenChange} />,
         settings: { direction: "horizontal" },
       };
     case "states":
       return {
-        title: "Version states",
+        title: "Coffee order states",
         body: <Drawn key="states" manifest={statesOnly} all={[statesOnly]} onOpenChange={onOpenChange} />,
         settings: { detail: "detailed", direction: narrow ? "vertical" : "horizontal" },
       };
     case "rules":
       return {
-        title: "Version rules",
+        title: "Coffee order rules",
         hint: "Hover or click a state or arrow",
-        body: <Drawn key="rules" manifest={version} all={both} open={["building"]} onOpenChange={onOpenChange} />,
+        body: <Drawn key="rules" manifest={order} all={all} open={["waiting"]} onOpenChange={onOpenChange} />,
         settings: { direction: "horizontal" },
-      };
-    case "project":
-      return {
-        title: "Project statechart",
-        hint: "Click a state to inspect its transitions",
-        body: <Drawn key="project" manifest={project} all={both} open={["noApp"]} onOpenChange={onOpenChange} />,
-        settings: { direction: "vertical" },
       };
     case "calling":
       return {
-        title: "Version transitions from building",
+        title: "A coffee order's moves while it waits",
         hint: "Tap an arrow to send it",
         steady: true,
         body: (
@@ -96,14 +89,14 @@ function sceneFor(kind: FigureKind, narrow: boolean, onOpenChange: (count: numbe
       };
     case "mermaid":
       return {
-        title: "stateDiagram(version)",
-        body: <pre className="doc-figure-code">{stateDiagram(version as never, both as never)}</pre>,
+        title: "stateDiagram(order)",
+        body: <pre className="doc-figure-code">{stateDiagram(order as never, all as never)}</pre>,
       };
     case "descriptions":
       return {
-        title: "Version with descriptions open",
+        title: "Coffee order with descriptions open",
         hint: "Click any state to pin or unpin",
-        body: <Drawn key="descriptions" manifest={version} all={both} open={["building", "timedOut"]} onOpenChange={onOpenChange} />,
+        body: <Drawn key="descriptions" manifest={order} all={all} open={["waiting", "abandoned"]} onOpenChange={onOpenChange} />,
         settings: { direction: "horizontal" },
       };
     case "viewer":
@@ -111,9 +104,9 @@ function sceneFor(kind: FigureKind, narrow: boolean, onOpenChange: (count: numbe
         title: "Admin viewer overview",
         body: (
           <div className="doc-figure-cards">
-            {both.map((each) => (
+            {all.map((each) => (
               <div key={each.name} className="mv-panel mv-tile">
-                <strong>{each.name === "project" ? "Projects" : "Versions"}</strong>
+                <strong>{each.table[0].toUpperCase() + each.table.slice(1)}</strong>
                 <Mini manifest={each} names />
               </div>
             ))}

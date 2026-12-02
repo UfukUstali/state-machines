@@ -12,15 +12,16 @@ For example, after a session with an agent your schema can end up looking like t
 
 ```ts
 // convex/schema.ts (after a few edits with an agent)
-versions: defineTable({
-  projectId: v.id("projects"),
+orders: defineTable({
+  customer: v.string(),
   status: v.string(),
-  model: v.optional(v.string()),
-  builtAt: v.optional(v.number()),
-  error: v.optional(v.string()),
-  refunded: v.optional(v.number()),
-  cancelledAt: v.optional(v.number()),
-  retryCount: v.optional(v.number()),
+  shots: v.optional(v.number()),
+  barista: v.optional(v.string()),
+  startedAt: v.optional(v.number()),
+  readyAt: v.optional(v.number()),
+  collectedAt: v.optional(v.number()),
+  refundedAt: v.optional(v.number()),
+  refundReason: v.optional(v.string()),
 }),
 ```
 
@@ -28,14 +29,17 @@ With `@convex-dev/state-machines`, it looks more like this:
 
 ```ts
 // convex/schema.ts
-versions: defineTable({
-  projectId: v.id("projects"),
+orders: defineTable({
+  customer: v.string(),
   state: v.union(
-    v.object({ kind: v.literal("building"), model: v.string() }),
-    v.object({ kind: v.literal("ready"), model: v.string(), builtAt: v.number() }),
-    v.object({ kind: v.literal("failed"), error: v.string(), refunded: v.number() }),
-    v.object({ kind: v.literal("timedOut"), refunded: v.number() }),
-    v.object({ kind: v.literal("cancelled"), refunded: v.number() }),
+    v.object({ kind: v.literal("waiting"), shots: v.number(), startBy: v.number() }),
+    v.object({
+      kind: v.literal("brewing"), shots: v.number(), barista: v.string(), brewedBy: v.number(),
+    }),
+    v.object({ kind: v.literal("ready"), readyAt: v.number(), collectBy: v.number() }),
+    v.object({ kind: v.literal("collected"), collectedAt: v.number() }),
+    v.object({ kind: v.literal("refunded"), reason: v.string() }),
+    v.object({ kind: v.literal("abandoned") }),
   ),
 }),
 ```
@@ -45,30 +49,36 @@ Note how each state that your data can be in is encoded in this discriminated un
 Then you (or your agent) can write a state chart to define <Mark>how you can transition</Mark> between those states like so:
 
 ```ts
-// convex/version.ts
-export const version = defineMachine(schema, {
-  name: "version",
-  table: "versions",
+// convex/order.ts
+export const order = defineMachine(schema, {
+  name: "order",
+  table: "orders",
   events: {
-    project: { BUILD: {}, CANCEL: {} },
-    server: { SUCCEEDED: {}, FAILED: { error: v.string() }, TRY_FALLBACK: {} },
+    customer: { PLACE: {}, ADD_SHOT: {}, CANCEL: {}, COLLECT: {} },
+    barista: { START: { barista: v.string() } },
   },
   states: {
-    start: { on: { BUILD: { to: "building" } } },
-    building: {
-      timers: { TIMED_OUT: { after: 20_000 } },
+    start: { on: { PLACE: { to: "waiting" } } },
+    waiting: {
+      timers: { NOBODY_STARTED: { at: "startBy", after: 2 * 60_000 } },
       on: {
-        SUCCEEDED: { to: "ready" },
-        FAILED: { to: "failed" },
-        TIMED_OUT: { to: "timedOut" },
-        TRY_FALLBACK: {},
-        CANCEL: { to: "cancelled" },
+        NOBODY_STARTED: { to: "refunded" },
+        ADD_SHOT: {},
+        START: { to: "brewing" },
+        CANCEL: { to: "refunded" },
       },
     },
-    ready: {},
-    failed: {},
-    timedOut: {},
-    cancelled: {},
+    brewing: {
+      timers: { BREWED: { at: "brewedBy", after: 3 * 60_000 } },
+      on: { BREWED: { to: "ready" } },
+    },
+    ready: {
+      timers: { NOT_COLLECTED: { at: "collectBy", after: 15 * 60_000 } },
+      on: { NOT_COLLECTED: { to: "abandoned" }, COLLECT: { to: "collected" } },
+    },
+    collected: {},
+    refunded: {},
+    abandoned: {},
   },
 });
 ```
@@ -88,15 +98,17 @@ If you want to follow along though, the first thing you need is to install the `
 The library is an early preview and isn't on npm yet. Once it is, you install it like any Convex component:
 
 ```bash
-npm install @convex-dev/state-machines
+npm install @convex-dev/state-machines @convex-dev/batch-worker
 ```
 
 ```ts
 // convex/convex.config.ts
 import { defineApp } from "convex/server";
+import batchWorker from "@convex-dev/batch-worker/convex.config.js";
 import stateMachines from "@convex-dev/state-machines/convex.config.js";
 
 const app = defineApp();
 app.use(stateMachines);
+app.use(batchWorker); // runs the timers
 export default app;
 ```

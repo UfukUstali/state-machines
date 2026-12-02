@@ -5,7 +5,8 @@ Because the rules are just data, you can draw them. `stateDiagram` turns a machi
 ```ts
 import { stateDiagram } from "@convex-dev/state-machines";
 
-const chart = stateDiagram(versionManifest, machines.manifests);
+const [order] = machines.manifests;
+const chart = stateDiagram(order, machines.manifests);
 ```
 
 Put that in a script that writes it to a Markdown file in your repo, and fail CI if it's out of date. Then whenever an agent changes a machine, <Mark>the PR shows you the diagram change</Mark>, not just the code.
@@ -17,12 +18,13 @@ Put that in a script that writes it to a Markdown file in your repo, and fail CI
 The diagram shows what can happen. Descriptions say why. You can put a plain sentence on the machine, each state, each transition and each timer:
 
 ```ts
-building: {
-  description: "A model is generating this version; it has 20 seconds before the watchdog gives up.",
+waiting: {
+  description: "Paid for, and in the queue for a barista.",
   timers: {
-    TIMED_OUT: {
-      after: 20_000,
-      description: "20 seconds have passed since the build began, with no finished game.",
+    NOBODY_STARTED: {
+      at: "startBy",
+      after: START_WITHIN_MS,
+      description: "Nobody started it within two minutes of paying.",
     },
   },
   // ...

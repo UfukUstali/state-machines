@@ -1,0 +1,274 @@
+[
+  {
+    "name": "order",
+    "description": "A coffee, from the customer paying to them walking off with it, or getting their money back.",
+    "table": "orders",
+    "field": "state",
+    "history": true,
+    "states": [
+      {
+        "kind": "waiting",
+        "description": "Paid for, and in the queue for a barista.",
+        "data": [
+          "shots",
+          "startBy"
+        ],
+        "fields": [
+          {
+            "name": "shots",
+            "type": "number",
+            "optional": false
+          },
+          {
+            "name": "startBy",
+            "type": "number",
+            "optional": false
+          }
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "NOBODY_STARTED",
+            "at": "startBy",
+            "after": 120000,
+            "description": "Nobody started it within two minutes of paying."
+          }
+        ]
+      },
+      {
+        "kind": "brewing",
+        "description": "A barista is making it.",
+        "data": [
+          "shots",
+          "barista",
+          "brewedBy"
+        ],
+        "fields": [
+          {
+            "name": "shots",
+            "type": "number",
+            "optional": false
+          },
+          {
+            "name": "barista",
+            "type": "string",
+            "optional": false
+          },
+          {
+            "name": "brewedBy",
+            "type": "number",
+            "optional": false
+          }
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "BREWED",
+            "at": "brewedBy",
+            "after": 180000,
+            "description": "It takes three minutes to make."
+          }
+        ]
+      },
+      {
+        "kind": "ready",
+        "description": "On the counter, waiting for the customer.",
+        "data": [
+          "readyAt",
+          "collectBy"
+        ],
+        "fields": [
+          {
+            "name": "readyAt",
+            "type": "number",
+            "optional": false
+          },
+          {
+            "name": "collectBy",
+            "type": "number",
+            "optional": false
+          }
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "NOT_COLLECTED",
+            "at": "collectBy",
+            "after": 900000,
+            "description": "Nobody collected it within fifteen minutes."
+          }
+        ]
+      },
+      {
+        "kind": "collected",
+        "description": "The customer has it.",
+        "data": [
+          "collectedAt"
+        ],
+        "fields": [
+          {
+            "name": "collectedAt",
+            "type": "number",
+            "optional": false
+          }
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "refunded",
+        "description": "The customer got their money back.",
+        "data": [
+          "reason"
+        ],
+        "fields": [
+          {
+            "name": "reason",
+            "type": "string",
+            "optional": false
+          }
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "abandoned",
+        "description": "Made, and never collected.",
+        "data": [],
+        "fields": [],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "PLACE",
+        "from": "customer",
+        "fields": [],
+        "payload": []
+      },
+      {
+        "type": "ADD_SHOT",
+        "from": "customer",
+        "fields": [],
+        "payload": []
+      },
+      {
+        "type": "CANCEL",
+        "from": "customer",
+        "fields": [],
+        "payload": []
+      },
+      {
+        "type": "COLLECT",
+        "from": "customer",
+        "fields": [],
+        "payload": []
+      },
+      {
+        "type": "START",
+        "from": "barista",
+        "fields": [
+          "barista"
+        ],
+        "payload": [
+          {
+            "name": "barista",
+            "type": "string",
+            "optional": false
+          }
+        ]
+      }
+    ],
+    "callers": {
+      "customer": "Only the customer can do that.",
+      "barista": "Only a barista can do that."
+    },
+    "guards": {
+      "underFourShots": "That's already four shots."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "PLACE",
+        "to": "waiting",
+        "guards": [],
+        "effect": "place",
+        "sends": [],
+        "creates": [],
+        "description": "The customer pays for a single-shot coffee."
+      },
+      {
+        "from": "waiting",
+        "event": "NOBODY_STARTED",
+        "to": "refunded",
+        "guards": [],
+        "effect": "refundUnstarted",
+        "sends": [],
+        "creates": [],
+        "description": "The shop refunds an order nobody got to."
+      },
+      {
+        "from": "waiting",
+        "event": "ADD_SHOT",
+        "to": null,
+        "guards": [
+          "underFourShots"
+        ],
+        "effect": "addShot",
+        "sends": [],
+        "creates": [],
+        "description": "The customer adds a shot while it waits, which keeps its place in the queue."
+      },
+      {
+        "from": "waiting",
+        "event": "START",
+        "to": "brewing",
+        "guards": [],
+        "effect": "startBrewing",
+        "sends": [],
+        "creates": [],
+        "description": "A barista picks it up."
+      },
+      {
+        "from": "waiting",
+        "event": "CANCEL",
+        "to": "refunded",
+        "guards": [],
+        "effect": "cancel",
+        "sends": [],
+        "creates": [],
+        "description": "The customer changes their mind before it's made."
+      },
+      {
+        "from": "brewing",
+        "event": "BREWED",
+        "to": "ready",
+        "guards": [],
+        "effect": "serve",
+        "sends": [],
+        "creates": [],
+        "description": "It goes on the counter."
+      },
+      {
+        "from": "ready",
+        "event": "NOT_COLLECTED",
+        "to": "abandoned",
+        "guards": [],
+        "sends": [],
+        "creates": [],
+        "description": "It's poured away."
+      },
+      {
+        "from": "ready",
+        "event": "COLLECT",
+        "to": "collected",
+        "guards": [],
+        "effect": "collect",
+        "sends": [],
+        "creates": [],
+        "description": "The customer takes it."
+      }
+    ]
+  }
+]

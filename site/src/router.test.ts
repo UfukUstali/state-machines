@@ -24,6 +24,6 @@ describe("legacy docs links", () => {
     expect(legacyRedirect("/", "")).toBeNull();
     expect(legacyRedirect("/guide/states", "")).toBeNull();
     expect(legacyRedirect("/api", "")).toBeNull();
-    expect(legacyRedirect("/playground", "#machine/version")).toBeNull();
+    expect(legacyRedirect("/playground", "#machine/order")).toBeNull();
   });
 });

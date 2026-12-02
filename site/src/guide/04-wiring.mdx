@@ -4,15 +4,23 @@ All your machines go in one catalog. It checks they all fit together when your a
 
 ```ts
 // convex/machines.ts
-export const machines: Machines<typeof schema> = defineMachines(schema, [version], {
+export const machines: Machines<typeof schema> = defineMachines(schema, [order], {
   mutation,
   internalMutation,
   internalQuery,
-  deliver: internal.machines.deliver, // runs timers
+  deliver: internal.machines.deliver,
   component: components.stateMachines,
+  timers: {
+    worker: components.batchWorker, // runs the timers
+    work: internal.machines.timerWork,
+    run: internal.machines.timerRun,
+  },
 });
 
 export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver });
+export const timerWork = machines.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: machines.timerWork });
+export const timerRun = machines.internalMutation({ args: timerRunArgs, returns: timerRunReturns, handler: machines.timerRun });
+// and failingTimers, retryTimers and wakeTimers, for an operator
 ```
 
 ```ts

@@ -114,32 +114,50 @@ try {
       { timeout: 2_000 },
     );
 
-    if (expected.n === 1 || expected.n === 3 || expected.n === 6 || expected.n === 7) {
+    if (expected.n !== 5) {
       await page.waitForTimeout(200);
       await shot(`page-${expected.n}-desktop`);
     }
 
     if (expected.n === 5) {
-      // The playable board follows the real version rules.
+      // The playable board follows the real order rules: the coffee example's manifest and shot limit.
       const readout = page.locator(".board-readout code");
       const label = (event) => page.locator(`.board-label[aria-label="Send ${event}"]`);
+      const said = (text) => page.waitForFunction((t) => document.querySelector(".board-readout code")?.textContent?.includes(t), text);
+      await page.waitForTimeout(200);
+      await shot("page-5-desktop");
       await page.locator(".board").scrollIntoViewIfNeeded();
-      await label("BUILD").click();
-      await page.waitForFunction(() => document.querySelector(".board-readout code")?.textContent?.includes("NOT_ACCEPTED"));
-      for (let n = 0; n < 2; n++) {
-        await label("TRY_FALLBACK").click();
-        await page.waitForFunction((m) => document.querySelector(".board-sub")?.textContent?.includes(m), ["fallback", "last-resort"][n]);
+      assert.match(await readout.textContent(), /NOBODY_STARTED due in 2:00/);
+      await label("PLACE").click();
+      await said("NOT_ACCEPTED");
+      assert.match(await readout.textContent(), /PLACE isn't possible in order/);
+      for (const shots of [2, 3, 4]) {
+        await label("ADD_SHOT").click();
+        await page.waitForFunction((n) => document.querySelector(".board-sub")?.textContent === `shots: ${n}`, shots);
       }
-      await label("TRY_FALLBACK").click();
-      await page.waitForFunction(() => document.querySelector(".board-readout code")?.textContent?.includes("GUARD_BLOCKED"));
-      assert.match(await readout.textContent(), /no other model left to try/);
-      await label("SUCCEEDED").click();
-      await page.waitForFunction(() => document.querySelector(".board-readout code")?.textContent?.includes('to: "ready"'));
+      await label("ADD_SHOT").click();
+      await said("GUARD_BLOCKED");
+      assert.match(await readout.textContent(), /That's already four shots\./);
+      await page.locator(".doc-figure:has(.board)").screenshot({ path: `${output}/board-refused-fifth-shot.png` });
+      await label("START").click();
+      await said('to: "brewing"');
+      assert.match(await readout.textContent(), /barista: "Sam"/);
       await label("CANCEL").click();
-      await page.waitForFunction(() => document.querySelector(".board-readout code")?.textContent?.includes("ready is final"));
-      await page.locator(".board-rub").click();
-      await page.waitForFunction(() => document.querySelector(".board-readout code")?.textContent?.includes("watchdog armed"));
-      await shot("page-5-board");
+      await said("CANCEL isn't possible while brewing. It's possible from waiting.");
+      await page.locator(".board-label[aria-label^='Skip ahead']").click();
+      await said("no NOBODY_STARTED pending");
+      await page.locator(".board-rub:not(.board-skip)").click();
+      await said("due in 2:00");
+      // Skip ahead: the timer fires as it would at its deadline, and the order is refunded.
+      await page.locator(".board-skip").click();
+      await said('to: "refunded"');
+      assert.match(await readout.textContent(), /the timer sent NOBODY_STARTED at its deadline/);
+      await page.waitForTimeout(200);
+      await page.locator(".doc-figure:has(.board)").screenshot({ path: `${output}/board-timer-fired.png` });
+      await label("ADD_SHOT").click();
+      await said("refunded is final. Nothing more can happen.");
+      await page.locator(".board-rub:not(.board-skip)").click();
+      await said("due in 2:00");
     }
 
     if (i < GUIDE_PAGES.length - 1) {
@@ -199,12 +217,18 @@ try {
         }
         if (width === 390 && target === "/guide/rules") {
           await shot("page-3-phone");
+          await page.goto(`${base}/guide/calling`);
+          await page.getByRole("heading", { level: 1 }).waitFor();
+          await page.waitForTimeout(180);
+          const calling = await page.evaluate(() => ({ width: innerWidth, page: document.documentElement.scrollWidth }));
+          assert.ok(calling.page <= calling.width, `/guide/calling overflow at ${width}: ${JSON.stringify(calling)}`);
+          await shot("page-5-phone");
         }
       }
     }
   }
 
-  // The board's watchdog keeps a real deadline through a sleeping tab, the board keeps its
+  // The board's timer keeps a real deadline through a sleeping tab, the board keeps its
   // state across the phone breakpoint, and copy only claims success when it worked.
   {
     const board = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
@@ -213,15 +237,22 @@ try {
     await board.goto(`${base}/guide/calling`);
     await board.locator(".board").scrollIntoViewIfNeeded();
     await board.clock.runFor(1500);
-    await board.locator('.board-label[aria-label="Send TRY_FALLBACK"]').click();
+    await board.locator('.board-label[aria-label="Send ADD_SHOT"]').click();
     await board.clock.runFor(500);
-    await board.waitForFunction(() => document.querySelector(".board-sub")?.textContent?.includes('"fallback"'));
+    await board.waitForFunction(() => document.querySelector(".board-sub")?.textContent === "shots: 2");
+    // The real two minutes, as m:ss, counting down.
+    await board.clock.runFor(2000);
+    assert.match(await board.locator(".board-clock").textContent(), /^1:5\d$/);
     await board.setViewportSize({ width: 844, height: 390 });
     await board.clock.runFor(500);
-    assert.match(await board.locator(".board-sub").textContent(), /"fallback"/, "rotating the phone reset the board");
-    await board.clock.fastForward(21000);
+    assert.equal(await board.locator(".board-sub").textContent(), "shots: 2", "rotating the phone reset the board");
+    await board.clock.fastForward(121000);
     await board.clock.runFor(1000);
-    await board.waitForFunction(() => document.querySelector(".board-readout code")?.textContent?.includes('to: "timedOut"'));
+    await board.waitForFunction(() => document.querySelector(".board-readout code")?.textContent?.includes('to: "refunded"'));
+    // The keyboard sends too: Enter on a focused label, after the row has moved on.
+    await board.locator('.board-label[aria-label="Send START"]').focus();
+    await board.keyboard.press("Enter");
+    await board.waitForFunction(() => document.querySelector(".board-readout code")?.textContent?.includes("refunded is final"));
     await board.evaluate(() => {
       Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new DOMException("denied", "NotAllowedError")) } });
       document.execCommand = () => false;
@@ -233,13 +264,13 @@ try {
   }
 
   // Hovering a state on Page 1 expands the figure horizontally into the open right chalkboard margin,
-  // fades out the margin note, keeps Timed out unclipped (even after panning right), and collapses back at rest.
+  // fades out the margin note, keeps Abandoned unclipped (even after panning right), and collapses back at rest.
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(base);
   await page.locator(".doc-figure").scrollIntoViewIfNeeded();
   await page.waitForTimeout(200);
   const restW = Math.round((await page.locator(".doc-figure").boundingBox()).width);
-  const tBox = await page.locator(".doc-figure .mv-state[data-kind='timedOut']").boundingBox();
+  const tBox = await page.locator(".doc-figure .mv-state[data-kind='abandoned']").boundingBox();
   await page.mouse.move(tBox.x + tBox.width / 2, tBox.y + tBox.height / 2, { steps: 4 });
   await page.waitForFunction(() => document.querySelector(".doc-figure.expanded-x") && document.querySelector(".doc-figure .mv-state.open"));
   await page.waitForTimeout(300);
@@ -258,7 +289,7 @@ try {
   });
   assert.ok(openMeasure.figW > restW + 80, `expected figure to widen on hover (rest ${restW}, open ${openMeasure.figW})`);
   assert.ok(openMeasure.figRight <= openMeasure.boardRight - 10, `expanded figure overflowed board (${openMeasure.figRight} > ${openMeasure.boardRight})`);
-  assert.ok(openMeasure.openRight <= openMeasure.figRight - 4, `opened Timed out clipped on right (${openMeasure.openRight} > ${openMeasure.figRight})`);
+  assert.ok(openMeasure.openRight <= openMeasure.figRight - 4, `opened Abandoned clipped on right (${openMeasure.openRight} > ${openMeasure.figRight})`);
   assert.equal(openMeasure.pointerOpacity, "0", "margin note should fade out while figure expands right");
   await shot("page-1-expanded-x-desktop");
   // Moving away collapses the figure back to prose width cleanly.
@@ -275,6 +306,9 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${base}/playground`);
   await page.locator(".playground-note").waitFor();
+  assert.match(await page.locator(".playground-note").first().textContent(), /coffee shop/);
+  await page.waitForTimeout(1500);
+  await shot("playground-desktop");
 
   assert.deepEqual(errors, []);
   // Figures carry no caption strip and never show scroll bars of their own (the diagram fits its width).
@@ -317,7 +351,7 @@ for (const width of [390, 1440]) {
   await moving.close();
 }
 
-console.log("PASS: 7 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects, unified Reference layout, the playable board on page 5, Playground, and chalkboard-theme isolation.");
+console.log("PASS: 7 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects, unified Reference layout, the playable coffee-order board on page 5 (guard, refusals, skip ahead, the real 2:00 timer), Playground, and chalkboard-theme isolation.");
 } finally {
   await browser.close();
 }

@@ -1,15 +1,12 @@
-// Every machine the site draws, from the example apps' catalogs (scripts/manifests.ts).
+// The machines the site draws, from the coffee example's catalog (scripts/manifests.ts).
 import type { Manifest } from "@viewer/types";
-import business from "./data/business.json";
-import coordination from "./data/coordination.json";
-import letsBuildIt from "./data/letsBuildIt.json";
+import coffee from "./data/coffee.json";
+import limits from "./data/coffee-limits.json";
 
-export const examples = {
-  letsBuildIt: letsBuildIt as unknown as Manifest[],
-  business: business as unknown as Manifest[],
-  coordination: coordination as unknown as Manifest[],
-};
-export const machine = (name: string, set: Manifest[] = examples.letsBuildIt) => {
+export const manifests = coffee as unknown as Manifest[];
+/** Numbers from the example's code that the rules don't carry: the shot limit its guard checks. */
+export const coffeeLimits: { maxShots: number } = limits;
+export const machine = (name: string, set: Manifest[] = manifests) => {
   const found = set.find((each) => each.name === name);
   if (!found) throw new Error(`No machine "${name}"`);
   return found;
