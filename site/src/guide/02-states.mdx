@@ -17,7 +17,7 @@ export const orderState = v.union(
 );
 ```
 
-So a `failed` version always has its `error`, and a `building` one can't have an old `builtAt` hanging around. Convex checks every write against the schema, so <Mark>a row can't end up in a state that doesn't make sense</Mark>.
+So a `refunded` order always has its `reason`, and a `waiting` one can't have an old `madeBy` hanging around. Convex checks every write against the schema, so <Mark>a row can't end up in a state that doesn't make sense</Mark>.
 
 Then you put it on your table as `state`:
 
@@ -37,7 +37,7 @@ export default defineSchema({
 });
 ```
 
-`state.kind` is just a normal field, so you can index it and query it like anything else.
+`state.kind` is just a normal field, so you can index it and query it like anything else. A timer's deadline is a field in its state too (`startBy`), with an index so the timers find the orders that are due.
 
 <Figure kind="states" />
 

@@ -74,6 +74,6 @@ The second part is the code behind the names:
 
 - **Guards** decide if a move is allowed. Each one comes with a sentence saying why not, which is what the caller gets back if it says no.
 - **Effects** do the work and return the next state. TypeScript makes sure it matches that state in your schema.
-- **Timers** belong to a state. Go into `building` and a 20 second <Mark color="pink">watchdog</Mark> starts. Leave it and the timer is cancelled for you.
+- **Timers** belong to a state. Go into `waiting` and the library sets `startBy` to 2 minutes from now. Leave it and the deadline goes with it, so there's <Mark color="pink">nothing to cancel</Mark>.
 
 <Figure kind="rules" />
