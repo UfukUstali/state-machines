@@ -2,27 +2,30 @@
 
 # Setting it up, in full
 
-The walkthrough is examples/lets-build-it: Let's Build It, where kids build games by prompting an AI. A **project** goes from no app, to building, to ready, and through editing when the kid changes it. Each build is a **version**, with a 20-second watchdog, fallback models, and a refund if it fails.
+The walkthrough is examples/coffee: a little coffee shop with one table of orders. An **order** is paid for and waits for a barista, gets brewed, goes on the counter, and is collected. Nobody starts it within 2 minutes and it's refunded, it takes 3 minutes to brew, and if nobody collects it within 15 minutes it's poured away.
 
 ### 1. The states, in your schema
 
+Each state holds only its own data. A timer's deadline is a field in its state, a time in ms, and each timer gets an index on `["state.kind", "state.<field>"]` so the timers' loop finds the rows due without a scan. The catalog refuses to load without it, and says which line to add.
+
 ```ts
 // convex/states.ts
-export const versionState = v.union(
-  v.object({ kind: v.literal("building"), model }),
-  v.object({ kind: v.literal("ready"), model, builtAt: v.number() }),
-  v.object({ kind: v.literal("failed"), model, error: v.string(), refunded: v.number() }),
-  v.object({ kind: v.literal("timedOut"), model, refunded: v.number() }),
-  v.object({ kind: v.literal("cancelled"), refunded: v.number() }),
+export const orderState = v.union(
+  v.object({ kind: v.literal("waiting"), shots: v.number(), startBy: v.number() }),
+  v.object({ kind: v.literal("brewing"), shots: v.number(), barista: v.string(), brewedBy: v.number() }),
+  v.object({ kind: v.literal("ready"), readyAt: v.number(), collectBy: v.number() }),
+  v.object({ kind: v.literal("collected"), collectedAt: v.number() }),
+  v.object({ kind: v.literal("refunded"), reason: v.string() }),
+  v.object({ kind: v.literal("abandoned") }),
 );
 
 // convex/schema.ts
-import { machineTimers } from "@convex-dev/state-machines";
-
 export default defineSchema({
-  projects: defineTable({ accountId: v.id("accounts"), name: v.string(), nextNumber: v.number(), state: projectState }),
-  versions: defineTable({ projectId: v.id("projects"), /* ... */ state: versionState, stateTimers: machineTimers }) // its timers, beside its state
-    .index("by_project_state", ["projectId", "state.kind", "number"]),
+  orders: defineTable({ customer: v.string(), state: orderState })
+    // One index per timer, so the timers' loop finds the orders due without a scan.
+    .index("by_state_startBy", ["state.kind", "state.startBy"])
+    .index("by_state_brewedBy", ["state.kind", "state.brewedBy"])
+    .index("by_state_collectBy", ["state.kind", "state.collectBy"]),
 });
 ```
 
@@ -31,57 +34,81 @@ export default defineSchema({
 The first argument is the rules, as data. The second is the code that the names in the rules point at.
 
 ```ts
-// convex/version.ts
+// convex/order.ts
 import { defineMachine } from "@convex-dev/state-machines";
 
-export const version = defineMachine(schema, {
-  name: "version",
-  table: "versions",
+export const order = defineMachine(schema, {
+  name: "order",
+  table: "orders",
+  callers: { customer: "Only the customer can do that.", barista: "Only a barista can do that." },
   events: {
-    server: { SUCCEEDED: {}, FAILED: { error: v.string() }, TRY_FALLBACK: {} }, // the build pipeline
-    project: { BUILD: {}, CANCEL: {} },                                          // only its project sends these
+    customer: { PLACE: {}, ADD_SHOT: {}, CANCEL: {}, COLLECT: {} },
+    barista: { START: { barista: v.string() } },
   },
-  guards: { hasFallbackModel: "There's no other model left to try." },
+  guards: { underFourShots: "That's already four shots." },
   states: {
-    start: { on: { BUILD: { to: "building", effect: "firstModel" } } }, // how a row is born
-    building: {
-      timers: { TIMED_OUT: { after: BUILD_TIMEOUT_MS } },
+    start: { on: { PLACE: { to: "waiting", effect: "place" } } }, // how a row is born
+    waiting: {
+      timers: { NOBODY_STARTED: { at: "startBy", after: START_WITHIN_MS } }, // 2 minutes
       on: {
-        SUCCEEDED: { to: "ready", effect: "finish", sends: [{ machine: "project", event: "BUILD_SUCCEEDED", onRefused: "ignore" }] },
-        TIMED_OUT: { to: "timedOut", effect: "refundTimeout", sends: [{ machine: "project", event: "BUILD_FAILED", onRefused: "ignore" }] },
-        TRY_FALLBACK: { guard: "hasFallbackModel", effect: "tryNextModel" }, // no `to`: stays building
-        CANCEL: { to: "cancelled", effect: "refundCancel" },
-        // FAILED, like TIMED_OUT
+        NOBODY_STARTED: { to: "refunded", effect: "refundUnstarted" },
+        ADD_SHOT: { guard: "underFourShots", effect: "addShot" }, // no `to`: stays waiting
+        START: { to: "brewing", effect: "startBrewing" },
+        CANCEL: { to: "refunded", effect: "cancel" },
       },
     },
-    ready: {}, failed: {}, timedOut: {}, cancelled: {}, // final: nothing more happens
+    brewing: {
+      timers: { BREWED: { at: "brewedBy", after: BREW_MS } },
+      on: { BREWED: { to: "ready", effect: "serve" } },
+    },
+    ready: {
+      timers: { NOT_COLLECTED: { at: "collectBy", after: COLLECT_WITHIN_MS } },
+      on: { NOT_COLLECTED: { to: "abandoned" }, COLLECT: { to: "collected", effect: "collect" } },
+    },
+    collected: {}, refunded: {}, abandoned: {}, // final: nothing more happens
   },
 }, {
-  guards: { hasFallbackModel: (_ctx, { state }) => nextModel(state.model) !== undefined },
+  callers: { customer: () => true, barista: () => true }, // a real app checks ctx.auth here
+  guards: { underFourShots: (_ctx, { state }) => state.shots < MAX_SHOTS },
   effects: {
-    firstModel: async () => ({ kind: "building", model: MODELS[0] }),
-    tryNextModel: async (_ctx, { state }) => ({ ...state, model: nextModel(state.model) ?? state.model }),
-    finish: async (_ctx, { state }) => ({ kind: "ready", model: state.model, builtAt: Date.now() }),
-    // refundTimeout, refundCancel: give the credits back, and return the next state
+    place: async () => ({ kind: "waiting", shots: 1 }), // the library fills in startBy
+    addShot: async (_ctx, { state }) => ({ ...state, shots: state.shots + 1 }),
+    startBrewing: async (_ctx, { state, event }) => ({ kind: "brewing", shots: state.shots, barista: event.barista }),
+    serve: async () => ({ kind: "ready", readyAt: Date.now() }),
+    // collect, refundUnstarted, cancel: return the state they enter
   },
-  links: { "project.BUILD_SUCCEEDED": ({ row }) => row.projectId, "project.BUILD_FAILED": ({ row }) => row.projectId },
 });
 ```
 
+A timer comes in two forms, and they differ in who sets the field:
+
+- `{ at: "startBy", after: ms }`: the library sets `startBy` to now + `after` on entering the state, so the effect leaves it out. A transition with no `to` keeps it, so adding a shot doesn't move the order's place in the queue. A timer's own transition that stays sets it afresh, which makes a repeating timer.
+- `{ at: "countBy" }`: the effect writes the field, and the timer moves when the field does. A timer's own transition that stays must leave a later deadline.
+
 ### 3. Wiring it up
 
-Every machine goes in one catalog, which checks them together when the app loads and makes the app's builders.
+Every machine goes in one catalog, which checks them together when the app loads and makes the app's builders. With timers it takes `timers`: the Batch Worker component, and the app's two functions that run the loop.
 
 ```ts
 // convex/machines.ts
-import { defineMachines, deliveryArgs, type Machines } from "@convex-dev/state-machines";
+import { defineMachines, deliveryArgs, timerRunArgs, timerRunReturns, timerWorkArgs, timerWorkReturns, type Machines } from "@convex-dev/state-machines";
 
-export const machines: Machines<typeof schema> = defineMachines(schema, [project, version], {
-  ...{ mutation, internalMutation, internalQuery }, // Convex's raw builders, from ./_generated/server
+export const machines: Machines<typeof schema> = defineMachines(schema, [order], {
+  mutation, internalMutation, internalQuery, // Convex's raw builders, from ./_generated/server
   deliver: internal.machines.deliver,
   component: components.stateMachines,
+  timers: { worker: components.batchWorker, work: internal.machines.timerWork, run: internal.machines.timerRun },
 });
-export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver }); // timers and links
+export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver }); // timers and `ignore` links
+export const timerWork = machines.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: machines.timerWork });
+export const timerRun = machines.internalMutation({ args: timerRunArgs, returns: timerRunReturns, handler: machines.timerRun });
+// For an operator: the timers whose step is failing, trying them again, and waking the loop.
+export const failingTimers = machines.internalQuery({ args: {}, handler: machines.failingTimers });
+export const retryTimers = machines.internalMutation({
+  args: { machine: v.optional(v.string()), state: v.optional(v.string()), event: v.optional(v.string()) },
+  handler: machines.retryTimers,
+});
+export const wakeTimers = machines.internalMutation({ args: {}, handler: machines.wakeTimers });
 
 // convex/functions.ts: what app code imports instead of ./_generated/server
 export const { mutation, internalMutation, internalQuery } = machines;
@@ -90,71 +117,76 @@ export const { mutation, internalMutation, internalQuery } = machines;
 ### 4. Calling it
 
 ```ts
-// convex/projects.ts
-export const send = mutation({
-  args: { projectId: v.id("projects"), event: project.events.owner },
-  returns: project.results.send,
-  handler: async (ctx, { projectId, event }) => await project.send(ctx, projectId, event),
+// convex/orders.ts
+export const addShot = mutation({
+  args: { orderId: v.id("orders") },
+  returns: order.results.send,
+  handler: async (ctx, { orderId }) => await order.send(ctx, orderId, { type: "ADD_SHOT" }),
 });
 
-// What the kid can do next, and why not. Reactive, like any query.
+// What the order can do next, and why not, with its pending timer. Reactive, like any query.
 export const nextSteps = query({
-  args: { projectId: v.id("projects") },
-  returns: project.results.inspect,
-  handler: async (ctx, { projectId }) => await project.inspect(ctx, projectId),
+  args: { orderId: v.id("orders") },
+  returns: order.results.inspect,
+  handler: async (ctx, { orderId }) => await order.inspect(ctx, orderId),
 });
+```
+
+A fifth shot doesn't throw. `send` returns the refusal, and the order stays as it was:
+
+```ts
+{ status: "rejected", code: "GUARD_BLOCKED", reasons: ["That's already four shots."] }
 ```
 
 ### 5. The diagram
 
-`stateDiagram(manifest)` draws one machine as Mermaid, and `linkedDiagram(manifests)` draws every machine and the links between them, from `machines.manifests`. The example's `npm run diagrams` writes them all to docs/diagrams.md, and its check fails if they're out of date. Here's the version:
+`stateDiagram(manifest)` draws one machine as Mermaid, and `linkedDiagram(manifests)` draws every machine and the links between them, from `machines.manifests`. The example's `npm run diagrams` writes them to docs/diagrams.md, and its check fails if they're out of date. Here's the order:
 
 ```mermaid
 stateDiagram-v2
   direction LR
-  state "building" as building
-  building : model
-  note right of building
-A model is generating this version; it
-has 20 seconds before the watchdog gives
-up.
+  state "waiting" as waiting
+  waiting : shots, startBy
+  note right of waiting
+Paid for, and in the queue for a
+barista.
+  end note
+  state "brewing" as brewing
+  brewing : shots, barista, brewedBy
+  note right of brewing
+A barista is making it.
   end note
   state "ready" as ready
-  ready : model, builtAt
+  ready : readyAt, collectBy
   note right of ready
-The build worked: this version is a
-playable game.
+On the counter, waiting for the
+customer.
   end note
-  state "failed" as failed
-  failed : model, error, refunded
-  note right of failed
-The pipeline gave up with an error, and
-the credits came back. Nothing more
-happens.
+  state "collected" as collected
+  collected : collectedAt
+  note right of collected
+The customer has it.
   end note
-  state "timedOut" as timedOut
-  timedOut : model, refunded
-  note right of timedOut
-No game arrived within 20 seconds, and
-the credits came back. Nothing more
-happens.
+  state "refunded" as refunded
+  refunded : reason
+  note right of refunded
+The customer got their money back.
   end note
-  state "cancelled" as cancelled
-  cancelled : refunded
-  note right of cancelled
-Its project was deleted while it was
-building, and the credits came back.
+  state "abandoned" as abandoned
+  note right of abandoned
+Made, and never collected.
   end note
-  [*] --> building : BUILD from project / firstModel
-  building --> ready : SUCCEEDED (server) / finish, sends BUILD_SUCCEEDED to project (ignore)
-  building --> failed : FAILED(error) (server) / refundFailure, sends BUILD_FAILED to project (ignore)
-  building --> timedOut : TIMED_OUT after 20 seconds / refundTimeout, sends BUILD_FAILED to project (ignore)
-  building --> building : TRY_FALLBACK (server) [hasFallbackModel] / tryNextModel
-  building --> cancelled : CANCEL from project / refundCancel
-  ready --> [*]
-  failed --> [*]
-  timedOut --> [*]
-  cancelled --> [*]
+  [*] --> waiting : PLACE (customer) / place
+  waiting --> refunded : NOBODY_STARTED after 2 minutes / refundUnstarted
+  waiting --> waiting : ADD_SHOT (customer) [underFourShots] / addShot
+  waiting --> brewing : START(barista) (barista) / startBrewing
+  waiting --> refunded : CANCEL (customer) / cancel
+  brewing --> ready : BREWED after 3 minutes / serve
+  ready --> abandoned : NOT_COLLECTED after 15 minutes
+  ready --> collected : COLLECT (customer) / collect
+  collected --> [*]
+  refunded --> [*]
+  abandoned --> [*]
 ```
 
 ### 6. What it all means
@@ -162,22 +194,22 @@ building, and the credits came back.
 The diagram shows what can happen. Descriptions say what it means: a plain sentence on the machine, each state, each transition and each timer, written for someone learning the system rather than reading its code. Without them the meaning lives in code comments, which never reach the diagram. With them, the diagram explains the app's architecture, not just where each row is right now. An agent writes them as it writes the rules, while it knows why each one is there.
 
 ```ts
-export const version = defineMachine(schema, {
-  name: "version",
-  table: "versions",
-  description: "One attempt to build a kid's game from their prompt: it tries the models in turn, and ends once, giving the credits back if no game came of it.",
+export const order = defineMachine(schema, {
+  name: "order",
+  table: "orders",
+  description: "A coffee, from the customer paying to them walking off with it, or getting their money back.",
   // ...
   states: {
-    start: { on: { BUILD: { to: "building", effect: "firstModel", description: "Its project starts a build; it begins with the first model." } } },
-    building: {
-      description: "A model is generating this version; it has 20 seconds before the watchdog gives up.",
-      timers: { TIMED_OUT: { after: BUILD_TIMEOUT_MS, description: "The watchdog: 20 seconds have passed since the build began, with no finished game." } },
+    start: { on: { PLACE: { to: "waiting", effect: "place", description: "The customer pays for a single-shot coffee." } } },
+    waiting: {
+      description: "Paid for, and in the queue for a barista.",
+      timers: { NOBODY_STARTED: { at: "startBy", after: START_WITHIN_MS, description: "Nobody started it within two minutes of paying." } },
       on: {
-        SUCCEEDED: { to: "ready", effect: "finish", sends: [/* ... */], description: "The generation pipeline reports a finished game; the project switches to it." },
+        NOBODY_STARTED: { to: "refunded", effect: "refundUnstarted", description: "The shop refunds an order nobody got to." },
         // ...
       },
     },
-    ready: { description: "The build worked: this version is a playable game." },
+    refunded: { description: "The customer got their money back." },
     // ...
   },
 }, { /* ... */ });

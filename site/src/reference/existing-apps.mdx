@@ -6,19 +6,19 @@ You can move one lifecycle at a time: an order, a build, a booking. Each one doe
 
 **What changes**
 
-- **The table.** A status field, and the optional fields only some statuses use (`status: "failed"` with `error?` and `refundedAt?`), become one `state` field: a union with a member per state, each holding only its own data. Add `stateTimers: machineTimers` beside it if any state has a timer. The table's other fields stay.
+- **The table.** A status field, and the optional fields only some statuses use (`status: "failed"` with `error?` and `refundedAt?`), become one `state` field: a union with a member per state, each holding only its own data. A state with a timer holds its deadline as one of its fields, with an index on it. The table's other fields stay.
 - **Reads.** `row.status` becomes `row.state.kind`, and an index on `status` becomes one on `state.kind`.
 - **Writes.** A patch that sets the status becomes an event, `machine.send(ctx, id, event)`. An insert becomes `machine.create(ctx, fields, event)`, and a delete becomes a transition into a final state, or `purge`. Webhooks and actions report back through an internal mutation, as `server` events.
 
 **How to move one over**
 
 1. **Write the machine** from what your code does today: its states, events, guards and effects. Draw it with `stateDiagram` and check the picture matches the lifecycle you think you have. It often doesn't, and that's the point.
-2. **Migrate the rows** the usual Convex way. Add `state` (and `stateTimers`) as optional fields, have the code that writes the status set `state` too, and backfill every row from its old fields with a migration ([the migrations component](https://www.convex.dev/components/migrations) helps). Then, in one deploy, make the fields required and add the machine: `defineMachine` needs the field required. A migration writes `state` directly, which the lint rule flags, so give its `eslint-disable` a reason.
+2. **Migrate the rows** the usual Convex way. Add `state` as an optional field, have the code that writes the status set `state` too, and backfill every row from its old fields with a migration ([the migrations component](https://www.convex.dev/components/migrations) helps). Then, in one deploy, make the field required and add the machine: `defineMachine` needs the field required. A migration writes `state` directly, which the lint rule flags, so give its `eslint-disable` a reason.
 3. **Switch the code** that touches the table onto the catalog's builders (`convex/functions.ts`), one function at a time, turning each status write into an event. Code still on Convex's own builders isn't guarded, which is what lets you switch gradually. Once nothing uses the old fields, drop them, and refuse the raw builders with a lint rule (the example apps' `no-restricted-imports`), so nothing slips back.
-4. **Arm the timers.** A row you migrate into a state with a timer starts with none. Once the machine is live, run a migration that calls `armTimers` on those rows: it arms what the row's state has, as if the row had just entered it. It needs the internal brand, so build that migration's mutation with the catalog's `internalMutation`.
+4. **Wake the timers.** The backfill writes each timed state's deadline itself, when the row should have been due (an order placed at 10:00 that nobody started has `startBy` at 10:02). The timers' loop only hears of a deadline from the library's own steps, so once the machine is live, call `wakeTimers` once: the loop wakes, delivers what's overdue, and sleeps until the next one.
 
-```ts
-await version.armTimers(ctx, versionId); // [{ event: "TIMED_OUT", dueAt }]
+```bash
+npx convex run machines:wakeTimers
 ```
 
 History starts from the first step each row takes through the machine.

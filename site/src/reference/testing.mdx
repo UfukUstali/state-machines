@@ -5,17 +5,21 @@
 `@convex-dev/state-machines/test` registers the component with [convex-test](https://docs.convex.dev/testing/convex-test), and has the helpers a machine's tests need:
 
 ```ts
-import { advance, asInternal, register } from "@convex-dev/state-machines/test";
+import { advance, leap, register, registerTimers, workerJobs } from "@convex-dev/state-machines/test";
 
 const t = convexTest(schema, modules);
 register(t); // the component, as convex.config.ts installs it
-await t.run(async (ctx) => version.send(await asInternal(machines, ctx), versionId, { type: "SUCCEEDED" })); // a server event
-await advance(t, 20_000); // with vi.useFakeTimers(): runs every timer due on the way
+registerTimers(t); // and Batch Worker, which the timers run on
+await advance(t, START_WITHIN_MS); // with vi.useFakeTimers(): runs the loop and every timer due on the way
+await leap(t, COLLECT_WITHIN_MS); // a long wait in one jump, in which the loop wakes once
+expect(await workerJobs(t)).toEqual([]); // with no deadline pending, nothing is scheduled
 ```
+
+`asInternal(machines, ctx)` gives a test the internal ctx, for `server` events and purge, and `oneRun(t)` runs the loop once at the current instant. examples/coffee tests each timer at its deadline and not before.
 
 ## Lint rules
 
-`@convex-dev/state-machines/eslint` has four rules that keep the design intact when an agent is in a hurry: no optional fields beside a machine's state, no direct writes to its state or timers, no way round the internal brand, and a reason on any `eslint-disable` that turns one off. See the rules' own README.
+`@convex-dev/state-machines/eslint` has four rules that keep the design intact when an agent is in a hurry: no optional fields beside a machine's state, no direct writes to its state (its deadlines included), no way round the internal brand, and a reason on any `eslint-disable` that turns one off. See the rules' own README.
 
 ```js
 // eslint.config.js

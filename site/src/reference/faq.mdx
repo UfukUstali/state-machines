@@ -20,23 +20,29 @@ A machine is for something that moves through stages over time, where what's all
 So the diagrams show your app's lifecycles, not the whole app.
 
 **And when I change a timer?**
-A pending timer keeps the due time it was armed with. Change an `after` and rows already waiting keep their old deadline, until they next enter the state or you call `armTimers`. Remove a timer and the row's next step cancels it. If it fires before that, its state refuses it, and it's spent.
+A deadline is data, so rows already waiting keep the one they have. Change an `after` and they keep the deadline they have until they next enter the state, unless a migration rewrites it (then call `wakeTimers`). Remove a timer and the loop stops looking for it: drop its field from the state, and its index, as an ordinary schema change.
+
+**And when I add a timer to a state that already has rows?**
+Its field is required, and Convex refuses a deploy that adds a required field while rows lack it. So add the field as optional first, backfill a deadline for every row in that state with a migration, then make it required and add the timer in one deploy (run the backfill again just before, for rows that entered the state since). Then call `wakeTimers` once, so the loop sees the deadlines it didn't set.
+
+**What if I write a deadline myself?**
+The loop only hears of a deadline from the library's own steps, and may be asleep until a later one, or fully asleep with none. A migration, an import or a seed that writes deadlines with the raw `db` calls `machines.wakeTimers(ctx)` after, as the coffee example's `seed.ts` does.
 
 **How do I migrate a machine's rows?**
-With a migration, like any Convex data ([the migrations component](https://www.convex.dev/components/migrations) helps). A migration that sets `state` goes round the machine on purpose: no guards, no effects, no history. Build it with Convex's own `internalMutation`, as the catalog's refuses that write, and give the lint rule's `eslint-disable` a reason. Then call `armTimers` for the rows that land in a state with timers. [Using it in an existing app](/existing-apps) walks through it.
+With a migration, like any Convex data ([the migrations component](https://www.convex.dev/components/migrations) helps). A migration that sets `state` goes round the machine on purpose: no guards, no effects, no history. Build it with Convex's own `internalMutation`, as the catalog's refuses that write, and give the lint rule's `eslint-disable` a reason. A row that lands in a state with a timer needs its deadline in the same write, and `wakeTimers` after. [Using it in an existing app](/existing-apps) walks through it.
 
 **What if a row ends up somewhere it shouldn't?**
 - A step threw: nothing commits, so the row is still where it was. Fix the bug and send the event again.
-- A timer's step threw: the row stays in its state, and the timer stays pending with its job failed. `failedTimers` lists it: an admin page can watch it as a query, and a cron can check it, as the example's `checkTimers` does. Fix the bug, then `rearmTimer`.
+- A timer's step threw: the row stays in its state, overdue, and the loop tries it again after a backoff. `failingTimers` lists it with its error: an admin page can watch it as a query, and a cron can check it, as Let's Build It's `checkTimers` does. Fix the bug, then `retryTimers` to try it straight away rather than at its next retry.
 - Its stored state doesn't match its member (an import, or a deploy with schema validation off): `send` and `inspect` refuse it with `UNKNOWN_STATE` rather than hand a guard half a state. Fix it with a migration.
 - It needs moving by hand: add an event for it, such as an admin's `RESET`, so the move is on the diagram and in history. A raw write works too, as a migration does, but it skips everything the machine does.
-- It needs to go: `purge(ctx, id, { force: true })` deletes it from any state, cancels its timers, and records that it was forced.
+- It needs to go: `purge(ctx, id, { force: true })` deletes it from any state, its deadlines with it, and records that it was forced.
 
 **Do two events on one row conflict?**
 They queue. Each step reads and writes its row, so Convex runs them one after the other, retrying the second. Events on different rows don't touch each other, unless a guard reads a row the other writes, like an account's credits. Within one mutation, await each `send` in turn.
 
 **What does it cost?**
-A step is your own mutation, plus one call to the component when history is on. Timers live on the row, so reading them costs nothing extra. `inspect` is a query that runs the guards, so it reads what they read. An `ignore` link runs its receiver as a nested mutation.
+A step is your own mutation, plus one call to the component when history is on. A deadline is a field on the row, so reading it costs nothing extra, and the timers' loop runs only while a deadline is due: one query and one mutation per 25 rows, then it sleeps. `inspect` is a query that runs the guards, so it reads what they read. An `ignore` link runs its receiver as a nested mutation.
 
 **What does history keep?**
 For each step: the event's name, the state before and after, who sent it (a role, `server`, a timer, or the row that linked it), and why a refusal or an ignored link happened. Not the event's payload, so nothing a user typed ends up in it. Prune it with `pruneHistory`, or turn it off per machine.
@@ -45,7 +51,7 @@ For each step: the event's name, the state before and after, who sent it (a role
 In your app, as roles. Each role's check gets `ctx.auth` and the row, and runs before any guard. The component never sees auth: history records the role's name.
 
 **How do I find rows in a state?**
-`state.kind` is an ordinary field, so index it: `.index("by_project_state", ["projectId", "state.kind", "number"])`.
+`state.kind` is an ordinary field, so index it: `.index("by_state", ["state.kind"])`, or after another field, `["customer", "state.kind"]`.
 
 **Are there limits?**
 Links go 4 deep and 100 per step. Past either, the step fails. To tell more rows than that, see "A wide fan-out" under Patterns.

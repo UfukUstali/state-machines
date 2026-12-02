@@ -1,5 +1,55 @@
 # Changelog
 
+## Unreleased
+
+- A timer is a deadline field in its state: `{ at: "startBy" }`, which the
+  effect writes, or `{ at: "startBy", after: ms }`, which the library sets on
+  entering the state. Each needs an index on `["state.kind", "state.startBy"]`,
+  and the catalog says which line to add when one is missing.
+- One loop on Batch Worker delivers them: the catalog's `timers: { worker,
+  work, run }`, with `timerWork` and `timerRun` exported beside `deliver`. A
+  timer fires at or after its deadline, never before, and once. With nothing
+  due the loop sleeps until the next deadline, and with no deadline anywhere
+  nothing is scheduled.
+- A timer whose step throws is recorded with its error and retried after 1
+  minute, then 5, 25 and 125, then every 6 hours, without holding up other
+  rows. 50 failing rows on one timer in one state pause it until
+  `retryTimers`. `failingTimers` lists them.
+- `wakeTimers`: for code that writes deadlines itself (a migration, an
+  import, a seed), so the loop sees them.
+- `machineTimers`, the `stateTimers` field, `armTimers`, `rearmTimer` and
+  `failedTimers` are gone. `failingTimers` and `retryTimers` take the
+  operator's place, and a migration writes the deadline and calls
+  `wakeTimers`.
+- The test entry point adds `registerTimers`, `leap`, `oneRun` and
+  `workerJobs`.
+- `examples/coffee` is the walkthrough: a coffee order with three timers.
+
+Upgrading an app with timers:
+
+1. Install the loop: `npm install @convex-dev/batch-worker`,
+   `app.use(batchWorker)` in `convex.config.ts`, the catalog's `timers`, and
+   the exports `timerWork`, `timerRun`, `failingTimers`, `retryTimers` and
+   `wakeTimers` (the README's step 3). Keep `deliver` registered under the
+   same name: jobs already scheduled call it.
+2. While still on the previous version, add each timer's deadline field to
+   its state as optional, with its index, and backfill it. Use a raw
+   `internalMutation` from `_generated/server`: for each row in a timed state,
+   set `state.<at>` to the `dueAt` of the matching `stateTimers` entry (by
+   event). For an `after` timer with no entry, choose now, or now + `after`.
+3. Upgrade, write each timer as `{ at, after }`, and make the fields
+   required. Convex refuses the deploy if a row lacks one, so run the
+   backfill again just before. A row in a timed state without its deadline
+   fails on any step, and the loop never finds it.
+4. After that deploy, run `npx convex run machines:wakeTimers` once.
+5. `stateTimers` is an ordinary field from then on: unset it in a
+   migration, then drop it from the schema.
+
+Jobs scheduled before the upgrade still run `deliver({ machine, id, event,
+dueAt })`. Each delivers if the row's state has that timer and holds that
+exact deadline, and is skipped otherwise. With the loop running too, exactly
+one of the two delivers.
+
 ## 0.1.2
 
 - A table with an optional field and no state field is a plain table to
