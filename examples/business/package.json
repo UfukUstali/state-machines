@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@convex-dev/batch-worker": "^0.3.7",
     "@convex-dev/state-machines": "file:../..",
     "convex": "1.46.0"
   },

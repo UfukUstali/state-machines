@@ -4,15 +4,15 @@ import { v, type GenericId } from "convex/values";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ComponentApi } from "../../component/_generated/component.js";
-import { advance, historyOf, leap, oneRun, register, registerTimers, workerJobs } from "../../test.js";
+import { advance, historyOf, leap, oneRun, register, workerJobs } from "../../test.js";
 import { defineMachine, defineMachines, timerLimits, TIMER_WORKER } from "../machine.js";
 import { modules } from "../setup.test.js";
-import { grinder, CHECK_EVERY_MS, COUNT_EVERY_MS, jug, machines, REST_MS, STEAM_MS, till } from "./machines.fixture.js";
+import { grinder, CHECK_EVERY_MS, COUNT_EVERY_MS, jug, machines, relay, RELAY_MS, REST_MS, STEAM_MS, till } from "./machines.fixture.js";
 import { BREW_MS, COLLECT_WITHIN_MS, order, START_WITHIN_MS } from "./order.fixture.js";
 import schema from "./schema.fixture.js";
 
 // Deadline timers, on a coffee shop (./order.fixture.ts, ./machines.fixture.ts):
-// each timer is a field in its state, and one Batch Worker loop delivers the
+// each timer is a field in its state, and the component's one Batch Worker loop delivers the
 // rows whose deadline has passed.
 
 beforeEach(() => vi.useFakeTimers());
@@ -22,7 +22,6 @@ const components = componentsGeneric() as unknown as { stateMachines: ComponentA
 function initCoffeeTest() {
   const t = convexTest(schema, modules);
   register(t);
-  registerTimers(t);
   return t;
 }
 type T = ReturnType<typeof initCoffeeTest>;
@@ -70,20 +69,20 @@ async function counts(t: T) {
   };
   const inComponent = (t as unknown as { runInComponent<R>(path: string, fn: (ctx: Ctx) => Promise<R>): Promise<R> }).runInComponent;
   const app = await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()) as Job[]);
-  const worker = await inComponent("batchWorker", async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()) as Job[]);
+  const worker = await inComponent("stateMachines/batchWorker", async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()) as Job[]);
   return ran(worker, ran(app, {}));
 }
 const pendingJobs = async (t: T) => {
   const inComponent = (t as unknown as { runInComponent<R>(path: string, fn: (ctx: Ctx) => Promise<R>): Promise<R> }).runInComponent;
   const app = await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).filter((job) => job.state.kind === "pending").map((job) => job.name));
-  const worker = await inComponent("batchWorker", async (ctx) =>
+  const worker = await inComponent("stateMachines/batchWorker", async (ctx) =>
     (await ctx.db.system.query("_scheduled_functions").collect()).filter((job) => job.state.kind === "pending").map((job) => job.name),
   );
   return { app, worker };
 };
 
 const inComponent = <R>(t: T, fn: (ctx: Ctx) => Promise<R>) =>
-  (t as unknown as { runInComponent(path: string, fn: (ctx: Ctx) => Promise<R>): Promise<R> }).runInComponent("batchWorker", fn);
+  (t as unknown as { runInComponent(path: string, fn: (ctx: Ctx) => Promise<R>): Promise<R> }).runInComponent("stateMachines/batchWorker", fn);
 // Whether the worker was ever registered.
 const registered = (t: T) => inComponent(t, async (ctx) => (await ctx.db.query("workers" as never).collect()).length > 0);
 // Orders brewing since before the BREWED timer existed (no brewedBy), and a "migration" that writes their deadlines with the raw db.
@@ -455,6 +454,60 @@ describe("many at once", () => {
   });
 });
 
+describe("timers under links", () => {
+  // Batch Worker logs every ping at DEBUG: "[ping] ... no-op" while its loop runs, "[wake] ..." while it sleeps.
+  const pings = (debug: { mock: { calls: unknown[][] } }) => debug.mock.calls.filter(([line]) => typeof line === "string" && /^\[(ping|wake)\]/.test(line)).length;
+  const relayKind = (t: T, id: GenericId<"relays">) => t.run(async (ctx) => (await ctx.db.get("relays", id))!.state.kind);
+  // A head relay, armed, and four more joined behind it: the 4th hop, the deepest a link goes, arms the last.
+  const chain = (t: T) =>
+    t.run(async (ctx) => {
+      let next: GenericId<"relays"> | undefined;
+      for (let index = 4; index >= 1; index--) next = await created(relay.create(ctx, { name: `r${index}`, ...(next ? { next } : {}) }, { type: "JOIN" }));
+      const tail = (await ctx.db.query("relays").collect()).find((row) => row.name === "r4")!._id;
+      return { head: await created(relay.create(ctx, { name: "r0", next: next! }, { type: "ARM" })), tail };
+    });
+  let debug: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    vi.stubEnv("LOG_LEVEL", "DEBUG");
+    debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    debug.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  test("a deadline set four links below a timer's delivery fires on time, and nothing under the delivery pings the loop", async () => {
+    const t = initCoffeeTest();
+    const { head, tail } = await chain(t);
+    await oneRun(t);
+    debug.mockClear();
+    await advance(t, RELAY_MS);
+    expect(await relayKind(t, head)).toBe("fired");
+    expect(await relayKind(t, tail)).toBe("armed");
+    expect(pings(debug)).toBe(0);
+    // The loop found the tail's deadline by looking again, and delivers it at its deadline, not before.
+    await advance(t, RELAY_MS - 100);
+    expect(await relayKind(t, tail)).toBe("armed");
+    await advance(t, 100);
+    expect(await relayKind(t, tail)).toBe("fired");
+    expect(pings(debug)).toBe(0);
+  });
+
+  test("the same chain started by a caller pings once, from its deepest hop, and the tail fires on time", async () => {
+    const t = initCoffeeTest();
+    const { head, tail } = await chain(t);
+    await oneRun(t);
+    debug.mockClear();
+    await t.run((ctx) => relay.send(ctx, head, { type: "PUSH" }));
+    expect(await relayKind(t, tail)).toBe("armed");
+    expect(pings(debug)).toBe(1);
+    await advance(t, RELAY_MS - 100);
+    expect(await relayKind(t, tail)).toBe("armed");
+    await advance(t, 100);
+    expect(await relayKind(t, tail)).toBe("fired");
+  });
+});
+
 describe("the catalog's checks", () => {
   const cup = v.union(v.object({ kind: v.literal("full"), drinkBy: v.number() }), v.object({ kind: v.literal("empty") }));
   const shop = defineSchema({
@@ -481,7 +534,7 @@ describe("the catalog's checks", () => {
     const cupMachine = defineMachine(shop, rules("cups", { at: "drinkBy" }, { COLD: { to: "empty" } }) as never, code as never);
     const jug = defineMachine(shop, rules("jugs", { at: "drinkBy", after: 1_000 }, { COLD: { to: "empty", guard: "thirsty" } }) as never, code as never);
     try {
-      defineMachines(shop, [mug, cupMachine, jug], { ...builders, deliver: fake, component: fake, ...(catalogTimers ? { timers: { worker: fake, work: fake, run: fake } } : {}) });
+      defineMachines(shop, [mug, cupMachine, jug], { ...builders, deliver: fake, component: fake, ...(catalogTimers ? { timers: { work: fake, run: fake } } : {}) });
       return "";
     } catch (error) {
       return (error as Error).message;
@@ -498,14 +551,35 @@ describe("the catalog's checks", () => {
 
   test("without the catalog's `timers`, a catalog with timers says what to add, once for all its machines", () => {
     const problems = define(false);
-    expect(problems).toContain("mug, cup, jug have timers, which one Batch Worker loop delivers.");
-    expect(problems).toContain("`timers: { worker: components.batchWorker, work: internal.machines.timerWork, run: internal.machines.timerRun }`");
+    expect(problems).toContain("mug, cup, jug have timers, which the stateMachines component's loop delivers by calling two of the app's functions.");
+    expect(problems).toContain("`timers: { work: internal.machines.timerWork, run: internal.machines.timerRun }`");
     expect(problems).toContain("export const timerRun = machines.internalMutation({ args: timerRunArgs, returns: timerRunReturns, handler: machines.timerRun });");
-    expect(problems.match(/Batch Worker loop/g)).toHaveLength(1);
+    expect(problems.match(/component's loop/g)).toHaveLength(1);
     // A catalog with no timers needs neither the loop nor its component.
     const plain = defineSchema({ cups: defineTable({ state: v.union(v.object({ kind: v.literal("full") }), v.object({ kind: v.literal("empty") })) }) });
     const still = defineMachine(plain, { name: "cup", table: "cups", history: false, callers: { anyone: "" }, events: { anyone: { POUR: {}, DRINK: {} } }, states: { start: { on: { POUR: { to: "full" } } }, full: { on: { DRINK: { to: "empty" } } }, empty: {} } }, { callers: { anyone: () => true } });
     expect(() => defineMachines(plain, [still], builders)).not.toThrow();
+  });
+
+  test("an app with no timers carries the component's Batch Worker empty: no worker, no rows, nothing scheduled", async () => {
+    const plain = defineSchema({ cups: defineTable({ state: v.union(v.object({ kind: v.literal("full") }), v.object({ kind: v.literal("empty") })) }) });
+    const still = defineMachine(plain, { name: "cup", table: "cups", callers: { anyone: "" }, events: { anyone: { POUR: {}, DRINK: {} } }, states: { start: { on: { POUR: { to: "full" } } }, full: { on: { DRINK: { to: "empty" } } }, empty: {} } }, { callers: { anyone: () => true } });
+    defineMachines(plain, [still], { ...builders, component: components.stateMachines });
+    const t = convexTest(plain, modules);
+    register(t);
+    const id = await t.run(async (ctx) => {
+      const made = await created(still.create(ctx, {}, { type: "POUR" }));
+      await still.send(ctx, made, { type: "DRINK" });
+      return made as string;
+    });
+    expect((await historyOf(t, components.stateMachines, "cup", id)).map((fact) => fact.to)).toEqual(["full", "empty"]);
+    const worker = await (t as unknown as { runInComponent<R>(path: string, fn: (ctx: Ctx) => Promise<R>): Promise<R> }).runInComponent("stateMachines/batchWorker", async (ctx) => ({
+      workers: await ctx.db.query("workers" as never).collect(),
+      workerState: await ctx.db.query("workerState" as never).collect(),
+      scheduled: await ctx.db.system.query("_scheduled_functions").collect(),
+    }));
+    expect(worker).toEqual({ workers: [], workerState: [], scheduled: [] });
+    expect(await workerJobs(t)).toEqual([]);
   });
 
   test("the worker has one name, and the catalog reports pending deadlines from the state", async () => {

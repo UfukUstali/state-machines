@@ -3,18 +3,17 @@ import { convexTest } from "convex-test";
 import { componentsGeneric, type GenericDataModel, type GenericQueryCtx } from "convex/server";
 import { test } from "vitest";
 import type { ComponentApi } from "../component/_generated/component.js";
-import { historyOf as readHistory, register, registerTimers } from "../test.js";
+import { historyOf as readHistory, register } from "../test.js";
 import schema from "./fixtures/schema.fixture.js";
 
 // The library's tests run on the fixtures' schema and machines (./fixtures),
-// with the component, and Batch Worker for the timers, registered as an app would have them.
+// with the component, and its Batch Worker for the timers, registered as an app would have them.
 export const modules = import.meta.glob("./**/*.*s");
 export const components = componentsGeneric() as unknown as { stateMachines: ComponentApi };
 
 export function initFixtureTest() {
   const t = convexTest(schema, modules);
   register(t);
-  registerTimers(t);
   return t;
 }
 

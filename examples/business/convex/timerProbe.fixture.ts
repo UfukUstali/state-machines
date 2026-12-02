@@ -59,7 +59,7 @@ export const probeCatalog = defineMachines(probeSchema, [counter], {
   internalQuery: internalQueryGeneric,
   deliver: makeFunctionReference<"mutation">("timerProbe.fixture:fire") as unknown as import("convex/server").FunctionReference<"mutation", "internal">,
   component: components.stateMachines,
-  timers: { worker: components.batchWorker, work: ref("timerWork"), run: ref("timerRun") },
+  timers: { work: ref("timerWork"), run: ref("timerRun") },
 });
 const internal = probeCatalog.internalMutation;
 export const fire = internal({ args: deliveryArgs, handler: probeCatalog.deliver });

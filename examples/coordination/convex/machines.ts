@@ -24,11 +24,11 @@ import schema from "./schema";
 // guard (functions.ts), the delivery mutation below and the diagrams take them
 // from here, and it throws at load if a state field has no machine or two, if
 // a link or a create doesn't line up, or if a timed state has no index on its
-// deadline. Timers are deadlines in the states, delivered by one Batch Worker
+// deadline. Timers are deadlines in the states, delivered by the component's
 // loop: timerWork finds the rows due, timerRun delivers each.
 export const machines: Machines<typeof schema> = defineMachines(schema, [booking, match, player, post, revision, kyc, onboarding, access, delivery], {
   mutation, internalMutation, internalQuery, deliver: internal.machines.deliver, component: components.stateMachines,
-  timers: { worker: components.batchWorker, work: internal.machines.timerWork, run: internal.machines.timerRun },
+  timers: { work: internal.machines.timerWork, run: internal.machines.timerRun },
 });
 
 // The loop's deliveries and isolated ignore links share this branded internal mutation.

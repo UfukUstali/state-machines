@@ -76,7 +76,7 @@ const catalog = defineMachines(isolationSchema, [source, receiver], {
   internalQuery: internalQueryGeneric,
   deliver: delivery,
   component: components.stateMachines,
-  timers: { worker: components.batchWorker, work: ref("timerWork"), run: ref("timerRun") },
+  timers: { work: ref("timerWork"), run: ref("timerRun") },
 });
 const internal = catalog.internalMutation;
 export const deliver = internal({ args: deliveryArgs, handler: catalog.deliver });

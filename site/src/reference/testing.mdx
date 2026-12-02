@@ -5,11 +5,10 @@
 `@convex-dev/state-machines/test` registers the component with [convex-test](https://docs.convex.dev/testing/convex-test), and has the helpers a machine's tests need:
 
 ```ts
-import { advance, leap, register, registerTimers, workerJobs } from "@convex-dev/state-machines/test";
+import { advance, leap, register, workerJobs } from "@convex-dev/state-machines/test";
 
 const t = convexTest(schema, modules);
-register(t); // the component, as convex.config.ts installs it
-registerTimers(t); // and Batch Worker, which the timers run on
+register(t); // the component, as convex.config.ts installs it, with the Batch Worker the timers run on
 await advance(t, START_WITHIN_MS); // with vi.useFakeTimers(): runs the loop and every timer due on the way
 await leap(t, COLLECT_WITHIN_MS); // a long wait in one jump, in which the loop wakes once
 expect(await workerJobs(t)).toEqual([]); // with no deadline pending, nothing is scheduled

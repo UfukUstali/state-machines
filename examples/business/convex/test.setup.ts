@@ -7,17 +7,16 @@ import schema from "./schema";
 import type { MutationCtx } from "./functions";
 import { machines } from "./machines";
 import type { InternalCtx } from "@convex-dev/state-machines";
-import { register, registerTimers, throughInternal } from "@convex-dev/state-machines/test";
+import { register, throughInternal } from "@convex-dev/state-machines/test";
 export { asInternal, throughInternal, workerJobs } from "@convex-dev/state-machines/test";
 
 // Multiple dots in the file name, so the Convex bundler skips this file.
-// Every test instance gets the package's component and Batch Worker, which
+// Every test instance gets the package's component, with the Batch Worker
 // the timers run on.
 export const modules = import.meta.glob("./**/*.*s");
-/** A test instance with the stateMachines component and Batch Worker registered, as convex.config.ts installs them. */
+/** A test instance with the stateMachines component registered, as convex.config.ts installs it. */
 export const withComponent = <T extends Parameters<typeof register>[0]>(t: T) => {
   register(t);
-  registerTimers(t);
   return t;
 };
 

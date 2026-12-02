@@ -13,8 +13,9 @@ import { internalMutation, internalQuery, mutation } from "./_generated/server";
 import { order, relay } from "./order";
 import schema from "./schema";
 
-// The shop's catalog, with its timers delivered from deadlines by one Batch
-// Worker loop: timerWork finds the rows due, timerRun delivers each.
+// The shop's catalog, with its timers delivered from deadlines by the
+// stateMachines component's loop: timerWork finds the rows due, timerRun
+// delivers each.
 export const machines: Machines<typeof schema> = defineMachines(
   schema,
   [order, relay],
@@ -25,7 +26,6 @@ export const machines: Machines<typeof schema> = defineMachines(
     deliver: internal.machines.deliver,
     component: components.stateMachines,
     timers: {
-      worker: components.batchWorker,
       work: internal.machines.timerWork,
       run: internal.machines.timerRun,
     },

@@ -269,7 +269,7 @@ export const failures = query({
     await ctx.runQuery(components.stateMachines.lib.failingTimers, {}),
 });
 
-// A chain of relays, the first armed, `hops` more each sending HOP on to the next.
+// A chain of relays, the first armed, `hops` more each sending HOP on to the next, the last arming itself.
 export const relayChain = mutation({
   args: { name: v.string(), hops: v.number() },
   handler: async (ctx, { name, hops }) => {
@@ -292,6 +292,18 @@ export const relayChain = mutation({
     );
     if (head.status !== "done") throw new Error(JSON.stringify(head));
     return [head.id!, ...ids];
+  },
+});
+
+// A caller's PUSH to a chain's armed head: the chain runs from a caller's mutation, not the loop.
+export const pushRelays = mutation({
+  args: { name: v.string() },
+  handler: async (ctx, { name }) => {
+    const head = (await ctx.db.query("relays").collect()).find(
+      (row) => row.name === `${name}-0`,
+    );
+    if (!head) throw new Error(`No relay ${name}-0`);
+    return await relay.send(ctx, head._id, { type: "PUSH" });
   },
 });
 

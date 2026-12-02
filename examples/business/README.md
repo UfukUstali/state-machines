@@ -1,6 +1,6 @@
 # Business workflows
 
-A Convex app with five business workflows, built from nine state machines on `@convex-dev/state-machines`, installed as any app would. Each machine owns one field on its table, a union of its states. A timer's deadline is a field of its state, delivered by one Batch Worker loop, and the library's `stateMachines` component keeps every machine's history and any timer whose step is failing. App code writes through the guarded builders in `convex/functions.ts`, so it can only change a machine's state by sending it an event. Diagrams of every machine, generated from their definitions, are in [docs/diagrams.md](docs/diagrams.md).
+A Convex app with five business workflows, built from nine state machines on `@convex-dev/state-machines`, installed as any app would. Each machine owns one field on its table, a union of its states. A timer's deadline is a field of its state. The library's `stateMachines` component delivers it from its one Batch Worker loop, and keeps every machine's history and any timer whose step is failing. App code writes through the guarded builders in `convex/functions.ts`, so it can only change a machine's state by sending it an event. Diagrams of every machine, generated from their definitions, are in [docs/diagrams.md](docs/diagrams.md).
 
 ## Running it
 
@@ -65,7 +65,7 @@ Files: `convex/job/`: `states.ts`, `job.ts`, the endpoints in `jobs.ts`, `job.te
 
 ## Shared files
 
-- `convex/convex.config.ts`: installs the package's `stateMachines` component and Batch Worker, which the timers run on.
+- `convex/convex.config.ts`: installs the package's `stateMachines` component, which brings the Batch Worker the timers run on.
 - `convex/schema.ts`: every table, with an index on each timer's deadline (`by_<stateField>_<at>`), which the timers' loop finds the rows due by.
 - `convex/machines.ts`: the catalog of all nine machines, the delivery mutation, the timers' loop (`timerWork`, `timerRun`), and the operators' internal functions. A timer's event always has an unguarded way out, and a timer step that throws is recorded and retried after a backoff (1 minute, then 5, and so on) without holding up other rows: `failingTimers` lists it, `retryTimers` tries it now once it's fixed, `wakeTimers` wakes the loop after code that writes deadlines without the machines, and `pruneHistory` trims history.
 - `convex/functions.ts`: the guarded `mutation` and `internalMutation` the app uses.

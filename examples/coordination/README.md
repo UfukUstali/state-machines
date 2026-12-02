@@ -1,6 +1,6 @@
 # Coordination
 
-A Convex app with five state machines built on `@convex-dev/state-machines`, installed as any app would. Each scenario coordinates more than one row: a waitlist that offers freed places, a match and its players, a post and its revisions, a user whose suspension remembers where it was, and deliveries passed between drivers. They share one schema and one catalog, and the tests run them on convex-test's fake clock and real scheduler, the timers' Batch Worker loop included.
+A Convex app with five state machines built on `@convex-dev/state-machines`, installed as any app would. Each scenario coordinates more than one row: a waitlist that offers freed places, a match and its players, a post and its revisions, a user whose suspension remembers where it was, and deliveries passed between drivers. They share one schema and one catalog, and the tests run them on convex-test's fake clock and real scheduler, the timers' loop in the component's Batch Worker included.
 
 ## Running it
 
@@ -19,7 +19,7 @@ npm run dev            # the same, watching
 Shared files:
 
 - `convex/schema.ts`: every scenario's tables. A timer is due at a deadline field in its state, with an index on the state's kind and that field for the timers' loop (`by_state_holdUntil`, `by_onboardingState_expiresAt`).
-- `convex/convex.config.ts`: installs the package's `stateMachines` component, which keeps every machine's history and failing timers, and Batch Worker, which runs the timers' loop.
+- `convex/convex.config.ts`: installs the package's `stateMachines` component, which keeps every machine's history and failing timers, and runs the timers' loop on its own Batch Worker.
 - `convex/machines.ts`: the catalog, the internal `deliver` mutation, the timers' loop (`timerWork`, `timerRun`), and the operator's `failingTimers`, `retryTimers`, `wakeTimers` and `pruneHistory`.
 - `convex/functions.ts`: the guarded `mutation` and `internalMutation` builders, which refuse a direct write to a machine's state, and the branded `internalQuery`.
 - `convex/scenarios.check.ts`: compile-time probes. `convex/writes.fixture.ts`: the same mistakes at runtime, with casts.

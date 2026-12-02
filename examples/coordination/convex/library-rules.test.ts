@@ -40,7 +40,7 @@ const offer = defineMachine(schema, {
 });
 const deliver = internal.machines.deliver;
 const component = components.stateMachines;
-const timers = { worker: components.batchWorker, work: internal.machines.timerWork, run: internal.machines.timerRun };
+const timers = { work: internal.machines.timerWork, run: internal.machines.timerRun };
 const machines = defineMachines(schema, [offer], { mutation, internalMutation, internalQuery, deliver, component, timers });
 // The timer tests deliver explicitly, so this file needs no deployed
 // function modules or a second backend: the loop a step pings never runs.

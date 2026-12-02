@@ -16,7 +16,7 @@ import { firstResponse, lifecycle, resolution } from "./ticket/ticket";
 // here, and it throws at load if a state field in the schema has no machine,
 // if machines on one row don't take the same start events, if a link or a
 // create doesn't line up, or if a timer's deadline has no index. Every
-// machine's timers are deadlines in its states, delivered by one Batch Worker
+// machine's timers are deadlines in its states, delivered by the component's
 // loop: timerWork finds the rows due, timerRun delivers each.
 export const machines: Machines<typeof schema> = defineMachines(
   schema,
@@ -25,7 +25,7 @@ export const machines: Machines<typeof schema> = defineMachines(
     ...{ mutation, internalMutation, internalQuery },
     deliver: internal.machines.deliver,
     component: components.stateMachines,
-    timers: { worker: components.batchWorker, work: internal.machines.timerWork, run: internal.machines.timerRun },
+    timers: { work: internal.machines.timerWork, run: internal.machines.timerRun },
   },
 );
 

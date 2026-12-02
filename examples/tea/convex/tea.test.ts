@@ -4,8 +4,8 @@ import type { Id } from "./_generated/dataModel";
 import { COLLECT_WITHIN_MS, MAX_SUGARS, START_WITHIN_MS, STEEP_MS } from "./order";
 import { advance, historyOf, initConvexTest, leap, workerJobs } from "./test.setup";
 
-// The tea shop on convex-test: a real scheduler, the library's component,
-// and the Batch Worker loop that delivers the timers. Fake time, so two
+// The tea shop on convex-test: a real scheduler, and the library's component
+// with the Batch Worker loop that delivers the timers. Fake time, so two
 // minutes takes no time at all.
 
 beforeEach(() => vi.useFakeTimers());

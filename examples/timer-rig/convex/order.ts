@@ -152,8 +152,10 @@ export const order = defineMachine(
 
 export const RELAY_MS = 5_000;
 
-// A chain of relays: the armed one's timer sends HOP to the next by an
-// ignore link (each a sub-transaction a level deeper), which sends it on.
+// A chain of relays: the armed one's timer, or a caller's PUSH, sends HOP to
+// the next by an ignore link (each a sub-transaction a level deeper), which
+// sends it on. The last relay arms itself, so the deepest hop sets a deadline
+// and pings the loop from the bottom of the chain.
 export const relay = defineMachine(
   schema,
   {
@@ -161,7 +163,8 @@ export const relay = defineMachine(
     table: "relays",
     description: "A relay in a chain, for nesting a timer's links.",
     callers: { anyone: "Anyone can." },
-    events: { anyone: { ARM: {}, JOIN: {} }, relay: { HOP: {} } },
+    events: { anyone: { ARM: {}, JOIN: {}, PUSH: {} }, relay: { HOP: {} } },
+    guards: { last: "There's a relay after this one." },
     states: {
       start: {
         on: {
@@ -177,15 +180,23 @@ export const relay = defineMachine(
             effect: "fire",
             sends: [{ machine: "relay", event: "HOP", onRefused: "ignore" }],
           },
+          PUSH: {
+            to: "fired",
+            effect: "fire",
+            sends: [{ machine: "relay", event: "HOP", onRefused: "ignore" }],
+          },
         },
       },
       idle: {
         on: {
-          HOP: {
-            to: "hopped",
-            effect: "hop",
-            sends: [{ machine: "relay", event: "HOP", onRefused: "ignore" }],
-          },
+          HOP: [
+            { to: "armed", guard: "last", effect: "arm" },
+            {
+              to: "hopped",
+              effect: "hop",
+              sends: [{ machine: "relay", event: "HOP", onRefused: "ignore" }],
+            },
+          ],
         },
       },
       fired: {},
@@ -194,6 +205,7 @@ export const relay = defineMachine(
   },
   {
     callers: { anyone: () => true },
+    guards: { last: (_ctx, { row }) => !row.next },
     effects: {
       arm: async () => ({ kind: "armed" }),
       join: async () => ({ kind: "idle" }),

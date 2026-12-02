@@ -1,14 +1,13 @@
 import { internalMutationGeneric, internalQueryGeneric, makeFunctionReference, mutationGeneric, queryGeneric, type FunctionReference } from "convex/server";
 import { v, type GenericId, type ObjectType } from "convex/values";
 import { componentsGeneric } from "convex/server";
-import type { ComponentApi as BatchWorkerApi } from "@convex-dev/batch-worker/_generated/component.js";
 import type { ComponentApi } from "../../component/_generated/component.js";
 import { defineMachine, defineMachines, deliveryArgs, timerRunArgs, timerRunReturns, timerWorkArgs, timerWorkReturns } from "../machine.js";
 import { viewerArgs } from "../viewer.js";
 import schema from "./schema.fixture.js";
 
 // The app's components, as an app's generated api would have them.
-const components = componentsGeneric() as unknown as { stateMachines: ComponentApi; batchWorker: BatchWorkerApi };
+const components = componentsGeneric() as unknown as { stateMachines: ComponentApi };
 
 // Machines on the fixture tables, for the library's tests. Two dots in the
 // name, so none of this deploys.
@@ -408,7 +407,7 @@ export const tester = defineMachine(
   },
 );
 
-// The fixtures' catalog, and its builders, as an app's are made, with its timers delivered by one Batch Worker loop.
+// The fixtures' catalog, and its builders, as an app's are made, with its timers delivered by the component's one Batch Worker loop.
 type DeliveryRef = FunctionReference<"mutation", "internal", ObjectType<typeof deliveryArgs>>;
 const ref = (name: string) => makeFunctionReference(`fixtures/machines.fixture:${name}`) as never;
 export const machines = defineMachines(schema, [power, color, job, poll, room, guest, ping, kit, part, tester], {
@@ -417,7 +416,7 @@ export const machines = defineMachines(schema, [power, color, job, poll, room, g
   internalQuery: internalQueryGeneric,
   deliver: makeFunctionReference("fixtures/machines.fixture:deliver") as unknown as DeliveryRef,
   component: components.stateMachines,
-  timers: { worker: components.batchWorker, work: ref("timerWork"), run: ref("timerRun") },
+  timers: { work: ref("timerWork"), run: ref("timerRun") },
 });
 export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver });
 export const timerWork = machines.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: machines.timerWork });

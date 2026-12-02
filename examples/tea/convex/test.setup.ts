@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { register, registerTimers } from "@convex-dev/state-machines/test";
+import { register } from "@convex-dev/state-machines/test";
 import { convexTest } from "convex-test";
 import type { GenericDataModel, GenericQueryCtx } from "convex/server";
 import { components } from "./_generated/api";
@@ -8,13 +8,12 @@ export { advance, leap, workerJobs } from "@convex-dev/state-machines/test";
 import { historyOf as readHistory } from "@convex-dev/state-machines/test";
 
 // Two dots in the name, so the Convex bundler skips this file. Every test
-// gets the package's component and Batch Worker, which the timers run on, as
-// convex.config.ts installs them.
+// gets the package's component, with the Batch Worker the timers run on, as
+// convex.config.ts installs it.
 export const modules = import.meta.glob("./**/*.*s");
 export function initConvexTest() {
   const t = convexTest(schema, modules);
   register(t);
-  registerTimers(t);
   return t;
 }
 

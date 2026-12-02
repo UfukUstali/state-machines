@@ -18,9 +18,9 @@ export const machines: Machines<typeof schema> = defineMachines(schema, [project
   ...{ mutation, internalMutation, internalQuery },
   deliver: internal.machines.deliver,
   component: components.stateMachines,
-  // The watchdog's deadlines, delivered by one Batch Worker loop: timerWork
+  // The watchdog's deadlines, delivered by the component's loop: timerWork
   // finds the builds due, timerRun delivers each.
-  timers: { worker: components.batchWorker, work: internal.machines.timerWork, run: internal.machines.timerRun },
+  timers: { work: internal.machines.timerWork, run: internal.machines.timerRun },
 });
 
 // Each `ignore` link's event, which its sender runs with ctx.runMutation, so

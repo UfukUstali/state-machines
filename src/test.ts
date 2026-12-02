@@ -11,19 +11,13 @@ const modules = import.meta.glob("./component/**/*.ts");
 
 /**
  * Registers the component with a convex-test instance, under the name it has
- * in the app's convex.config.ts, and returns its API.
+ * in the app's convex.config.ts, and returns its API. Its Batch Worker, which
+ * the timers' loop runs on, comes with it, as `${name}/batchWorker`.
  */
 export function register<Schema extends SchemaDefinition<GenericSchema, boolean>>(t: TestConvex<Schema>, name: string = "stateMachines") {
   t.registerComponent(name, schema, modules);
+  batchWorker.register(t, `${name}/batchWorker`);
   return componentsGeneric()[name] as unknown as ComponentApi;
-}
-
-/**
- * Registers Batch Worker, which the catalog's timers run on, under the name
- * it has in the app's convex.config.ts. An app with timers registers both.
- */
-export function registerTimers<Schema extends SchemaDefinition<GenericSchema, boolean>>(t: TestConvex<Schema>, name: string = "batchWorker") {
-  batchWorker.register(t, name);
 }
 
 /** A row's history, oldest first, as the component keeps it. */
@@ -93,13 +87,14 @@ export async function oneRun(t: { finishInProgressScheduledFunctions(): Promise<
 
 type ScheduledReader = { db: { system: { query(table: "_scheduled_functions"): { collect(): Promise<{ name: string; state: { kind: string }; scheduledTime: number }[]> } } } };
 /**
- * The timers' loop's pending runs in Batch Worker (`loop:loop`, and its
- * `monitor:monitor`), with when each is due: empty while the loop is fully
- * asleep, with no deadline anywhere.
+ * The timers' loop's pending runs in the component's Batch Worker
+ * (`loop:loop`, and its `monitor:monitor`), with when each is due: empty
+ * while the loop is fully asleep, with no deadline anywhere. `name` is the
+ * component's, as `register` took it.
  */
-export async function workerJobs(t: object, name: string = "batchWorker") {
+export async function workerJobs(t: object, name: string = "stateMachines") {
   const app = t as { runInComponent<R>(path: string, fn: (ctx: ScheduledReader) => Promise<R>): Promise<R> };
-  const jobs = await app.runInComponent(name, async (ctx) => await ctx.db.system.query("_scheduled_functions").collect());
+  const jobs = await app.runInComponent(`${name}/batchWorker`, async (ctx) => await ctx.db.system.query("_scheduled_functions").collect());
   return jobs.filter((job) => job.state.kind === "pending").map((job) => ({ name: job.name, at: job.scheduledTime }));
 }
 

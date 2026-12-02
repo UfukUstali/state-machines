@@ -27,6 +27,9 @@ export const jugState = v.union(
   v.object({ kind: v.literal("cold") }),
 );
 
+// A relay in a chain, for timers under links: the next one is set at creation.
+export const relayState = v.union(v.object({ kind: v.literal("armed"), fireBy: v.number() }), v.object({ kind: v.literal("idle") }), v.object({ kind: v.literal("fired") }), v.object({ kind: v.literal("hopped") }));
+
 // Schema validation is off so a test can put rows in a state as they were before its timer
 // existed, with no deadline yet, as a deploy that adds one meets them. The library still checks
 // each state it reads and writes against the union.
@@ -39,6 +42,12 @@ export default defineSchema(
     grinders: defineTable({ name: v.string(), state: grinderState }).index("by_state_checkBy", ["state.kind", "state.checkBy"]),
     tills: defineTable({ name: v.string(), state: tillState }).index("by_state_countBy", ["state.kind", "state.countBy"]),
     jugs: defineTable({ name: v.string(), state: jugState }).index("by_state_doneBy", ["state.kind", "state.doneBy"]),
+    relays: defineTable({
+      name: v.string(),
+      // The chain's link, set at creation; the last relay has none.
+      next: v.optional(v.id("relays")),
+      state: relayState,
+    }).index("by_state_fireBy", ["state.kind", "state.fireBy"]),
     // The shop's code's own flaws, which a test breaks and then fixes, as a deploy would.
     bugs: defineTable({ name: v.string(), broken: v.boolean() }),
   },

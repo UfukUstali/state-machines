@@ -1,17 +1,16 @@
 import { componentsGeneric, internalMutationGeneric, internalQueryGeneric, makeFunctionReference, mutationGeneric } from "convex/server";
 import { v } from "convex/values";
-import type { ComponentApi as BatchWorkerApi } from "@convex-dev/batch-worker/_generated/component.js";
 import type { ComponentApi } from "../../component/_generated/component.js";
 import { defineMachine, defineMachines, deliveryArgs, timerRunArgs, timerRunReturns, timerWorkArgs, timerWorkReturns } from "../machine.js";
 import { order } from "./order.fixture.js";
 import schema from "./schema.fixture.js";
 
 // A coffee shop's machines (its order is in order.fixture.ts), whose timers
-// are deadlines in their states, delivered by one Batch Worker loop. Two dots
+// are deadlines in their states, delivered by the component's one Batch Worker loop. Two dots
 // in the name, so none of this deploys.
 
 // The app's components, as an app's generated api would have them.
-const components = componentsGeneric() as unknown as { stateMachines: ComponentApi; batchWorker: BatchWorkerApi };
+const components = componentsGeneric() as unknown as { stateMachines: ComponentApi };
 
 export const CHECK_EVERY_MS = 30_000;
 
@@ -100,15 +99,42 @@ export const jug = defineMachine(
   },
 );
 
+export const RELAY_MS = 5_000;
+
+// A chain of relays: the armed one's FIRE timer, or a caller's PUSH, sends HOP to the next by an ignore link, each a
+// sub-transaction a level deeper, which sends it on. The last relay arms itself, so the deepest hop sets a deadline.
+export const relay = defineMachine(
+  schema,
+  {
+    name: "relay",
+    table: "relays",
+    history: false,
+    callers: { anyone: "" },
+    events: { anyone: { ARM: {}, JOIN: {}, PUSH: {} }, relay: { HOP: {} } },
+    guards: { last: "There's a relay after this one." },
+    states: {
+      start: { on: { ARM: { to: "armed" }, JOIN: { to: "idle" } } },
+      armed: {
+        timers: { FIRE: { at: "fireBy", after: RELAY_MS } },
+        on: { FIRE: { to: "fired", sends: [{ machine: "relay", event: "HOP", onRefused: "ignore" }] }, PUSH: { to: "fired", sends: [{ machine: "relay", event: "HOP", onRefused: "ignore" }] } },
+      },
+      idle: { on: { HOP: [{ to: "armed", guard: "last" }, { to: "hopped", sends: [{ machine: "relay", event: "HOP", onRefused: "ignore" }] }] } },
+      fired: {},
+      hopped: {},
+    },
+  },
+  { callers: { anyone: () => true }, guards: { last: (_ctx, { row }) => !row.next }, links: { "relay.HOP": ({ row }) => (row.next ? [row.next] : []) } },
+);
+
 // The shop's catalog, as an app's is made, with its timers delivered from deadlines.
 const ref = (name: string) => makeFunctionReference(`coffee/machines.fixture:${name}`) as never;
-export const machines = defineMachines(schema, [order, grinder, till, jug], {
+export const machines = defineMachines(schema, [order, grinder, till, jug, relay], {
   mutation: mutationGeneric,
   internalMutation: internalMutationGeneric,
   internalQuery: internalQueryGeneric,
   deliver: ref("deliver"),
   component: components.stateMachines,
-  timers: { worker: components.batchWorker, work: ref("timerWork"), run: ref("timerRun") },
+  timers: { work: ref("timerWork"), run: ref("timerRun") },
 });
 export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver });
 export const timerWork = machines.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: machines.timerWork });

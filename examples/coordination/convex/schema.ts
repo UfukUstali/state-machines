@@ -10,7 +10,7 @@ import { postState, revisionState } from "./publishing/states";
 // `kind`, on its table's `state` field (each scenario's states.ts), or on
 // `<name>State` when a row holds two machines. A timer is a deadline field in
 // its state, found through an index on that state's kind and deadline, which
-// the Batch Worker loop reads (machines.ts). History is the stateMachines
+// the component's loop reads (machines.ts). History is the stateMachines
 // component's (convex.config.ts). Everything else is plain app data.
 export default defineSchema({
   // ------------------------------------------------------------ 1. Booking

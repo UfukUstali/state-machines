@@ -6,11 +6,16 @@
   effect writes, or `{ at: "startBy", after: ms }`, which the library sets on
   entering the state. Each needs an index on `["state.kind", "state.startBy"]`,
   and the catalog says which line to add when one is missing.
-- One loop on Batch Worker delivers them: the catalog's `timers: { worker,
-  work, run }`, with `timerWork` and `timerRun` exported beside `deliver`. A
-  timer fires at or after its deadline, never before, and once. With nothing
-  due the loop sleeps until the next deadline, and with no deadline anywhere
-  nothing is scheduled.
+- One loop delivers them, on a Batch Worker the `stateMachines` component
+  carries as its own child (`stateMachines/batchWorker`), so the component is
+  still the one thing an app installs. It calls the app's `timerWork` and
+  `timerRun`, exported beside `deliver` and passed as the catalog's
+  `timers: { work, run }`. A timer fires at or after its deadline, never
+  before, and once. With nothing due the loop sleeps until the next deadline,
+  and with no deadline anywhere nothing is scheduled.
+- The component takes an optional `TIMERS_LOG_LEVEL` env var, passed to the
+  loop's Batch Worker as its `LOG_LEVEL`:
+  `app.use(stateMachines, { env: { TIMERS_LOG_LEVEL: "DEBUG" } })`.
 - A timer whose step throws is recorded with its error and retried after 1
   minute, then 5, 25 and 125, then every 6 hours, without holding up other
   rows. 50 failing rows on one timer in one state pause it until
@@ -21,16 +26,16 @@
   `failedTimers` are gone. `failingTimers` and `retryTimers` take the
   operator's place, and a migration writes the deadline and calls
   `wakeTimers`.
-- The test entry point adds `registerTimers`, `leap`, `oneRun` and
-  `workerJobs`.
+- The test entry point's `register` also registers the component's Batch
+  Worker, and it adds `leap`, `oneRun` and `workerJobs`.
 - `examples/tea` is the walkthrough: a tea order with three timers.
 
 Upgrading an app with timers:
 
-1. Install the loop: `npm install @convex-dev/batch-worker`,
-   `app.use(batchWorker)` in `convex.config.ts`, the catalog's `timers`, and
-   the exports `timerWork`, `timerRun`, `failingTimers`, `retryTimers` and
-   `wakeTimers` (the README's step 3). Keep `deliver` registered under the
+1. Wire the loop: the catalog's `timers` and `component`, and the exports
+   `timerWork`, `timerRun`, `failingTimers`, `retryTimers` and `wakeTimers`
+   (the README's step 3). The `stateMachines` component in `convex.config.ts`
+   brings the loop's Batch Worker with it: nothing else to install. Keep `deliver` registered under the
    same name: jobs already scheduled call it.
 2. While still on the previous version, add each timer's deadline field to
    its state as optional, with its index, and backfill it. Use a raw

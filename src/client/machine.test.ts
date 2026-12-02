@@ -1051,7 +1051,7 @@ describe("the checks at definition and in the catalog", () => {
     expect(thrown(() => defineMachines(schema, [power, rival, ...rest], builders))).toContain("lamps.powerState belongs to power and rival: a state field has one machine.");
     // A machine that keeps history needs the component, and machines with timers the loop that delivers them.
     expect(thrown(() => defineMachines(schema, [power, ...rest], builders))).toContain("power keeps history, so install the stateMachines component and pass `component`");
-    expect(thrown(() => defineMachines(schema, [power, ...rest], builders))).toContain("job, poll, kit, tester have timers, which one Batch Worker loop delivers.");
+    expect(thrown(() => defineMachines(schema, [power, ...rest], builders))).toContain("job, poll, kit, tester have timers, which the stateMachines component's loop delivers by calling two of the app's functions.");
     // The fixtures' catalog has them all already.
     expect(thrown(() => defineMachines(schema, [power, ...rest], builders))).toContain("power is already in a catalog");
   });

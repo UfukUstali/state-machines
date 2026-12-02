@@ -1,8 +1,9 @@
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import { v } from "convex/values";
 import { paginator } from "convex-helpers/server/pagination";
+import { components } from "./_generated/api.js";
 import { mutation, query } from "./_generated/server.js";
-import schema, { entry, fact, failure } from "./schema.js";
+import schema, { entry, fact, failure, TIMER_WORKER } from "./schema.js";
 
 const PRUNE_BATCH = 500;
 // More than the loop lets fail on one timer before it stops scanning it, across a few timers.
@@ -112,5 +113,19 @@ export const retryTimers = mutation({
     const matching = rows.filter((row) => (state === undefined || row.state === state) && (event === undefined || row.event === event));
     for (const row of matching) await ctx.db.delete("failures", row._id);
     return matching.length;
+  },
+});
+
+/**
+ * Wakes the timers' loop, this component's Batch Worker, registering it the
+ * first time: the app's work query and worker mutation, as function handles
+ * the app makes. A ping while the loop runs only reads.
+ */
+export const pingTimers = mutation({
+  args: { work: v.string(), run: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { work, run }) => {
+    await ctx.runMutation(components.batchWorker.lib.ping, { name: TIMER_WORKER, workQuery: work, workerMutation: run });
+    return null;
   },
 });

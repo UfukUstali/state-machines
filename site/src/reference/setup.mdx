@@ -87,7 +87,7 @@ A timer comes in two forms, and they differ in who sets the field:
 
 ### 3. Wiring it up
 
-Every machine goes in one catalog, which checks them together when the app loads and makes the app's builders. With timers it takes `timers`: the Batch Worker component, and the app's two functions that run the loop.
+Every machine goes in one catalog, which checks them together when the app loads and makes the app's builders. With timers it takes `timers`: the app's two functions the component's loop calls, as only the app's own functions can read its tables.
 
 ```ts
 // convex/machines.ts
@@ -97,7 +97,7 @@ export const machines: Machines<typeof schema> = defineMachines(schema, [order],
   mutation, internalMutation, internalQuery, // Convex's raw builders, from ./_generated/server
   deliver: internal.machines.deliver,
   component: components.stateMachines,
-  timers: { worker: components.batchWorker, work: internal.machines.timerWork, run: internal.machines.timerRun },
+  timers: { work: internal.machines.timerWork, run: internal.machines.timerRun },
 });
 export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver }); // timers and `ignore` links
 export const timerWork = machines.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: machines.timerWork });

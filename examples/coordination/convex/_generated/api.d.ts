@@ -86,5 +86,4 @@ export declare const internal: FilterApi<
 
 export declare const components: {
   stateMachines: import("@convex-dev/state-machines/_generated/component.js").ComponentApi<"stateMachines">;
-  batchWorker: import("@convex-dev/batch-worker/_generated/component.js").ComponentApi<"batchWorker">;
 };

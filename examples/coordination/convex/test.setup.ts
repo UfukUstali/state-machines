@@ -2,20 +2,19 @@
 import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
 import { vi } from "vitest";
-import { register, registerTimers, workerJobs } from "@convex-dev/state-machines/test";
+import { register, workerJobs } from "@convex-dev/state-machines/test";
 import { components } from "./_generated/api";
 import { machines } from "./machines";
 import schema from "./schema";
 export { asInternal, throughInternal } from "@convex-dev/state-machines/test";
 
 // Multiple dots in the file name, so the Convex bundler skips this file.
-// Every test instance gets the package's component and Batch Worker, which
+// Every test instance gets the package's component, with the Batch Worker
 // the timers run on.
 export const modules = import.meta.glob("./**/*.*s");
-/** A test instance with the stateMachines component and Batch Worker registered, as convex.config.ts installs them. */
+/** A test instance with the stateMachines component registered, as convex.config.ts installs it. */
 export const withComponent = <T extends Parameters<typeof register>[0]>(t: T) => {
   register(t);
-  registerTimers(t);
   return t;
 };
 
@@ -25,7 +24,7 @@ export type Test = ReturnType<typeof initConvexTest>;
 // Moves fake time on by `ms`, jumping from one due job to the next so a
 // three-day wait doesn't take three days of 50 ms steps. Each job runs at its
 // own due time, so what it schedules is due from then. The timers' loop is a
-// job in Batch Worker, which sleeps until the next deadline, so each timer is
+// job in the component's Batch Worker, which sleeps until the next deadline, so each timer is
 // delivered exactly at its deadline.
 export async function advance(t: Test, ms: number) {
   const until = Date.now() + ms;

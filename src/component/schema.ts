@@ -45,6 +45,9 @@ export const failure = {
   retryAt: v.number(),
 };
 
+/** The name the timers' loop has in this component's Batch Worker. */
+export const TIMER_WORKER = "stateMachines:timers";
+
 // One row per fact, written when it happens, so _creationTime is their order.
 export default defineSchema({
   history: defineTable(fact).index("by_subject", ["machine", "subject"]),

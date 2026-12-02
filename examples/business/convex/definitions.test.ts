@@ -65,7 +65,7 @@ test("definitions refuse self re-entry, machine payloads, empty on or transition
     ).toThrow("finite and above 0");
 });
 
-// A catalog's builders, with its timers on one Batch Worker loop.
+// A catalog's builders, with its timers on the component's loop.
 const ref = (name: string) => makeFunctionReference(`timerProbe.fixture:${name}`) as never;
 const builders = {
   mutation: mutationGeneric,
@@ -73,7 +73,7 @@ const builders = {
   internalQuery: internalQueryGeneric,
   deliver: makeFunctionReference<"mutation">("timerProbe.fixture:fire") as unknown as FunctionReference<"mutation", "internal">,
   component: components.stateMachines,
-  timers: { worker: components.batchWorker, work: ref("timerWork"), run: ref("timerRun") },
+  timers: { work: ref("timerWork"), run: ref("timerRun") },
 };
 
 test("the catalog accepts rollback below an isolated timer receiver", () => {

@@ -73,6 +73,13 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         },
         Name
       >;
+      pingTimers: FunctionReference<
+        "mutation",
+        "internal",
+        { run: string; work: string },
+        null,
+        Name
+      >;
       prune: FunctionReference<
         "mutation",
         "internal",

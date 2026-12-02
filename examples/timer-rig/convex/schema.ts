@@ -2,9 +2,9 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 // The timer rig: a coffee shop for driving the deadline timers hard on a real
-// local backend (ports 3320/3321), not for learning from (examples/coffee is
+// local backend (ports 3320/3321), not for learning from (examples/tea is
 // that). Its timers are deadlines in their states, found through an index on
-// each, and delivered by one Batch Worker loop (machines.ts). Short durations
+// each, and delivered by the component's loop (machines.ts). Short durations
 // (order.ts), so a run takes minutes.
 
 export const orderState = v.union(

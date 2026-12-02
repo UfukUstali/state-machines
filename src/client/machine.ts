@@ -2,9 +2,9 @@
 //
 // A machine's states are a union in the app's schema, tagged with `kind`, on
 // a field named `state` (or `<name>State` when a row holds several). Its
-// timers are deadline fields in its states, which one Batch Worker loop
-// delivers (the catalog's `timers`). Its history, and the timers whose
-// delivery is failing, are kept by this package's component. The rules are data: who sends each
+// timers are deadline fields in its states, which one Batch Worker loop in
+// this package's component delivers (the catalog's `timers`). Its history,
+// and the timers whose delivery is failing, are kept there too. The rules are data: who sends each
 // event, what each state does with it, its timers, the links it sends. The
 // code behind them is the second argument. The runtime runs the manifest the
 // diagrams are drawn from, in the caller's own transaction:
@@ -25,14 +25,14 @@
 import type { Auth, DataModelFromSchemaDefinition, DocumentByName, FunctionReference, PaginationOptions, PaginationResult } from "convex/server";
 import type { GenericDataModel, GenericDatabaseReader, GenericDatabaseWriter, MutationBuilder, QueryBuilder } from "convex/server";
 import type { GenericMutationCtx, GenericQueryCtx, SchemaDefinition, TableNamesInDataModel, WithoutSystemFields } from "convex/server";
+import { createFunctionHandle } from "convex/server";
 import { compareValues, ConvexError, convexToJson, jsonToConvex, v, type GenericId, type Infer, type ObjectType } from "convex/values";
 import type { PropertyValidators, Validator, Value } from "convex/values";
-import { defineBatchWorkerValidators, ping } from "@convex-dev/batch-worker";
-import type { ComponentApi as BatchWorkerApi } from "@convex-dev/batch-worker/_generated/component.js";
+import { defineBatchWorkerValidators } from "@convex-dev/batch-worker";
 import { customMutation, customQuery } from "convex-helpers/server/customFunctions";
 import { validate, ValidationError } from "convex-helpers/validators";
 import type { ComponentApi } from "../component/_generated/component.js";
-import { entry } from "../component/schema.js";
+import { entry, TIMER_WORKER } from "../component/schema.js";
 import { makeViewer, type ViewerChecks } from "./viewer.js";
 
 // ------------------------------------------------------------- History
@@ -494,7 +494,8 @@ type AnyValidator = Validator<unknown, "required" | "optional", string> & { fiel
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any schema, as convex/server types it
 type AnySchema = SchemaDefinition<any, boolean>;
 type Item0 = Manifest["transitions"][number];
-// Below Convex's cap of 8 nested calls, even for a step entered through runMutation.
+// Convex nests calls 8 deep. The deepest here is the 7th: under the loop's delivery (loop, timerRun, deliver), the 4th
+// hop's deliver records its history. Nothing under the loop pings. A caller's 4th hop pings at the 6th.
 const MAX_LINK_DEPTH = 4;
 const LINK_BUDGET = 100;
 
@@ -609,7 +610,8 @@ export const deliveryArgs = {
   ...{ machine: v.string(), id: v.string(), event: v.string() },
   dueAt: v.optional(v.number()), // a timer's: the deadline it's delivered for
   state: v.optional(v.string()), // a timer's: the state it's due in
-  link: v.optional(v.object({ machine: v.string(), id: v.string(), depth: v.number(), budget: v.number() })), // a link's sender, and its step's limits
+  // A link's sender, and its step's limits. `loop`: the sender is under the loop's delivery, so this branch never pings.
+  link: v.optional(v.object({ machine: v.string(), id: v.string(), depth: v.number(), budget: v.number(), loop: v.optional(v.boolean()) })),
 };
 type DeliveryArgs = ObjectType<typeof deliveryArgs>;
 type Delivered = { status: "done" | "rejected" | "skipped"; reasons: string[]; budget: number };
@@ -618,13 +620,14 @@ type DeliveryRef = FunctionReference<"mutation", "internal", DeliveryArgs, Deliv
 // ------------------------------------------------------ Deadline timers
 
 // A timer is a deadline field in its state, and nothing else is kept: no job
-// per row, nothing to cancel. One Batch Worker loop finds the rows whose
-// deadline has passed, through an index on the app's table, and delivers
-// each its event in a sub-transaction of its own. A delivery that throws is recorded in the component and tried
-// again later, while the row stays overdue in its state.
+// per row, nothing to cancel. One Batch Worker loop, the component's own
+// child, finds the rows whose deadline has passed, through an index on the
+// app's table, and delivers each its event in a sub-transaction of its own. A
+// delivery that throws is recorded in the component and tried again later,
+// while the row stays overdue in its state.
 
-/** The Batch Worker the catalog's deadline timers run on. */
-export const TIMER_WORKER = "stateMachines:timers";
+/** The name the catalog's deadline loop has in the component's Batch Worker. */
+export { TIMER_WORKER };
 // The longest the loop sleeps in one go: a deadline further out, or a nonsense one, only wakes it to sleep again.
 const MAX_SLEEP_MS = 7 * 24 * 3_600_000;
 // Rows one loop run delivers: each is a sub-transaction of the run, which shares its limits.
@@ -647,9 +650,8 @@ export const timerRunArgs = timerValidators.vMutationArgs;
 export const timerRunReturns = timerValidators.vMutationReturns;
 type TimerWork = Infer<typeof timerWorkReturns>;
 type TimerBatch = Infer<typeof timerRunArgs>;
-/** The catalog's `timers`: the Batch Worker component, and the app's two functions that run the loop. */
+/** The catalog's `timers`: the app's two functions that run the loop, which read its tables. */
 type TimerRefs = {
-  worker: BatchWorkerApi; // components.batchWorker
   work: FunctionReference<"query", "internal", Infer<typeof timerWorkArgs>, TimerWork>; // internal.machines.timerWork
   run: FunctionReference<"mutation", "internal", TimerBatch, Infer<typeof timerRunReturns>>; // internal.machines.timerRun
 };
@@ -658,21 +660,28 @@ type ManifestState = Manifest["states"][number];
 const deadlines = (state: ManifestState | undefined, data: Loose) =>
   (state?.timers ?? []).flatMap(({ event, at }) => (at !== undefined && typeof data[at] === "number" ? [{ event, dueAt: data[at] as number }] : []));
 
-// Per transaction: whether it has pinged the worker (once is enough), or is the worker's own delivery,
-// whose loop looks for the next deadline itself.
+// Per transaction: whether it has pinged the worker (once is enough), or runs under the loop's delivery: the timer's
+// own, or an `ignore` link's below it, marked by `link.loop`. Nothing there pings: the loop looks again after every
+// timerRun, and its work query sees its own worker's committed writes, so it finds a deadline set anywhere under it.
 const pinged = new WeakSet<object>();
 const delivering = new WeakSet<object>();
-const pingWorker = (ctx: AnyCtx, refs: TimerRefs) => ping(ctx, refs.worker, { name: TIMER_WORKER, workQuery: refs.work, workerMutation: refs.run });
+// The app's two functions as handles, which the loop calls them by: made in the app's ctx, once per catalog in an isolate.
+const handles = new WeakMap<TimerRefs, { work: string; run: string }>();
+async function pingWorker(ctx: AnyCtx, component: ComponentApi, refs: TimerRefs) {
+  let made = handles.get(refs);
+  if (!made) handles.set(refs, (made = { work: await createFunctionHandle(refs.work), run: await createFunctionHandle(refs.run) }));
+  await ctx.runMutation(component.lib.pingTimers, made);
+}
 /**
  * After a step that set deadlines: a ping, as the loop may be asleep until a
  * later deadline, or fully asleep with none, and only learns of this one
  * from it. The first registers the worker. A ping while the loop runs only reads.
  */
-async function wake(ctx: AnyCtx, refs: TimerRefs | undefined, dues: number[]) {
+async function wake(ctx: AnyCtx, catalog: Catalog, dues: number[]) {
   const db = raw(ctx);
-  if (!refs || !dues.length || delivering.has(db) || pinged.has(db)) return;
+  if (!catalog.timers || !catalog.component || !dues.length || delivering.has(db) || pinged.has(db)) return;
   pinged.add(db);
-  await pingWorker(ctx, refs);
+  await pingWorker(ctx, catalog.component, catalog.timers);
 }
 // What a delivery threw, for the failure record, as one line a person reads: a ConvexError's message, or an Error's
 // without the "Uncaught Error: " a sub-transaction wraps it in (a TypeError keeps its name), or its stack.
@@ -941,7 +950,8 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
           if (result.status !== "done") fail("LINK_REFUSED", `${name}'s ${event.type} step sent ${send.event}, and the ${send.machine} refused it: ${result.reasons.join(" ")}`);
           continue;
         }
-        const args = { machine: send.machine, id: targetId, event: send.event, link: { machine: name, id, depth: link.depth, budget: step.run.budget } };
+        const loop = delivering.has(db) ? { loop: true } : {};
+        const args = { machine: send.machine, id: targetId, event: send.event, link: { machine: name, id, depth: link.depth, budget: step.run.budget, ...loop } };
         // A refusal below it comes back as LINK_REFUSED, with the budget its branch left.
         const result = await ctx.runMutation(catalogOf(runtime).deliver!, args).catch((error: unknown) => {
           if (!refused(error)) throw error;
@@ -1101,7 +1111,7 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
       const { next, created } = await effect(ctx, transition, args, step);
       // Staying put with nothing changed doesn't write the row, so nothing reading it re-runs.
       if (!same(next, stored)) await db.patch(id as GenericId<string>, { [field]: next } as never);
-      await wake(ctx, catalogOf(runtime).timers, setDeadlines(stored, next));
+      await wake(ctx, catalogOf(runtime), setDeadlines(stored, next));
       await record(ctx, { subject: id, kind: "step", event: event.type, from: state.kind, to: next.kind, by, reasons: [] });
       await deliver(ctx, id, state, next, transition, args.event, by, step);
       // Where the row is now: a link back to it may have moved it on.
@@ -1117,7 +1127,7 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
     begin: async (ctx: AnyCtx, fields: Loose, event: Event, by: By, transition: Item0) =>
       (await effect(ctx, transition, { id: undefined, row: snapshot(fields), state: undefined, event: snapshot(event), from: fromOf(by) }, null)).next,
     async born(ctx: AnyCtx, id: string, state: State, event: Event, by: By) {
-      await wake(ctx, catalogOf(runtime).timers, setDeadlines(null, state));
+      await wake(ctx, catalogOf(runtime), setDeadlines(null, state));
       await record(ctx, { subject: id, kind: "step", event: event.type, from: "start", to: state.kind, by, reasons: [] });
     },
   };
@@ -1188,12 +1198,12 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
  * it records: `components.stateMachines`. `notMachines` lists state fields
  * that aren't machines yet, as "table.field": the app writes them like any
  * other field, and nothing checks them, until a machine takes one and it
- * comes off the list. `timers` is the one Batch Worker loop that delivers
- * every machine's timers from the deadline fields in their states, which an
- * app with timers needs: the component (`components.batchWorker`) and the
- * app's two functions that run it, `internal.machines.timerWork` and
- * `internal.machines.timerRun`. Each timed state's table has an index on its
- * deadline. An app with no timers needs none of it.
+ * comes off the list. `timers` is what the component's one Batch Worker loop,
+ * which delivers every machine's timers from the deadline fields in their
+ * states, calls in the app: its two functions that read the app's tables,
+ * `internal.machines.timerWork` and `internal.machines.timerRun`. An app with
+ * timers also passes `component`, and each timed state's table has an index
+ * on its deadline. An app with no timers needs none of it.
  */
 export function defineMachines<Schema extends AnySchema, const Free extends StatePaths<DataModelFromSchemaDefinition<Schema>> = never>(
   schema: Schema,
@@ -1250,9 +1260,8 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
   const timedRuns = runs.filter((run) => run.manifest.states.some((state) => state.timers.length));
   if (timedRuns.length && !options.timers)
     problems.push(
-      `${timedRuns.map((run) => run.name).join(", ")} ${timedRuns.length > 1 ? "have" : "has"} timers, which one Batch Worker loop delivers. ` +
-        `Install it (npm install @convex-dev/batch-worker, and in convex/convex.config.ts \`app.use(batchWorker)\` from "@convex-dev/batch-worker/convex.config.js"), ` +
-        `pass the catalog \`timers: { worker: components.batchWorker, work: internal.machines.timerWork, run: internal.machines.timerRun }\`, and add to convex/machines.ts:\n` +
+      `${timedRuns.map((run) => run.name).join(", ")} ${timedRuns.length > 1 ? "have" : "has"} timers, which the stateMachines component's loop delivers by calling two of the app's functions. ` +
+        `Pass the catalog \`timers: { work: internal.machines.timerWork, run: internal.machines.timerRun }\`, and add to convex/machines.ts:\n` +
         `  export const timerWork = machines.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: machines.timerWork });\n` +
         `  export const timerRun = machines.internalMutation({ args: timerRunArgs, returns: timerRunReturns, handler: machines.timerRun });`,
     );
@@ -1339,6 +1348,7 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
       internalOnly(ctx, "machines.deliver");
       const [run, c, link] = [machineOf(args.machine), ctx as unknown as AnyCtx, args.link];
       const db = raw(c);
+      if (link?.loop) delivering.add(db);
       if (!link)
         return await exclusive(c, async (shared) => (args.dueAt === undefined ? { status: "skipped", reasons: [], budget: shared.budget } : await fire(c, run, { ...args, dueAt: args.dueAt }, shared)));
       return await exclusive(
@@ -1490,7 +1500,7 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
       internalOnly(ctx, "machines.retryTimers");
       if (!catalog.component || !catalog.timers) return 0;
       const retried = await (ctx as unknown as AnyCtx).runMutation(catalog.component.lib.retryTimers, args);
-      await pingWorker(ctx as unknown as AnyCtx, catalog.timers);
+      await pingWorker(ctx as unknown as AnyCtx, catalog.component, catalog.timers);
       return retried;
     },
     /**
@@ -1503,7 +1513,7 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
      */
     async wakeTimers(ctx: Omit<GenericMutationCtx<DM>, "db"> & { db: object } & InternalCtx) {
       internalOnly(ctx, "machines.wakeTimers");
-      if (catalog.timers) await pingWorker(ctx as unknown as AnyCtx, catalog.timers);
+      if (catalog.timers && catalog.component) await pingWorker(ctx as unknown as AnyCtx, catalog.component, catalog.timers);
       return null;
     },
     /** For an operator or a cron: deletes up to 500 history rows written before `before` (ms), oldest first. Run it until `more` is false. */

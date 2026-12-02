@@ -17,9 +17,9 @@ export const machines: Machines<typeof schema> = defineMachines(schema, [order],
   internalQuery,
   deliver: internal.machines.deliver,
   component: components.stateMachines,
-  // The timers: one Batch Worker loop. timerWork finds the orders whose
-  // deadline has passed, and timerRun delivers each its event.
-  timers: { worker: components.batchWorker, work: internal.machines.timerWork, run: internal.machines.timerRun },
+  // The timers: the component's loop calls these two. timerWork finds the
+  // orders whose deadline has passed, and timerRun delivers each its event.
+  timers: { work: internal.machines.timerWork, run: internal.machines.timerRun },
 });
 
 export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver });
