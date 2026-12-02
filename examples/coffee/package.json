@@ -8,8 +8,11 @@
     "convex": "1.46.0"
   },
   "scripts": {
-    "dev": "CONVEX_AGENT_MODE=anonymous convex dev --local-cloud-port 3320 --local-site-port 3321",
-    "codegen": "CONVEX_AGENT_MODE=anonymous convex dev --once --local-cloud-port 3320 --local-site-port 3321",
-    "typecheck": "tsc --noEmit -p convex"
+    "dev": "CONVEX_AGENT_MODE=anonymous convex dev --local-cloud-port 3330 --local-site-port 3331",
+    "codegen": "CONVEX_AGENT_MODE=anonymous convex dev --once --local-cloud-port 3330 --local-site-port 3331",
+    "typecheck": "tsc --noEmit -p convex && tsc --noEmit -p .",
+    "test": "vitest run",
+    "diagrams": "tsx scripts/diagrams.ts",
+    "diagrams:check": "tsx scripts/diagrams.ts --check"
   }
 }

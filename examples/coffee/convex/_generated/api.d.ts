@@ -8,10 +8,15 @@
  * @module
  */
 
-import type * as drive from "../drive.js";
+import type * as crons from "../crons.js";
+import type * as demo from "../demo.js";
 import type * as functions from "../functions.js";
 import type * as machines from "../machines.js";
 import type * as order from "../order.js";
+import type * as orders from "../orders.js";
+import type * as seed from "../seed.js";
+import type * as states from "../states.js";
+import type * as viewer from "../viewer.js";
 
 import type {
   ApiFromModules,
@@ -20,10 +25,15 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
-  drive: typeof drive;
+  crons: typeof crons;
+  demo: typeof demo;
   functions: typeof functions;
   machines: typeof machines;
   order: typeof order;
+  orders: typeof orders;
+  seed: typeof seed;
+  states: typeof states;
+  viewer: typeof viewer;
 }>;
 
 /**

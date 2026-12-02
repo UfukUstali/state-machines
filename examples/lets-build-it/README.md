@@ -1,6 +1,6 @@
 # Let's Build It
 
-The app the root README walks through: kids build games by prompting an AI. A **project** goes from no app, to building, to ready, and through editing when the kid changes it. Each build is a **version**, with a 20-second watchdog, fallback models, and a refund if it fails. It installs `@convex-dev/state-machines` the way any app would.
+A bigger example, on two linked machines: kids build games by prompting an AI. A **project** goes from no app, to building, to ready, and through editing when the kid changes it. Each build is a **version**, with a 20-second watchdog, fallback models, and a refund if it fails. It installs `@convex-dev/state-machines` the way any app would.
 
 ## Running it
 

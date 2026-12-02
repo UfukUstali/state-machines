@@ -1,0 +1,16 @@
+{
+  // For scripts/. convex/ has its own tsconfig.
+  "compilerOptions": {
+    "strict": true,
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "dom"],
+    "skipLibCheck": true,
+    "noEmit": true,
+    "isolatedModules": true,
+    "allowJs": true,
+    "types": ["node"]
+  },
+  "include": ["scripts/**/*"]
+}

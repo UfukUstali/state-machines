@@ -1,5 +1,5 @@
 {
-  // For scripts/. convex/ has its own tsconfig.
+  // For scripts/ and vitest.config.ts. convex/ has its own tsconfig.
   "compilerOptions": {
     "strict": true,
     "target": "ESNext",
@@ -9,8 +9,7 @@
     "skipLibCheck": true,
     "noEmit": true,
     "isolatedModules": true,
-    "allowJs": true,
     "types": ["node"]
   },
-  "include": ["scripts/**/*"]
+  "include": ["scripts/**/*", "vitest.config.ts"]
 }
