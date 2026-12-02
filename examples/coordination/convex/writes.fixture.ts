@@ -61,12 +61,17 @@ export const caughtLeave = mutation({
 
 // Cast past the operator types to check the runtime boundary too.
 import { machines } from "./machines";
+const operators = ["deliver", "timerWork", "timerRun", "failingTimers", "retryTimers", "wakeTimers", "prune"] as const;
 export const publicOperator = mutation({
-  args: { operation: v.union(v.literal("deliver"), v.literal("rearm"), v.literal("failedTimers"), v.literal("prune")) },
+  args: { operation: v.union(...operators.map((operation) => v.literal(operation))) },
   handler: async (ctx, { operation }) => {
-    if (operation === "prune") return await machines.pruneHistory(ctx as never, { before: 0 });
-    if (operation === "failedTimers") return await machines.failedTimers(ctx as never, {});
-    const args = { machine: "booking", id: "unused", event: "HOLD_LAPSED" };
-    return operation === "deliver" ? await machines.deliver(ctx as never, args) : await machines.rearmTimer(ctx as never, args);
+    const as = ctx as never;
+    if (operation === "prune") return await machines.pruneHistory(as, { before: 0 });
+    if (operation === "timerWork") return await machines.timerWork(as, {} as never);
+    if (operation === "timerRun") return await machines.timerRun(as, { items: [], stale: [] } as never);
+    if (operation === "failingTimers") return await machines.failingTimers(as);
+    if (operation === "retryTimers") return await machines.retryTimers(as, { machine: "booking" });
+    if (operation === "wakeTimers") return await machines.wakeTimers(as);
+    return await machines.deliver(as, { machine: "booking", id: "unused", event: "HOLD_LAPSED", dueAt: 0 });
   },
 });

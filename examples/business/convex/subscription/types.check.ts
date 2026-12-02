@@ -12,7 +12,7 @@ type Effects = Code<typeof subscription>["effects"];
 
 export async function writes() {
   // @ts-expect-error a state belongs to its machine
-  await ctx.db.patch("subscriptions", row._id, { state: { kind: "trialing" } });
+  await ctx.db.patch("subscriptions", row._id, { state: { kind: "trialing", trialEndsAt: 1 } });
   // A plain field isn't protected: this skips proration.
   await ctx.db.patch("subscriptions", row._id, { plan: "pro" });
   // A future timestamp makes newer refuse every webhook until then.

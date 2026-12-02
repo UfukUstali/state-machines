@@ -33,7 +33,7 @@ export const job = defineMachine(
     table: "jobs",
     description: "A user's AI generation job, run by outside workers: queued, claimed by a worker, retried with a growing wait if it fails or goes quiet, and given up after four runs.",
     // No job-history reader, and a row per heartbeat: record nothing. A
-    // refused timer goes to the logs instead.
+    // refused event goes to the logs instead.
     history: false,
     callers: { owner: "Only the job's owner can do that." },
     events: {

@@ -3,7 +3,7 @@ import { makeFunctionReference } from "convex/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { advance, codeOf, historyOf, initConvexTest, jobOf, timersOf } from "../test.setup";
+import { advance, codeOf, historyOf, initConvexTest, timersOf } from "../test.setup";
 import { booking, HOLD_MS, OFFER_MS } from "./booking";
 
 // Scenario 1: holds, payment, the waitlist and its offers, on convex-test's
@@ -53,14 +53,14 @@ describe("a booking", () => {
   test("is held, paid for, checked in and completed, and history says who sent each step", async () => {
     const b = await setup(2);
     const mia = await b.request("Mia");
-    // Born held by its start's guards, in one call. No timer on the row.
-    expect(await b.state(mia)).toEqual({ kind: "held" });
+    // Born held by its start's guards, in one call, with the hold's deadline.
+    expect(await b.state(mia)).toEqual({ kind: "held", holdUntil: Date.now() + HOLD_MS });
 
     await advance(b.t, HOLD_MS - 60_000);
     expect((await b.pay(mia)).status).toBe("done");
     expect(await b.state(mia)).toEqual({ kind: "confirmed", paymentId: "pay_1", paid: 40 });
 
-    // Paying left `held`, which cancelled its timer.
+    // Paying left `held`, and its deadline with it.
     await advance(b.t, 2 * 60_000);
     expect((await b.state(mia)).kind).toBe("confirmed");
 
@@ -175,7 +175,7 @@ describe("capacity and the waitlist", () => {
       to: "cancelled",
     });
     expect(await b.state(mia)).toEqual({ kind: "cancelled", refunded: 40, cancelledAt: Date.now() });
-    expect(await b.state(ann)).toEqual({ kind: "offered", offeredAt: Date.now() });
+    expect(await b.state(ann)).toEqual({ kind: "offered", offeredAt: Date.now(), offerUntil: Date.now() + OFFER_MS });
     expect((await b.state(bo)).kind).toBe("waitlisted");
     const steps = await b.t.withIdentity({ subject: "Ann" }).query(api.booking.functions.nextSteps, { bookingId: ann });
     expect(steps!.timers).toEqual([{ event: "OFFER_LAPSED", dueAt: Date.now() + OFFER_MS }]);
@@ -258,7 +258,7 @@ describe("capacity and the waitlist", () => {
     expect(await b.kinds(mia, ann)).toEqual(["cancelled", "offered"]);
   });
 
-  test("an OFFER bug fails a hold timer until an operator rearms it", async () => {
+  test("an OFFER bug fails a hold timer, recorded for the operator, who retries it once it's fixed", async () => {
     const b = await setup(1);
     const mia = await b.request("Mia");
     const ann = await b.request("Ann");
@@ -271,13 +271,14 @@ describe("capacity and the waitlist", () => {
     expect(await b.kinds(mia, ann)).toEqual(["held", "waitlisted"]);
     expect((await b.t.run((ctx) => ctx.db.get("slots", b.slotId)))!.price).toBe(40);
     expect(await historyOf(b.t, "booking", mia)).toEqual(history);
-    expect(await b.t.query(internal.machines.failedTimers, {})).toEqual([
-      { machine: "booking", id: mia, event: "HOLD_LAPSED", dueAt: expect.any(Number) },
+    expect(await b.t.query(internal.machines.failingTimers, {})).toEqual([
+      expect.objectContaining({ machine: "booking", subject: mia, state: "held", event: "HOLD_LAPSED", error: "Offer implementation broke.", attempts: 1 }),
     ]);
-    await b.t.mutation(internal.machines.rearmTimer, { machine: "booking", id: mia, event: "HOLD_LAPSED" });
-    await advance(b.t, 1);
+    // Fixed (the mock was once): a retry delivers it now, not after the backoff.
+    expect(await b.t.mutation(internal.machines.retryTimers, { machine: "booking" })).toBe(1);
+    await advance(b.t, 100);
     expect(await b.kinds(mia, ann)).toEqual(["expired", "offered"]);
-    expect(await b.t.query(internal.machines.failedTimers, {})).toEqual([]);
+    expect(await b.t.query(internal.machines.failingTimers, {})).toEqual([]);
   });
 
   test("a slot whose capacity was lowered: the hold still lapses, and the offer it can't make is on the record", async () => {
@@ -292,11 +293,12 @@ describe("capacity and the waitlist", () => {
     // Mia's hold lapses. The place it frees isn't free at the new capacity,
     // so Bo's placeFree refuses OFFER. That's a real outcome, not a bug: with
     // a rollback `onRefused`, the timer's step would throw LINK_REFUSED and
-    // roll back, the hold would stay `held` with a failed job, and rearming
-    // it would refuse again. The library refuses that timer policy at definition.
+    // roll back, and the hold would stay `held`, failing on every retry. The
+    // library refuses that timer policy at definition.
     await advance(b.t, HOLD_MS);
     expect(await b.kinds(mia, ann, bo)).toEqual(["expired", "confirmed", "waitlisted"]);
-    expect(await jobOf(b.t, "booking", mia, "HOLD_LAPSED")).toBe("none");
+    expect(await timersOf(b.t, "booking", mia)).toEqual([]);
+    expect(await b.t.query(internal.machines.failingTimers, {})).toEqual([]);
     expect((await historyOf(b.t, "booking", mia))[0]).toMatchObject({
       event: "HOLD_LAPSED",
       by: "timer",

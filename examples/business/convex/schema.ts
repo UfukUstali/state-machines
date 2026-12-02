@@ -1,6 +1,5 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { machineTimers } from "@convex-dev/state-machines";
 import { approvalState, reviewState } from "./approval/states";
 import { jobState } from "./job/states";
 import { fulfillmentState, orderLine, paymentState } from "./order/states";
@@ -9,9 +8,9 @@ import { firstResponseState, lifecycleState, resolutionState } from "./ticket/st
 
 // Five scenarios in one app. Each machine's states are a union from its
 // scenario's states.ts, on `state`, or on `<name>State` when a row holds
-// several machines. A machine with timers keeps them beside its state, in
-// `stateTimers` or `<name>StateTimers`, and the machines' history is in the
-// machineHistory component (convex.config.ts). Everything else here is app data.
+// several machines. A timer's deadline is a field of its state, with an index
+// the timers' loop finds the rows due by, and the machines' history is in the
+// stateMachines component (convex.config.ts). Everything else here is app data.
 export default defineSchema({
   // ------------------------------------------------ 1. E-commerce order
   products: defineTable({
@@ -26,11 +25,13 @@ export default defineSchema({
     lines: v.array(orderLine),
     total: v.number(),
     paymentState,
-    paymentStateTimers: machineTimers,
     fulfillmentState,
   })
     .index("by_customer", ["customerId"])
-    .index("by_fulfillment", ["fulfillmentState.kind"]),
+    .index("by_fulfillment", ["fulfillmentState.kind"])
+    // The payment's deadlines, for the timers' loop.
+    .index("by_paymentState_payBy", ["paymentState.kind", "paymentState.payBy"])
+    .index("by_paymentState_windowClosesAt", ["paymentState.kind", "paymentState.windowClosesAt"]),
 
   // ------------------------------------------------ 2. SaaS subscription
   subscriptions: defineTable({
@@ -39,13 +40,16 @@ export default defineSchema({
     // move it. The write guard doesn't cover a plain field (writeGuard.test.ts).
     plan,
     state: subscriptionState,
-    stateTimers: machineTimers,
     // When the newest provider event applied so far happened. Webhooks can
     // arrive out of order; an older one is refused by a guard.
     providerEventAt: v.number(),
   })
     .index("by_account", ["accountId"])
-    .index("by_state", ["state.kind"]),
+    // The trial's end, the dunning retries, the grace period and the pause.
+    .index("by_state_trialEndsAt", ["state.kind", "state.trialEndsAt"])
+    .index("by_state_nextRetryAt", ["state.kind", "state.nextRetryAt"])
+    .index("by_state_endsAt", ["state.kind", "state.endsAt"])
+    .index("by_state_resumeAt", ["state.kind", "state.resumeAt"]),
   // Proration and other one-off charges, for the next invoice.
   billingAdjustments: defineTable({
     subscriptionId: v.id("subscriptions"),
@@ -73,11 +77,12 @@ export default defineSchema({
     // effect, and what the `approver` role checks.
     approverId: v.string(),
     state: approvalState,
-    stateTimers: machineTimers,
   })
     .index("by_document_round", ["documentId", "round"])
     // "What's waiting for me".
-    .index("by_approver", ["approverId", "state.kind"]),
+    .index("by_approver", ["approverId", "state.kind"])
+    // The escalation's deadline.
+    .index("by_state_overdueAt", ["state.kind", "state.overdueAt"]),
   notifications: defineTable({ to: v.string(), text: v.string() }).index("by_to", ["to"]),
 
   // ------------------------------------------------ 4. Support ticket
@@ -86,21 +91,25 @@ export default defineSchema({
     subject: v.string(),
     priority: v.union(v.literal("normal"), v.literal("urgent")),
     lifecycleState,
-    lifecycleStateTimers: machineTimers,
     firstResponseState,
-    firstResponseStateTimers: machineTimers,
     resolutionState,
-    resolutionStateTimers: machineTimers,
-  }).index("by_lifecycle", ["lifecycleState.kind"]),
+  })
+    // Each machine's deadline: the auto-close and the two SLA clocks.
+    .index("by_lifecycleState_closesAt", ["lifecycleState.kind", "lifecycleState.closesAt"])
+    .index("by_firstResponseState_dueAt", ["firstResponseState.kind", "firstResponseState.dueAt"])
+    .index("by_resolutionState_dueAt", ["resolutionState.kind", "resolutionState.dueAt"]),
 
   // ------------------------------------------------ 5. AI generation jobs
   jobs: defineTable({
     userId: v.string(),
     prompt: v.string(),
     state: jobState,
-    stateTimers: machineTimers,
   })
     // A user's running jobs, for the concurrency guard; queued ones, oldest first.
     .index("by_user_state", ["userId", "state.kind"])
-    .index("by_state", ["state.kind"]),
+    // eslint-disable-next-line @convex-dev/no-duplicate-indexes -- the queue, oldest first, by _creationTime.
+    .index("by_state", ["state.kind"])
+    // The heartbeat's deadline and the backoff's.
+    .index("by_state_deadline", ["state.kind", "state.deadline"])
+    .index("by_state_retryAt", ["state.kind", "state.retryAt"]),
 });

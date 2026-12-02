@@ -8,10 +8,12 @@ import { internal } from "./_generated/api";
 
 declare const ctx: MutationCtx;
 export async function publicOperators() {
-  // @ts-expect-error failedTimers requires the internal brand
-  await machines.failedTimers(ctx, {});
-  // @ts-expect-error rearmTimer requires the internal brand
-  await machines.rearmTimer(ctx, { machine: "payment", id: "id", event: "NEVER_PAID" });
+  // @ts-expect-error failingTimers requires the internal brand
+  await machines.failingTimers(ctx);
+  // @ts-expect-error retryTimers requires the internal brand
+  await machines.retryTimers(ctx, { machine: "payment" });
+  // @ts-expect-error wakeTimers requires the internal brand
+  await machines.wakeTimers(ctx);
   // @ts-expect-error pruneHistory requires the internal brand
   await machines.pruneHistory(ctx, { before: 0 });
   // @ts-expect-error delivery requires the internal brand
@@ -30,6 +32,7 @@ const missingPolicy = {
   states: {
     start: { on: { CREATE: { to: "done" } } },
     running: { on: { GO: { sends: [{ machine: "other", event: "HOP" }] } } },
+    stuck: {},
     done: {},
   },
 } as const;

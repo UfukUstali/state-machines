@@ -1,7 +1,7 @@
 import { defineSchema, defineTable, internalMutationGeneric, internalQueryGeneric, makeFunctionReference, mutationGeneric, type FunctionReference } from "convex/server";
 import { v } from "convex/values";
 import { expect, test } from "vitest";
-import { defineMachine, defineMachines, machineTimers } from "@convex-dev/state-machines";
+import { defineMachine, defineMachines } from "@convex-dev/state-machines";
 import { components } from "./_generated/api";
 import { probeSchema } from "./timerProbe.fixture";
 
@@ -19,6 +19,7 @@ test("definition checks require refusal policies and prohibit links or creates a
     states: {
       start: { on: { CREATE: { to: "running", effect: "start" } } },
       running: { on: { SEND: { sends: [{ machine: "other", event: "PING" }] } } },
+      stuck: {},
       done: {},
     },
   };
@@ -45,6 +46,7 @@ test("definitions refuse self re-entry, machine payloads, empty on or transition
     states: {
       start: { on: { CREATE: { to: "running", effect: "start" } } },
       running: { on: { KEEP: {} } },
+      stuck: {},
       done: {},
     },
   };
@@ -59,13 +61,28 @@ test("definitions refuse self re-entry, machine payloads, empty on or transition
   expect(() => unchecked(probeSchema, { ...rules, states: { ...rules.states, running: { on: { KEEP: [] } } } }, code)).toThrow("empty");
   for (const after of [0, -1, Infinity, NaN])
     expect(() =>
-      unchecked(probeSchema, { ...rules, states: { ...rules.states, running: { timers: { TICK: { after } }, on: { KEEP: {}, TICK: {} } } } }, code),
+      unchecked(probeSchema, { ...rules, states: { ...rules.states, running: { timers: { TICK: { at: "tickAt", after } }, on: { KEEP: {}, TICK: {} } } } }, code),
     ).toThrow("finite and above 0");
 });
 
+// A catalog's builders, with its timers on one Batch Worker loop.
+const ref = (name: string) => makeFunctionReference(`timerProbe.fixture:${name}`) as never;
+const builders = {
+  mutation: mutationGeneric,
+  internalMutation: internalMutationGeneric,
+  internalQuery: internalQueryGeneric,
+  deliver: makeFunctionReference<"mutation">("timerProbe.fixture:fire") as unknown as FunctionReference<"mutation", "internal">,
+  component: components.stateMachines,
+  timers: { worker: components.batchWorker, work: ref("timerWork"), run: ref("timerRun") },
+};
+
 test("the catalog accepts rollback below an isolated timer receiver", () => {
   const state = v.union(v.object({ kind: v.literal("running") }), v.object({ kind: v.literal("done") }));
-  const schema = defineSchema({ sources: defineTable({ state, stateTimers: machineTimers }), receivers: defineTable({ state }) });
+  const sourceState = v.union(v.object({ kind: v.literal("running"), tickAt: v.number() }), v.object({ kind: v.literal("done") }));
+  const schema = defineSchema({
+    sources: defineTable({ state: sourceState }).index("by_state_tickAt", ["state.kind", "state.tickAt"]),
+    receivers: defineTable({ state }),
+  });
   const source = defineMachine(
     schema,
     {
@@ -75,7 +92,7 @@ test("the catalog accepts rollback below an isolated timer receiver", () => {
       states: {
         start: { on: { CREATE: { to: "running" } } },
         running: {
-          timers: { TICK: { after: 1_000 } },
+          timers: { TICK: { at: "tickAt", after: 1_000 } },
           on: {
             TICK: { sends: [{ machine: "receiver", event: "HOP", onRefused: "ignore" }] },
             BACK: {},
@@ -100,7 +117,30 @@ test("the catalog accepts rollback below an isolated timer receiver", () => {
     },
     { links: { "source.BACK": () => [] } },
   );
-  const deliver = makeFunctionReference<"mutation">("timerProbe.fixture:fire") as unknown as FunctionReference<"mutation", "internal">;
-  const builders = { mutation: mutationGeneric, internalMutation: internalMutationGeneric, internalQuery: internalQueryGeneric, deliver, component: components.stateMachines };
   expect(() => defineMachines(schema, [source, receiver], builders)).not.toThrow();
+});
+
+test("the catalog refuses a timer that could be refused, one with only `after`, and a deadline with no index", () => {
+  const rules = (timer: object, on: object) => ({
+    name: "probe",
+    table: "counters",
+    events: { server: { CREATE: {} } },
+    guards: { never: "Deliberately refused." },
+    states: {
+      start: { on: { CREATE: { to: "running", effect: "start" } } },
+      running: { timers: { TICK: timer }, on: { TICK: on } },
+      stuck: {},
+      done: {},
+    },
+  });
+  const code = { guards: { never: () => false }, effects: { start: async () => ({ kind: "running", ticks: 0 }) } };
+  const load = (timer: object, on: object, schema: unknown = probeSchema) =>
+    defineMachines(schema as typeof probeSchema, [unchecked(schema, rules(timer, on), code) as never], builders);
+  expect(() => load({ at: "tickAt", after: 1_000 }, {})).not.toThrow();
+  // A refused timer would stay due forever: its event must always have somewhere to go.
+  expect(() => load({ at: "tickAt", after: 1_000 }, { guard: "never" })).toThrow("end its choices with one that has no guard");
+  expect(() => load({ at: "tickAt", after: 1_000 }, [{ guard: "never" }, {}])).not.toThrow();
+  expect(() => load({ after: 1_000 }, {})).toThrow("with only `after`");
+  const unindexed = defineSchema({ counters: defineTable({ state: probeSchema.tables.counters.validator.fields.state }) });
+  expect(() => load({ at: "tickAt", after: 1_000 }, {}, unindexed)).toThrow('.index("by_state_tickAt", ["state.kind", "state.tickAt"])');
 });

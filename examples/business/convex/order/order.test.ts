@@ -2,7 +2,7 @@ import { codeOf } from "../test.code";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { advance, created, errorOf, historyOf, initConvexTest, internalRun, timersOf } from "../test.setup";
+import { advance, created, errorOf, historyOf, initConvexTest, internalRun, timersOf, workerJobs } from "../test.setup";
 import { fulfillment } from "./fulfillment";
 import { payment, WINDOW_MS } from "./payment";
 
@@ -50,10 +50,12 @@ describe("the order's two machines", () => {
       paymentState: { kind: "awaiting" },
       fulfillmentState: { kind: "unfulfilled" },
     });
-    expect(await timersOf(t.t, "payment", id)).toMatchObject([{ event: "NEVER_PAID", dueAt: Date.now() + WINDOW_MS }]);
+    // The unpaid timer's deadline is part of the awaiting state: the library set it on entering.
+    expect((await t.order(id)).paymentState).toEqual({ kind: "awaiting", payBy: Date.now() + WINDOW_MS });
+    expect(await timersOf(t.t, "payment", id)).toEqual([{ event: "NEVER_PAID", dueAt: Date.now() + WINDOW_MS }]);
 
     await t.authorise(id);
-    expect((await t.order(id)).paymentState).toEqual({ kind: "authorised", authorisationId: "auth_1" });
+    expect((await t.order(id)).paymentState).toEqual({ kind: "authorised", authorisationId: "auth_1", windowClosesAt: Date.now() + WINDOW_MS });
     // Packing waits for the window: the guard reads the payment's field.
     expect(await t.fulfill(id, { type: "PACK" })).toMatchObject({
       status: "rejected",
@@ -281,8 +283,9 @@ describe("birth is one transaction", () => {
     });
     expect(await t.stock(t.mug)).toBe(5);
     expect(await t.t.run((ctx) => ctx.db.query("orders").collect())).toEqual([]);
-    // No timer was armed, and nothing was recorded: pruning all history finds no row.
+    // Nothing was scheduled, the timers' loop wasn't woken, and nothing was recorded: pruning all history finds no row.
     expect(await t.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).toEqual([]);
+    expect(await workerJobs(t.t)).toEqual([]);
     expect(await t.t.mutation(internal.machines.pruneHistory, { before: Date.now() + 1_000 })).toEqual({ deleted: 0, more: false });
   });
 

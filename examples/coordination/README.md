@@ -1,6 +1,6 @@
 # Coordination
 
-A Convex app with five state machines built on `@convex-dev/state-machines`, installed as any app would. Each scenario coordinates more than one row: a waitlist that offers freed places, a match and its players, a post and its revisions, a user whose suspension remembers where it was, and deliveries passed between drivers. They share one schema and one catalog, and the tests run them on convex-test's fake clock and real scheduler.
+A Convex app with five state machines built on `@convex-dev/state-machines`, installed as any app would. Each scenario coordinates more than one row: a waitlist that offers freed places, a match and its players, a post and its revisions, a user whose suspension remembers where it was, and deliveries passed between drivers. They share one schema and one catalog, and the tests run them on convex-test's fake clock and real scheduler, the timers' Batch Worker loop included.
 
 ## Running it
 
@@ -18,9 +18,9 @@ npm run dev            # the same, watching
 
 Shared files:
 
-- `convex/schema.ts`: every scenario's tables. A machine with timers keeps them beside its state, in `stateTimers` (`onboardingStateTimers` for `onboardingState`).
-- `convex/convex.config.ts`: installs the package's `stateMachines` component, which keeps every machine's history.
-- `convex/machines.ts`: the catalog, and the internal `deliver`, `rearmTimer`, `failedTimers` and `pruneHistory` mutations.
+- `convex/schema.ts`: every scenario's tables. A timer is due at a deadline field in its state, with an index on the state's kind and that field for the timers' loop (`by_state_holdUntil`, `by_onboardingState_expiresAt`).
+- `convex/convex.config.ts`: installs the package's `stateMachines` component, which keeps every machine's history and failing timers, and Batch Worker, which runs the timers' loop.
+- `convex/machines.ts`: the catalog, the internal `deliver` mutation, the timers' loop (`timerWork`, `timerRun`), and the operator's `failingTimers`, `retryTimers`, `wakeTimers` and `pruneHistory`.
 - `convex/functions.ts`: the guarded `mutation` and `internalMutation` builders, which refuse a direct write to a machine's state, and the branded `internalQuery`.
 - `convex/scenarios.check.ts`: compile-time probes. `convex/writes.fixture.ts`: the same mistakes at runtime, with casts.
 - `convex/library-rules.test.ts`: the library's timer and definition rules, on a schema of their own.
@@ -30,9 +30,9 @@ Shared files:
 
 A customer books a place in a time slot. REQUEST is the start event, and its guarded list picks `held` if a place is free and nobody's waiting, or `waitlisted`. A hold lasts 10 minutes until PAY, then `confirmed`, `checked_in` and `completed`, or `no_show`, or `cancelled`. Cancelling a place, or a hold or offer running out, sends OFFER to the first booking in line, which then has 15 minutes to pay.
 
-It shows a guarded start, `after` timers, guards over a count of other rows (capacity is safe because Convex mutations are serializable), `customer` and `desk` roles, a server event (PAY, from the payment webhook's internal mutation), and a link from one booking to another with `onRefused: "ignore"`, so a refused offer doesn't undo the cancel.
+It shows a guarded start, `after` timers (the library sets `holdUntil` and `offerUntil`, so no effect writes them), guards over a count of other rows (capacity is safe because Convex mutations are serializable), `customer` and `desk` roles, a server event (PAY, from the payment webhook's internal mutation), and a link from one booking to another with `onRefused: "ignore"`, so a refused offer doesn't undo the cancel.
 
-The library has no compare-and-send, so the app checks for a stale screen itself: `send` takes an optional `expectedState` and returns `stale` if the row has moved on. A refused offer is recorded in history but nothing retries it. A bug in the receiving booking's step fails the sender's: the cancel throws, or the hold's timer fails until an operator rearms it. NO_SHOW's guard reads the clock, which a query's `inspect` doesn't re-run for.
+The library has no compare-and-send, so the app checks for a stale screen itself: `send` takes an optional `expectedState` and returns `stale` if the row has moved on. A refused offer is recorded in history but nothing retries it. A bug in the receiving booking's step fails the sender's: the cancel throws, or the hold's timer step fails, and is retried after a backoff, or by an operator's `retryTimers`, until it gets through. NO_SHOW's guard reads the clock, which a query's `inspect` doesn't re-run for.
 
 Files: `convex/booking/` (`states.ts`, `booking.ts`, `functions.ts`, `booking.test.ts`).
 
@@ -40,7 +40,7 @@ Files: `convex/booking/` (`states.ts`, `booking.ts`, `functions.ts`, `booking.te
 
 A match (the parent) and its players (child rows with a machine of their own). The match goes `empty`, `waiting` with a host, `countdown` for 10 seconds once everyone's ready and the host starts it, `in_progress`, then `finished` or `abandoned`. A player goes `joined`, `ready`, `playing`, then `won` or `left`.
 
-It shows `creates` (the match's JOIN step creates the player with its SEAT start event, and returns the new ID), an `after` timer, a `host` role, stay-put transitions, and links both ways: GO sends MATCH_STARTED to every ready player (ignore), the finishing step sends WON to the winner its state names (rollback), and LEAVE sends PLAYER_LEFT to the match.
+It shows `creates` (the match's JOIN step creates the player with its SEAT start event, and returns the new ID), an `after` timer (GO, at `startsAt`), a `host` role, stay-put transitions, and links both ways: GO sends MATCH_STARTED to every ready player (ignore), the finishing step sends WON to the winner its state names (rollback), and LEAVE sends PLAYER_LEFT to the match.
 
 A start transition can't create rows, so `createMatch` creates the empty match and then sends the host's JOIN, in one mutation. LEAVE picks its link policy with a `matchActive` guard: rollback while the match is active, so the leave and the winner always agree, and ignore once it's finished or gone, so a player can always leave. The host role re-reads the match by ID to see the current host.
 
@@ -50,7 +50,7 @@ Files: `convex/lobby/` (`states.ts`, `match.ts`, `player.ts`, `functions.ts`, `l
 
 A post (the parent) and its revisions. The post is `draft`, `published` with its live revision, `unpublished` or `archived`. A revision goes `draft`, `in_review`, then `published` straight away or `scheduled` days ahead, and later `superseded`. Its author can discard a draft, and archiving the post discards any revision not yet live.
 
-It shows an `at` timer (PUBLISH_DUE at `publishAt`, so rescheduling moves it and leaving `scheduled` cancels it), `creates` (only the post's EDIT opens a revision, past its `noOpenRevision` guard), rollback links (publishing tells the post, which supersedes the old revision, in one transaction), ignore links (archiving withdraws open revisions), `history: false` on the post (so it records nothing, not even its purge), an internal `purge`, `pruneHistory`, and failed timers that `failedTimers` lists and `rearmTimer` retries.
+It shows an `at` timer (PUBLISH_DUE at `publishAt`, so rescheduling moves it and leaving `scheduled` stops it), `creates` (only the post's EDIT opens a revision, past its `noOpenRevision` guard), rollback links (publishing tells the post, which supersedes the old revision, in one transaction), ignore links (archiving withdraws open revisions), `history: false` on the post (so it records nothing, not even its purge), an internal `purge`, `pruneHistory`, and failing timers that `failingTimers` lists and `retryTimers` tries again.
 
 A timer's link must use ignore, and a forced purge doesn't cascade to children, so a scheduled revision checks its post with a `postOpen` guard and discards itself if the post is gone. The post finds the publishing revision from `from.id`, a plain string it has to normalize. Revision content is app data: only the edit endpoint stops changes after publishing, not the machine.
 

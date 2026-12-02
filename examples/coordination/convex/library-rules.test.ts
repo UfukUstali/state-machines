@@ -3,7 +3,7 @@ import { validate } from "convex-helpers/validators";
 import { convexTest } from "convex-test";
 import { v } from "convex/values";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { defineMachine, defineMachines, machineTimers } from "@convex-dev/state-machines";
+import { defineMachine, defineMachines } from "@convex-dev/state-machines";
 import { asInternal } from "@convex-dev/state-machines/test";
 import { components, internal } from "./_generated/api";
 import { withComponent } from "./test.setup";
@@ -12,9 +12,8 @@ import { withComponent } from "./test.setup";
 // schema of their own so the app's schema never changes for them.
 const schema = defineSchema({
   offers: defineTable({
-    state: v.union(v.object({ kind: v.literal("offered"), round: v.number() }), v.object({ kind: v.literal("finished") })),
-    stateTimers: machineTimers,
-  }),
+    state: v.union(v.object({ kind: v.literal("offered"), round: v.number(), elapsesAt: v.number() }), v.object({ kind: v.literal("finished") })),
+  }).index("by_state_elapsesAt", ["state.kind", "state.elapsesAt"]),
 });
 const keepTicking = vi.fn(() => true);
 const offer = defineMachine(schema, {
@@ -24,10 +23,10 @@ const offer = defineMachine(schema, {
   states: {
     start: { on: { CREATE: { to: "offered", effect: "first" } } },
     offered: {
-      timers: { ELAPSED: { after: 30_000 } },
+      timers: { ELAPSED: { at: "elapsesAt", after: 30_000 } },
       on: {
         REOFFER: { effect: "next" },
-        ELAPSED: { guard: "keepTicking", effect: "next" },
+        ELAPSED: [{ guard: "keepTicking", effect: "next" }, { to: "finished" }],
       },
     },
     finished: {},
@@ -41,9 +40,10 @@ const offer = defineMachine(schema, {
 });
 const deliver = internal.machines.deliver;
 const component = components.stateMachines;
-const machines = defineMachines(schema, [offer], { mutation, internalMutation, internalQuery, deliver });
+const timers = { worker: components.batchWorker, work: internal.machines.timerWork, run: internal.machines.timerRun };
+const machines = defineMachines(schema, [offer], { mutation, internalMutation, internalQuery, deliver, component, timers });
 // The timer tests deliver explicitly, so this file needs no deployed
-// function modules or a second backend.
+// function modules or a second backend: the loop a step pings never runs.
 const modules = import.meta.glob("./_generated/*.*s");
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => { vi.restoreAllMocks(); vi.clearAllTimers(); vi.useRealTimers(); });
@@ -52,51 +52,58 @@ async function setup() {
   const t = withComponent(convexTest(schema, modules));
   const created = await t.run(async (ctx) => offer.create(await asInternal(machines, ctx), {}, { type: "CREATE" }));
   if (created.status !== "done") throw new Error("Not created.");
-  const timers = () => t.run(async (ctx) => (await ctx.db.get("offers", created.id))!.stateTimers);
-  return { t, id: created.id, timers };
+  const state = () => t.run(async (ctx) => (await ctx.db.get("offers", created.id))!.state);
+  return { t, id: created.id, state };
 }
+// The loop's delivery of ELAPSED, at its deadline.
+const elapse = (p: Awaited<ReturnType<typeof setup>>, dueAt: number) =>
+  p.t.run(async (ctx) => machines.deliver(await asInternal(machines, ctx), { machine: "offer", id: p.id, event: "ELAPSED", dueAt }));
 
-test("a stay keeps the after deadline; renewal needs an at field", async () => {
+test("a stay keeps the after deadline, whatever the effect returns", async () => {
   const p = await setup();
-  const [before] = await p.timers();
+  const before = await p.state();
+  expect(before).toEqual({ kind: "offered", round: 0, elapsesAt: Date.now() + 30_000 });
   vi.setSystemTime(Date.now() + 15_000);
   await p.t.run(async (ctx) => offer.send(await asInternal(machines, ctx), p.id, { type: "REOFFER" }));
-  const [after] = await p.timers();
-  expect(after.dueAt).toBe(before.dueAt);
-  expect(after.job).toBe(before.job);
+  expect(await p.state()).toEqual({ ...before, round: 1 });
 });
 
-test("a stay-put after timer re-arms periodically", async () => {
+test("a stay-put after timer comes round again", async () => {
   const p = await setup();
-  const [timer] = await p.timers();
-  vi.setSystemTime(timer.dueAt);
-  const result = await p.t.run(async (ctx) => {
-    // Keep the test's pending callback from delivering a second time. Its
-    // timer is still on the row, so the library runs the real delivery below.
-    await ctx.scheduler.cancel(timer.job);
-    return await machines.deliver(await asInternal(machines, ctx), { machine: "offer", id: p.id, event: "ELAPSED", dueAt: timer.dueAt });
-  });
-  expect(result).toMatchObject({ status: "done" });
-  expect((await p.t.run((ctx) => ctx.db.get("offers", p.id)))!.state).toEqual({ kind: "offered", round: 1 });
-  const [next] = await p.timers();
-  expect(next.dueAt).toBe(Date.now() + 30_000);
-  expect(next.job).not.toBe(timer.job);
+  const before = await p.state();
+  if (before.kind !== "offered") throw new Error("Not offered.");
+  vi.setSystemTime(before.elapsesAt);
+  expect(await elapse(p, before.elapsesAt)).toMatchObject({ status: "done" });
+  expect(await p.state()).toEqual({ kind: "offered", round: 1, elapsesAt: Date.now() + 30_000 });
+  // That deadline is spent: a late second delivery of it does nothing.
+  expect(await elapse(p, before.elapsesAt)).toMatchObject({ status: "skipped" });
 });
 
-test("a refused timer is spent, and logged with history off", async () => {
+test("a timer's guarded choice falls through to its unguarded way out", async () => {
   const p = await setup();
-  const log = vi.spyOn(console, "log").mockImplementation(() => {});
-  const [timer] = await p.timers();
-  vi.setSystemTime(timer.dueAt);
+  const before = await p.state();
+  if (before.kind !== "offered") throw new Error("Not offered.");
+  vi.setSystemTime(before.elapsesAt);
   keepTicking.mockReturnValueOnce(false);
-  const result = await p.t.run(async (ctx) => {
-    await ctx.scheduler.cancel(timer.job);
-    return machines.deliver(await asInternal(machines, ctx), { machine: "offer", id: p.id, event: "ELAPSED", dueAt: timer.dueAt });
+  expect(await elapse(p, before.elapsesAt)).toMatchObject({ status: "done" });
+  expect(await p.state()).toEqual({ kind: "finished" });
+});
+
+test("a timer's choices must end in one with no guard", () => {
+  const stuck = defineMachine(schema, {
+    name: "stuck", table: "offers",
+    guards: { keepTicking: "Ticking is paused." },
+    events: { server: { CREATE: {} } },
+    states: {
+      start: { on: { CREATE: { to: "offered", effect: "first" } } },
+      offered: { timers: { ELAPSED: { at: "elapsesAt", after: 30_000 } }, on: { ELAPSED: { guard: "keepTicking", to: "finished" } } },
+      finished: {},
+    },
+  }, {
+    guards: { keepTicking },
+    effects: { first: async () => ({ kind: "offered", round: 0 }) },
   });
-  expect(result).toMatchObject({ status: "rejected", reasons: ["Ticking is paused."] });
-  expect(await p.timers()).toEqual([]);
-  // `history: false` records nothing, so the refusal goes to the logs.
-  expect(log).toHaveBeenCalledWith(`offer ${p.id}: refused ELAPSED. Ticking is paused.`);
+  expect(() => defineMachines(schema, [stuck], { mutation, internalMutation, internalQuery, deliver, component, timers })).toThrow(/end its choices with one that has no guard/);
 });
 
 test("the catalog allows rollback below an isolated timer delivery", () => {
@@ -106,7 +113,7 @@ test("the catalog allows rollback below an isolated timer delivery", () => {
     states: {
       start: { on: { CREATE: { to: "offered", effect: "first" } } },
       offered: {
-        timers: { ELAPSED: { after: 30_000 } },
+        timers: { ELAPSED: { at: "elapsesAt", after: 30_000 } },
         on: {
           ELAPSED: { sends: [{ machine: "chained", event: "PULSE", onRefused: "ignore" }] },
           PULSE: { sends: [{ machine: "chained", event: "AGAIN", onRefused: "rollback" }] },
@@ -119,7 +126,7 @@ test("the catalog allows rollback below an isolated timer delivery", () => {
     effects: { first: async () => ({ kind: "offered", round: 0 }) },
     links: { "chained.PULSE": ({ id }) => id, "chained.AGAIN": ({ id }) => id },
   });
-  expect(() => defineMachines(schema, [chained], { mutation, internalMutation, internalQuery, deliver, component })).not.toThrow();
+  expect(() => defineMachines(schema, [chained], { mutation, internalMutation, internalQuery, deliver, component, timers })).not.toThrow();
 });
 
 test("an event can't have two sender groups", () => {
@@ -151,7 +158,7 @@ test.each([0, -1, Infinity, NaN])("after %s is refused at definition", (after) =
     events: { server: { CREATE: {} } },
     states: {
       start: { on: { CREATE: { to: "finished" } } },
-      offered: { timers: { ELAPSED: { after } }, on: { ELAPSED: {} } }, finished: {},
+      offered: { timers: { ELAPSED: { at: "elapsesAt", after } }, on: { ELAPSED: {} } }, finished: {},
     },
   }, {})).toThrow(/finite and above 0/);
 });
@@ -183,7 +190,7 @@ test("send returns the row's state after its links", async () => {
       finished: {},
     },
   }, {
-    effects: { first: async () => ({ kind: "offered", round: 0 }) },
+    effects: { first: async () => ({ kind: "offered", round: 0, elapsesAt: 0 }) },
     links: { "sender.FINISH": ({ id }) => id },
   });
   const catalog = defineMachines(schema, [sender], { mutation, internalMutation, internalQuery, component });

@@ -63,7 +63,7 @@ describe("the lobby", () => {
     expect(await startFor(ann)).toBeUndefined();
 
     await m.start(m.mia);
-    expect(await m.state()).toEqual({ kind: "countdown", host: m.mia });
+    expect(await m.state()).toEqual({ kind: "countdown", host: m.mia, startsAt: Date.now() + COUNTDOWN_MS });
     const steps = await m.t.query(api.lobby.functions.nextSteps, { matchId: m.matchId });
     expect(steps!.timers).toEqual([{ event: "GO", dueAt: Date.now() + COUNTDOWN_MS }]);
     // Nobody joins a match that's counting down.
@@ -118,8 +118,8 @@ describe("the countdown", () => {
     const m = await countingDown();
     await advance(m.t, COUNTDOWN_MS / 2);
     await m.leave(m.mia);
-    // Back to waiting: leaving `countdown` cancelled its timer, so the match
-    // never starts from it.
+    // Back to waiting: leaving `countdown` left its deadline behind, so the
+    // match never starts from it.
     expect(await m.state()).toEqual({ kind: "waiting", host: m.ann });
     await advance(m.t, COUNTDOWN_MS);
     expect((await m.state()).kind).toBe("waiting");
@@ -269,7 +269,7 @@ describe("the match", () => {
   });
 });
 
-test.each(["deliver", "rearm", "failedTimers", "prune"] as const)("a public mutation cannot run the %s operator", async (operation) => {
+test.each(["deliver", "timerWork", "timerRun", "failingTimers", "retryTimers", "wakeTimers", "prune"] as const)("a public mutation cannot run the %s operator", async (operation) => {
   const t = initConvexTest();
   const operator = makeFunctionReference<"mutation", { operation: typeof operation }>("writes.fixture:publicOperator");
   expect(await codeOf(t.mutation(operator, { operation }))).toBe("INTERNAL_ONLY");

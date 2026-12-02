@@ -3,7 +3,7 @@ import { v, type Infer, type ObjectType } from "convex/values";
 import type { DataModel, Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx as RawMutationCtx } from "./_generated/server";
 import type { MutationCtx } from "./functions";
-import { defineMachine, defineMachines, deliveryArgs, machineTimers, type InternalCtx } from "@convex-dev/state-machines";
+import { defineMachine, defineMachines, deliveryArgs, type InternalCtx } from "@convex-dev/state-machines";
 import { machines } from "./machines";
 // @ts-expect-error the library exports what an app uses, not its type machinery
 import type { Validate } from "@convex-dev/state-machines";
@@ -28,7 +28,7 @@ assert<Equal<Extract<Doc<"projects">["state"], { current: unknown }>["kind"], "r
 // A version's model is one of MODELS, from the one const: no cast, and no model the fallbacks don't know.
 assert<Equal<Extract<Doc<"versions">["state"], { kind: "building" }>["model"], "primary" | "fallback" | "last-resort">>();
 // @ts-expect-error a model that isn't in MODELS
-export const unknownModel: Doc<"versions">["state"] = { kind: "building", model: "gpt" };
+export const unknownModel: Doc<"versions">["state"] = { kind: "building", model: "gpt", timeoutAt: 0 };
 
 // An endpoint takes one role's events that a row takes. CREATE only makes a
 // project, so it's in the start events' validator, not this one. What a
@@ -82,16 +82,7 @@ export async function senders() {
   await project.purge(internalCtx, projectId, { force: true });
   // @ts-expect-error a public mutation's ctx can't purge
   await project.purge(ctx, projectId);
-  // Arming a migrated row's timers is internal code's too.
-  await version.armTimers(internalCtx, versionId);
-  // @ts-expect-error a public mutation's ctx can't arm timers
-  await version.armTimers(ctx, versionId);
   // Nor run the operator's functions, or a delivery.
-  await machines.failedTimers(internalCtx, {});
-  // @ts-expect-error a public mutation's ctx can't list the failed timers
-  await machines.failedTimers(ctx, {});
-  // @ts-expect-error nor rearm one
-  await machines.rearmTimer(ctx, { machine: "version", id: versionId, event: "TIMED_OUT" });
   // @ts-expect-error nor prune history
   await machines.pruneHistory(ctx, { before: 0 });
   // @ts-expect-error nor deliver a timer's or a link's event
@@ -105,8 +96,22 @@ declare const publicDelivery: FunctionReference<"mutation", "public", ObjectType
 // @ts-expect-error a public mutation can't be the delivery
 defineMachines(schema, [], { mutation: mutationGeneric, internalMutation: internalMutationGeneric, internalQuery: internalQueryGeneric, deliver: publicDelivery });
 
-// The internal query's ctx reads: it can watch failedTimers, but a step needs a mutation's ctx.
-export const watchesTimers = machines.internalQuery({ args: {}, handler: async (ctx) => await machines.failedTimers(ctx, {}) });
+// The internal query's ctx reads: it can watch failingTimers, but a step needs a mutation's ctx.
+export const watchesTimers = machines.internalQuery({ args: {}, handler: async (ctx) => await machines.failingTimers(ctx) });
+// Waking the timers' loop, after writing deadlines without the machines, and retrying failing timers are internal code's too.
+export const wakesTimers = machines.internalMutation({ args: {}, handler: async (ctx) => await machines.wakeTimers(ctx) });
+export const retriesTimers = machines.internalMutation({ args: {}, handler: async (ctx) => await machines.retryTimers(ctx, { machine: "version" }) });
+export const cannotRunTimers = machines.mutation({
+  args: {},
+  handler: async (ctx) => {
+    // @ts-expect-error a public mutation's ctx can't wake the timers' loop
+    await machines.wakeTimers(ctx);
+    // @ts-expect-error nor list the failing timers
+    await machines.failingTimers(ctx);
+    // @ts-expect-error nor retry them
+    await machines.retryTimers(ctx, { machine: "version" });
+  },
+});
 export const cannotStep = machines.internalQuery({
   args: { projectId: v.id("projects") },
   // @ts-expect-error a query can't send an event: a step writes
@@ -202,7 +207,7 @@ const base = {
 const start = { on: { MAKE: { to: "building", effect: "begin" } } } as const;
 const ends = { ready: {}, failed: {}, timedOut: {}, cancelled: {} } as const;
 const effects = {
-  begin: async () => ({ kind: "building", model: "primary" }) as const,
+  begin: async () => ({ kind: "building", model: "primary", timeoutAt: 1 }) as const,
   finish: async () => ({ kind: "ready", model: "primary", builtAt: 1 }) as const,
   refund: async () => ({ kind: "failed", model: "primary", error: "x", refunded: 9 }) as const,
 };
@@ -217,7 +222,7 @@ const probe = defineMachine(
     states: {
       start,
       building: {
-        timers: { LATE: { after: 1_000 } },
+        timers: { LATE: { at: "timeoutAt", after: 1_000 } },
         on: {
           // A guarded list type-checks, and each item is checked.
           DONE: [
@@ -398,10 +403,10 @@ defineMachine(
     states: {
       start,
       building: {
-        timers: { LATE: { after: 1_000 } },
+        timers: { LATE: { at: "timeoutAt", after: 1_000 } },
         on: {
           DONE: { to: "ready", effect: "finish" },
-          // @ts-expect-error a timer's transitions send with ignore: a refusal would fail its step on every rearm
+          // @ts-expect-error a timer's transitions send with ignore: a refusal would fail its step on every retry
           LATE: { to: "failed", effect: "refund", sends: [{ machine: "project", event: "BUILD_FAILED", onRefused: "rollback" }] },
           OOPS: { to: "failed", effect: "refund", sends: [{ machine: "project", event: "BUILD_FAILED", onRefused: "rollback" }] },
         },
@@ -553,7 +558,7 @@ defineMachine(
 
 // A number field, but optional: when it's missing there's no due time.
 const looseSchema = defineSchema({
-  tasks: defineTable({ state: v.union(v.object({ kind: v.literal("waiting"), retryAt: v.optional(v.number()) }), v.object({ kind: v.literal("done") })), stateTimers: machineTimers }),
+  tasks: defineTable({ state: v.union(v.object({ kind: v.literal("waiting"), retryAt: v.optional(v.number()) }), v.object({ kind: v.literal("done") })) }),
 });
 defineMachine(
   looseSchema,
@@ -592,6 +597,8 @@ export async function appWrites() {
   await ctx.db.replace("projects", projectId, { accountId, name: "Sneaky", nextNumber: 1, state: { kind: "noApp" } });
   // @ts-expect-error deleting a building version would leave its project building forever: a final state, or purge()
   await ctx.db.delete("versions", versionId);
-  // @ts-expect-error a version's timers belong to the version machine, like its state
-  await ctx.db.patch("versions", versionId, { stateTimers: [] });
+  await ctx.db.patch("versions", versionId, {
+    // @ts-expect-error a version's deadline is part of its state: pushing it back is the version machine's
+    state: { kind: "building", model: "primary", timeoutAt: 0 },
+  });
 }

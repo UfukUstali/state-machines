@@ -2,11 +2,12 @@ import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { probeSchema } from "./timerProbe.fixture";
-import { historyOf, modules, withComponent } from "./test.setup";
+import { advance, historyOf, modules, withComponent } from "./test.setup";
 
 // Timers on a stay-put transition, with the counter machine in
-// timerProbe.fixture.ts: TICK stays running and counts, REFUSED is always
-// refused by its guard, and history is off, so the refusal goes to the logs.
+// timerProbe.fixture.ts: TICK stays running and counts, from a deadline the
+// library owns; LATE stays stuck without moving its own deadline, which is a
+// STILL_DUE failure. History is off, and failures are recorded anyway.
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -14,37 +15,70 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+type Counter = { state: { kind: string; ticks?: number; tickAt?: number; lateAt?: number } };
 const create = makeFunctionReference<"mutation", Record<string, never>, { status: "done"; id: string }>("timerProbe.fixture:create");
 const keep = makeFunctionReference<"mutation", { id: string }>("timerProbe.fixture:keep");
+const stick = makeFunctionReference<"mutation", { id: string }>("timerProbe.fixture:stick");
+const finish = makeFunctionReference<"mutation", { id: string }>("timerProbe.fixture:finish");
 const purge = makeFunctionReference<"mutation", { id: string }>("timerProbe.fixture:purge");
-
-test("a stay-put after timer repeats, and a refused one is spent and logged with history off", async () => {
+const failingTimers = makeFunctionReference<"query", Record<string, never>, { event: string; subject: string; error: string; attempts: number }[]>(
+  "timerProbe.fixture:failingTimers",
+);
+const retryTimers = makeFunctionReference<"mutation", { machine?: string }, number>("timerProbe.fixture:retryTimers");
+const setup = () => {
   const t = withComponent(convexTest(probeSchema, modules));
-  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const counter = (id: string) => t.run(async (ctx) => (await ctx.db.get("counters", id as never)) as Counter | null);
+  return { t, counter };
+};
+
+test("a stay-put after timer repeats, each time from its own firing, with history off", async () => {
+  const { t, counter } = setup();
   const { id } = await t.mutation(create, {});
-  // Advance separately: periodic timers deliberately never finishAll.
-  for (let i = 0; i < 3; i++) {
-    vi.advanceTimersByTime(1_000);
-    await t.finishInProgressScheduledFunctions();
-  }
-  const row = await t.run((ctx) => ctx.db.query("counters").unique());
-  expect(row!.state).toEqual({ kind: "running", ticks: 3 });
+  expect((await counter(id))!.state).toEqual({ kind: "running", ticks: 0, tickAt: Date.now() + 1_000 });
+  await advance(t, 3_000);
+  expect((await counter(id))!.state).toEqual({ kind: "running", ticks: 3, tickAt: Date.now() + 1_000 });
   expect(await historyOf(t, "counter", id)).toEqual([]);
-  expect(log).toHaveBeenCalledWith(`counter ${id}: refused REFUSED. Deliberately refused.`);
-  expect(row!.stateTimers).toMatchObject([{ event: "TICK", dueAt: Date.now() + 1_000 }]);
   await t.mutation(purge, { id });
 });
 
-test("staying in the state preserves existing after timers and leaves refused timers spent", async () => {
-  const t = withComponent(convexTest(probeSchema, modules));
-  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+test("staying in the state keeps an after timer's deadline, though the effect leaves it out", async () => {
+  const { t, counter } = setup();
   const { id } = await t.mutation(create, {});
-  vi.advanceTimersByTime(2_000);
-  await t.finishInProgressScheduledFunctions();
-  expect(log).toHaveBeenCalledWith(expect.stringContaining("refused REFUSED"));
-  vi.advanceTimersByTime(500);
+  const { tickAt } = (await counter(id))!.state;
+  await advance(t, 500);
   await t.mutation(keep, { id });
-  const timers = (await t.run((ctx) => ctx.db.query("counters").unique()))!.stateTimers;
-  expect(timers.map((timer) => [timer.event, timer.dueAt - Date.now()]).sort()).toEqual([["TICK", 500]]);
+  expect((await counter(id))!.state).toEqual({ kind: "running", ticks: 0, tickAt });
+  await advance(t, 500);
+  expect((await counter(id))!.state).toMatchObject({ ticks: 1, tickAt: tickAt! + 1_000 });
   await t.mutation(purge, { id });
+});
+
+test("an at timer whose step stays put without a later deadline is STILL_DUE: recorded, and other rows go on", async () => {
+  const { t, counter } = setup();
+  const { id: stuck } = await t.mutation(create, {});
+  const { id: other } = await t.mutation(create, {});
+  await t.mutation(stick, { id: stuck });
+  const { lateAt } = (await counter(stuck))!.state;
+  await advance(t, 2_000);
+  expect(await t.query(failingTimers, {})).toEqual([
+    {
+      machine: "counter",
+      subject: stuck,
+      state: "stuck",
+      event: "LATE",
+      dueAt: lateAt,
+      error: "counter's LATE timer fired, and the row is still stuck with lateAt in the past: its step must set a later lateAt, or leave stuck.",
+      attempts: 1,
+      retryAt: lateAt! + 60_000,
+    },
+  ]);
+  // Its step was undone, and the other counter kept ticking.
+  expect((await counter(stuck))!.state).toEqual({ kind: "stuck", lateAt });
+  expect((await counter(other))!.state).toMatchObject({ ticks: 2 });
+  // Moved on by hand, its failure is forgotten.
+  await t.mutation(finish, { id: stuck });
+  expect(await t.mutation(retryTimers, { machine: "counter" })).toBe(1);
+  await advance(t, 100);
+  expect(await t.query(failingTimers, {})).toEqual([]);
+  await t.mutation(purge, { id: other });
 });

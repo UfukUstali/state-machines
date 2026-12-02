@@ -44,8 +44,9 @@ test("a machine's state can't be written outside it, in any scenario; app data c
   expect(await errorOf(t.mutation(write, { op: "delete", table: "orders", id: order, value: {} }))).toMatchObject({
     code: "STATE_WRITE_OUTSIDE_MACHINE",
   });
-  // A machine's timers are the library's, like its state.
-  expect(await errorOf(t.mutation(write, { op: "patch", table: "orders", id: order, value: { paymentStateTimers: [] } }))).toMatchObject({
+  // A timer's deadline is part of its state: pushing back the unpaid order's by hand is the payment machine's.
+  const payBy = Date.now() + 86_400_000;
+  expect(await errorOf(t.mutation(write, { op: "patch", table: "orders", id: order, value: { paymentState: { kind: "awaiting", payBy } } }))).toMatchObject({
     code: "STATE_WRITE_OUTSIDE_MACHINE",
   });
   const approval = { documentId: document, round: 1, approverId: "ana", state: { kind: "approved", decidedAt: 1 } };

@@ -10,8 +10,10 @@ import { plan } from "./states";
 // A SaaS subscription's billing, on `subscriptions.state`. The payment
 // provider's webhooks drive renewals and failures (subscriptions.ts takes
 // them, and drops a redelivery by the provider's event ID); the app runs the
-// trial, the dunning schedule and pauses itself, with timers. The dunning
-// retries and the pause are due at a time in their state's data (`at`).
+// trial, the dunning schedule and pauses itself, with timers, each due at a
+// time in its state's data: the trial's end at `trialEndsAt`, which the
+// library sets from its `after`, and the dunning retries, the grace period
+// and the pause at the times their effects write.
 //
 // Webhooks can arrive out of order. Each carries when it happened, and the
 // `newer` guard refuses one older than the newest already applied (the row's
@@ -60,10 +62,10 @@ export const subscription = defineMachine(
       start: { on: { SUBSCRIBE: { to: "trialing", description: "The customer signs up and starts a 14-day free trial." } } },
       trialing: {
         description: "The customer is trying the product free for 14 days, with full access.",
-        timers: { TRIAL_OVER: { after: TRIAL_MS, description: "The 14-day free trial has ended." } },
+        timers: { TRIAL_OVER: { at: "trialEndsAt", after: TRIAL_MS, description: "The 14-day free trial has ended." } },
         on: {
           TRIAL_OVER: { to: "active", effect: "startPeriod", description: "The trial is over, so the first paid 30-day period begins." },
-          // No `to`: stays trialing, and the trial's timer keeps running.
+          // No `to`: stays trialing, and the library keeps trialEndsAt.
           CHANGE_PLAN: { guard: "otherPlan", effect: "switchPlan", description: "The customer picks a different plan during the trial; nothing is charged, and the trial's end date doesn't move." },
           ...cancellable,
         },

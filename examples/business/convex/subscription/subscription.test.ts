@@ -48,12 +48,13 @@ async function activeSetup(account?: string) {
 describe("the subscription's own timers", () => {
   test("a 14-day trial, a plan change in it, then active", async () => {
     const s = await setup();
-    expect(await s.row()).toMatchObject({ plan: "basic", state: { kind: "trialing" } });
+    // The trial's end is part of its state: the library set it on entering.
+    expect(await s.row()).toMatchObject({ plan: "basic", state: { kind: "trialing", trialEndsAt: Date.now() + TRIAL_MS } });
     const trial = await s.timers();
-    expect(trial).toMatchObject([{ event: "TRIAL_OVER", dueAt: Date.now() + TRIAL_MS }]);
+    expect(trial).toEqual([{ event: "TRIAL_OVER", dueAt: Date.now() + TRIAL_MS }]);
 
-    // Staying put keeps the trial's timer: same job, same due time. The
-    // plan is the row's, so the state doesn't change at all.
+    // Staying put keeps the trial's deadline. The plan is the row's, so the
+    // state doesn't change at all.
     await advance(s.t, 3 * DAY, 60 * 60 * 1000);
     expect(await s.change({ type: "CHANGE_PLAN", plan: "pro" })).toMatchObject({ from: "trialing", to: "trialing" });
     expect(await s.row()).toMatchObject({ plan: "pro", state: { kind: "trialing" } });
@@ -230,24 +231,37 @@ describe("what the types and the runtime catch, and what they don't", () => {
     expect((await s.state()).kind).toBe("past_due");
   });
 
-  test("an effect that spreads the old state into another one: its timer's one delivery fails, and stays failed until rearmed", async () => {
+  test("an effect that spreads the old state into another one: its timer's step fails, and is recorded and retried until the fix ships", async () => {
     const s = await activeSetup();
-    await s.webhook("evt_failed", { type: "PAYMENT_FAILED", occurredAt: Date.now(), invoiceId: "in_1" });
+    const failedAt = Date.now();
+    await s.webhook("evt_failed", { type: "PAYMENT_FAILED", occurredAt: failedAt, invoiceId: "in_1" });
     // The types refuse this too (types.check.ts). Cast past them: deployed
-    // JavaScript fails safely, and the failed timer shows.
+    // JavaScript fails safely, and the failing timer shows.
     const spread = vi
       .spyOn(codeOf(subscription).effects, "retryCharge")
       .mockImplementation(async (_ctx, { state }) => ({ ...state, kind: "charging" }) as never);
-    await advance(s.t, DAY + 60_000, 1_000);
+    await advance(s.t, DAY + 30_000, 1_000);
     expect((await s.state()).kind).toBe("past_due");
-    expect(spread).toHaveBeenCalledTimes(1); // one delivery, no retries
-    expect(await s.customer.run((ctx) => subscription.inspect(ctx, s.id))).toMatchObject({ timers: [{ event: "RETRY_DUE" }] });
-    expect(await s.t.query(internal.machines.failedTimers, {})).toEqual([{ machine: "subscription", id: s.id, event: "RETRY_DUE", dueAt: expect.any(Number) }]);
-    // The fix ships; an operator rearms the timer, and it delivers.
+    expect(spread).toHaveBeenCalledTimes(1); // its retry is a minute after its deadline
+    expect(await s.customer.run((ctx) => subscription.inspect(ctx, s.id))).toMatchObject({ timers: [{ event: "RETRY_DUE", dueAt: failedAt + DAY }] });
+    expect(await s.t.query(internal.machines.failingTimers, {})).toEqual([
+      {
+        machine: "subscription",
+        subject: s.id,
+        state: "past_due",
+        event: "RETRY_DUE",
+        dueAt: failedAt + DAY,
+        error: "subscription's retryCharge effect returned a charging the schema refuses.",
+        attempts: 1,
+        retryAt: failedAt + DAY + 60_000,
+      },
+    ]);
+    // The fix ships; an operator retries the timer, and it delivers.
     spread.mockRestore();
-    await s.t.mutation(internal.machines.rearmTimer, { machine: "subscription", id: s.id, event: "RETRY_DUE" });
+    expect(await s.t.mutation(internal.machines.retryTimers, { machine: "subscription", event: "RETRY_DUE" })).toBe(1);
     await advance(s.t, 1_000, 100);
     expect((await s.state()).kind).not.toBe("past_due");
+    expect(await s.t.query(internal.machines.failingTimers, {})).toEqual([]);
   });
 
   test("a row from before a deploy: its steps are recorded, and nothing says which rules made them", async () => {
@@ -259,7 +273,6 @@ describe("what the types and the runtime catch, and what they don't", () => {
         accountId: "old",
         plan: "basic",
         state: { kind: "active", periodStart: Date.now(), periodEnd: Date.now() + PERIOD_MS },
-        stateTimers: [],
         providerEventAt: 0,
       }),
     );

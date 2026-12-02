@@ -10,7 +10,7 @@ import { defineMachines, deliveryArgs } from "@convex-dev/state-machines";
 import { machines } from "./machines";
 import { project } from "./project";
 import schema from "./schema";
-import { advance, asInternal, historyOf as readHistory, initConvexTest, modules, withComponent } from "./test.setup";
+import { advance, asInternal, historyOf as readHistory, initConvexTest, modules, withComponent, workerJobs } from "./test.setup";
 import { version } from "./version";
 
 // Let's Build It on two linked machines, on convex-test: a real scheduler
@@ -71,7 +71,13 @@ async function setup(startCredits = START, base = initConvexTest()) {
     if (now.kind !== "building" && now.kind !== "editing") throw new Error(`Not building: ${now.kind}`);
     return now.building;
   };
-  const timersOf = (versionId: Id<"versions">) => base.run(async (ctx) => (await ctx.db.get("versions", versionId))?.stateTimers ?? []);
+  // A version's watchdog deadline: its building state's timeoutAt, or null once it isn't building.
+  const deadlineOf = (versionId: Id<"versions">) =>
+    base.run(async (ctx) => {
+      const version = await ctx.db.get("versions", versionId);
+      return version?.state.kind === "building" ? version.state.timeoutAt : null;
+    });
+  const failing = () => base.query(internal.machines.failingTimers, {});
   // The pipeline reporting on a version (the one building, by default), with a fresh report ID.
   const report = async (event: VersionEvent, versionId?: Id<"versions">, reportId: string = crypto.randomUUID()) =>
     base.mutation(internal.projects.report, { versionId: versionId ?? (await building()), event, reportId });
@@ -79,7 +85,7 @@ async function setup(startCredits = START, base = initConvexTest()) {
   const inspect = () => t.query(api.projects.nextSteps, { projectId });
   const historyOf = (machine: string, subject: string) => readHistory(base, machine, subject);
   const history = () => historyOf("project", projectId);
-  return { t, base, accountId, projectId, send, sendAll, row, state, credits, versions, building, timersOf, report, succeed, inspect, history, historyOf };
+  return { t, base, accountId, projectId, send, sendAll, row, state, credits, versions, building, deadlineOf, failing, report, succeed, inspect, history, historyOf };
 }
 
 describe("the build lifecycle", () => {
@@ -91,15 +97,14 @@ describe("the build lifecycle", () => {
     const [v1] = await t.versions();
     expect(built).toEqual({ status: "done", from: "noApp", to: "building", created: { versions: [v1._id] } });
     expect(await t.state()).toEqual({ kind: "building", building: v1._id });
-    expect(v1.state).toEqual({ kind: "building", model: "primary" });
-    // The watchdog's bookkeeping is the library's table, not the version's row.
-    expect(await t.timersOf(v1._id)).toEqual([{ event: "TIMED_OUT", dueAt: Date.now() + BUILD_TIMEOUT_MS, job: expect.any(String) }]);
+    // The watchdog's deadline is part of the building state: the library set it on entering.
+    expect(v1.state).toEqual({ kind: "building", model: "primary", timeoutAt: Date.now() + BUILD_TIMEOUT_MS });
     expect(await t.credits()).toBe(START - BUILD_COST);
 
     await t.succeed();
     expect(await t.state()).toEqual({ kind: "ready", current: v1._id });
     expect((await t.versions())[0].state).toEqual({ kind: "ready", model: "primary", builtAt: expect.any(Number) });
-    expect(await t.timersOf(v1._id)).toEqual([]);
+    expect(await t.deadlineOf(v1._id)).toBeNull();
 
     await t.sendAll(edit("Make the cat purple"));
     const v2 = (await t.versions())[1];
@@ -194,7 +199,7 @@ describe("the build lifecycle", () => {
   });
 });
 
-describe("the watchdog: the version's own timer, on the real scheduler", () => {
+describe("the watchdog: the version's own deadline, delivered by the timers' loop", () => {
   test("#755: a build that times out is refunded once, its project hears of it, and a late success is refused", async () => {
     const t = await setup();
     await t.sendAll(BUILD);
@@ -225,11 +230,10 @@ describe("the watchdog: the version's own timer, on the real scheduler", () => {
     const t = await setup();
     await t.sendAll(BUILD);
     const v1 = await t.building();
-    const deadline = await t.timersOf(v1);
+    const deadline = (await t.deadlineOf(v1))!;
     vi.advanceTimersByTime(5_000);
     expect((await t.report(FALLBACK)).status).toBe("done");
-    expect((await t.versions())[0].state).toEqual({ kind: "building", model: "fallback" });
-    expect(await t.timersOf(v1)).toEqual(deadline);
+    expect((await t.versions())[0].state).toEqual({ kind: "building", model: "fallback", timeoutAt: deadline });
     expect((await t.report(FALLBACK)).status).toBe("done");
     expect(await t.report(FALLBACK)).toMatchObject({ status: "rejected", code: "GUARD_BLOCKED", reasons: ["There's no other model left to try."] });
     expect((await t.versions())[0].state).toMatchObject({ model: "last-resort" });
@@ -238,15 +242,16 @@ describe("the watchdog: the version's own timer, on the real scheduler", () => {
     expect((await t.versions())[0].state.kind).toBe("timedOut");
   });
 
-  test("a build that finishes cancels its timeout: no refund later", async () => {
+  test("a build that finishes takes its deadline with it: no refund later, and the loop sleeps", async () => {
     const t = await setup();
     await t.sendAll(BUILD);
-    const [{ job }] = await t.timersOf(await t.building());
+    const v1 = await t.building();
     await t.succeed();
-    expect((await t.base.run((ctx) => ctx.db.system.get("_scheduled_functions", job)))!.state.kind).toBe("canceled");
+    expect(await t.deadlineOf(v1)).toBeNull();
     await advance(t.base, BUILD_TIMEOUT_MS + 1_000);
     expect(await t.credits()).toBe(START - BUILD_COST);
     expect((await t.state()).kind).toBe("ready");
+    expect(await workerJobs(t.base)).toEqual([]);
   });
 
   test("a version whose project an operator purged still times out cleanly: nothing to refund, and the project's absence recorded", async () => {
@@ -257,7 +262,7 @@ describe("the watchdog: the version's own timer, on the real scheduler", () => {
     await t.base.run(async (ctx) => project.purge(await internalCtx(ctx), t.projectId, { force: true }));
     await advance(t.base, BUILD_TIMEOUT_MS + 1_000);
     expect((await t.versions())[0].state).toEqual({ kind: "timedOut", model: "primary", refunded: 0 });
-    expect(await t.timersOf(v1)).toEqual([]);
+    expect(await t.failing()).toEqual([]);
     expect((await t.historyOf("version", v1)).at(-1)).toMatchObject({ kind: "ignored", reasons: [`project ${t.projectId} refused BUILD_FAILED: No projects row with that ID.`] });
   });
 });
@@ -267,16 +272,15 @@ describe("bugs from Let's Build It, refused by the machines", () => {
     const t = await setup();
     await t.sendAll(BUILD);
     const v1 = await t.building();
-    const [{ job }] = await t.timersOf(v1);
     expect(await t.send(DELETE)).toEqual({ status: "done", from: "building", to: "deleted", created: {} });
     expect(await t.state()).toEqual({ kind: "deleted", deletedAt: expect.any(Number) });
     // One link, project to version. CANCEL sends nothing back.
     expect((await t.historyOf("version", v1)).at(-1)).toMatchObject({ kind: "step", event: "CANCEL", from: "building", to: "cancelled", by: `project:${t.projectId}` });
     expect((await t.versions())[0].state).toEqual({ kind: "cancelled", refunded: BUILD_COST });
     expect(await t.credits()).toBe(START);
-    expect((await t.base.run((ctx) => ctx.db.system.get("_scheduled_functions", job)))!.state.kind).toBe("canceled");
     await advance(t.base, BUILD_TIMEOUT_MS + 1_000);
     expect(await t.credits()).toBe(START);
+    expect(await workerJobs(t.base)).toEqual([]);
   });
 
   test("#1162: deleting mid-edit refunds the edit, and the working version stays", async () => {
@@ -357,7 +361,7 @@ describe("bugs from Let's Build It, refused by the machines", () => {
     // A second building version, which no step of the project made (only a
     // raw write can: app code can't insert versions, or create one by BUILD).
     const stray = await t.base.run((ctx) =>
-      ctx.db.insert("versions", { projectId: t.projectId, number: 7, purpose: "edit", request: "stray", cost: 0, state: { kind: "building", model: "primary" }, stateTimers: [] }),
+      ctx.db.insert("versions", { projectId: t.projectId, number: 7, purpose: "edit", request: "stray", cost: 0, state: { kind: "building", model: "primary", timeoutAt: Date.now() + BUILD_TIMEOUT_MS } }),
     );
     // Its ending is its own fact. The project's refusal (isItsBuild, by `from`) is recorded, not undone.
     expect(await t.report(SUCCEEDED, stray)).toEqual({ status: "done", from: "building", to: "ready", created: {} });
@@ -380,7 +384,7 @@ describe("bugs from Let's Build It, refused by the machines", () => {
     await advance(t.base, BUILD_TIMEOUT_MS + 1_000);
     expect((await t.versions())[0].state).toEqual({ kind: "timedOut", model: "primary", refunded: BUILD_COST });
     expect(await t.credits()).toBe(START);
-    expect(await t.timersOf(v1)).toEqual([]);
+    expect(await t.failing()).toEqual([]);
     expect((await t.historyOf("version", v1)).at(-1)).toMatchObject({ kind: "ignored", event: "TIMED_OUT", by: "timer" });
   });
 
@@ -393,12 +397,15 @@ describe("bugs from Let's Build It, refused by the machines", () => {
     // An operator forces it: no refund, as nothing ended the build.
     await purge(true);
     expect(await t.versions()).toEqual([]);
-    expect(await t.timersOf(v1)).toEqual([]);
     expect((await t.historyOf("version", v1)).at(-1)).toMatchObject({ kind: "purged", from: "building", by: "server", reasons: ["forced"] });
     // A rollback link would roll the DELETE back forever: CANCEL's receiver is gone.
     expect((await t.inspect())!.events.find((step) => step.event === "DELETE")).toMatchObject({ allowed: true });
     expect(await t.send(DELETE)).toMatchObject({ status: "done", from: "building", to: "deleted" });
     expect((await t.history()).at(-1)).toMatchObject({ kind: "ignored", event: "DELETE", reasons: [`version ${v1} refused CANCEL: No versions row with that ID.`] });
+    // Its deadline went with the row: past it, nothing is refunded and nothing fails.
+    await advance(t.base, BUILD_TIMEOUT_MS + 1_000);
+    expect(await t.credits()).toBe(START - BUILD_COST);
+    expect(await t.failing()).toEqual([]);
   });
 
   test("#753: a step that fails halfway rolls back whole: no refund, no state, no timer change, no link", async () => {
@@ -555,7 +562,7 @@ describe("transactions, links and the boundary", () => {
     expect((await t.report(FALLBACK, v1, "report-1")).status).toBe("done");
     expect(await t.report(FALLBACK, v1, "report-1")).toEqual({ status: "duplicate" });
     // Without the boundary, a second TRY_FALLBACK would have skipped a model.
-    expect((await t.versions())[0].state).toEqual({ kind: "building", model: "fallback" });
+    expect((await t.versions())[0].state).toMatchObject({ kind: "building", model: "fallback" });
     // The ID is kept per version, and only once the step is done: a refused
     // report doesn't use it up, and another version's report with that ID runs.
     expect((await t.report(FALLBACK, v1, "report-2")).status).toBe("done");
@@ -589,31 +596,49 @@ describe("transactions, links and the boundary", () => {
     const v1 = await t.building();
     // Ignored, the version would be ready, the report kept, and the project building forever.
     expect(await errorOf(t.report(SUCCEEDED, v1, "r1"))).toContain("The project's step broke.");
-    expect((await t.versions())[0].state.kind).toBe("building");
-    expect(await t.timersOf(v1)).toHaveLength(1);
+    expect((await t.versions())[0].state).toMatchObject({ kind: "building", timeoutAt: Date.now() + BUILD_TIMEOUT_MS });
     expect(await t.base.run((ctx) => ctx.db.query("reports").collect())).toEqual([]);
     bug.on = false;
     expect(await t.report(SUCCEEDED, v1, "r1")).toMatchObject({ status: "done", to: "ready" });
     expect(await t.state()).toEqual({ kind: "ready", current: v1 });
   });
 
-  test("a timeout whose project has a bug waits, failed, and the cron's check names it until it's rearmed and delivered", async () => {
+  test("a timeout whose project has a bug is recorded and retried, and the cron's check names it until retryTimers delivers it", async () => {
     const { bug, base } = withProjectBug();
     const t = await setup(START, base);
     await t.sendAll(BUILD);
     const v1 = await t.building();
+    const timeoutAt = (await t.deadlineOf(v1))!;
     await advance(t.base, BUILD_TIMEOUT_MS + 1_000);
-    // The link to the project threw, so the whole timeout rolled back: no refund yet, and the timer waits with its job failed.
-    expect((await t.versions())[0].state.kind).toBe("building");
+    // The link to the project threw, so the whole timeout rolled back: no refund yet, and the failure is recorded for a retry.
+    expect((await t.versions())[0].state).toMatchObject({ kind: "building", timeoutAt });
     expect(await t.credits()).toBe(START - BUILD_COST);
+    expect(await t.failing()).toEqual([
+      { machine: "version", subject: v1, state: "building", event: "TIMED_OUT", dueAt: timeoutAt, error: expect.stringContaining("The project's step broke."), attempts: 1, retryAt: timeoutAt + 60_000 },
+    ]);
     expect(await errorOf(t.base.mutation(internal.machines.checkTimers, {}))).toContain(`version TIMED_OUT on ${v1}`);
     bug.on = false;
-    await t.base.mutation(internal.machines.rearmTimer, { machine: "version", id: v1, event: "TIMED_OUT" });
+    expect(await t.base.mutation(internal.machines.retryTimers, { machine: "version" })).toBe(1);
     await advance(t.base, 100);
     expect((await t.versions())[0].state).toEqual({ kind: "timedOut", model: "primary", refunded: BUILD_COST });
     expect(await t.state()).toEqual({ kind: "failed", lastBuild: v1 });
     expect(await t.credits()).toBe(START);
+    expect(await t.failing()).toEqual([]);
     expect(await t.base.mutation(internal.machines.checkTimers, {})).toBeNull();
+  });
+
+  test("left alone, a failing timeout heals at its own retry a minute later, once the bug is fixed", async () => {
+    const { bug, base } = withProjectBug();
+    const t = await setup(START, base);
+    await t.sendAll(BUILD);
+    const v1 = await t.building();
+    await advance(t.base, BUILD_TIMEOUT_MS + 100);
+    expect(await t.failing()).toMatchObject([{ subject: v1, attempts: 1 }]);
+    bug.on = false;
+    await advance(t.base, 60_000);
+    expect((await t.versions())[0].state).toEqual({ kind: "timedOut", model: "primary", refunded: BUILD_COST });
+    expect(await t.credits()).toBe(START);
+    expect(await t.failing()).toEqual([]);
   });
 
   test("the results' validators are this machine's: `created` has only the tables it creates, and inspect's events are its own", () => {
@@ -651,10 +676,12 @@ describe("transactions, links and the boundary", () => {
     // Building it is Mia's to do, with her identity.
     expect(await t.withIdentity(MIA).mutation(api.projects.send, { projectId: quiz, event: BUILD })).toMatchObject({ status: "done" });
     expect(await t.mutation(internal.seed.seed, {})).toBeNull();
-    // Reset purges every row through its machines, so the build's timer goes with it.
+    // Reset purges every row through its machines, so the build's deadline goes with it.
     await t.mutation(internal.seed.reset, {});
     expect(await t.run(async (ctx) => [await ctx.db.query("projects").collect(), await ctx.db.query("versions").collect()])).toEqual([[], []]);
-    expect(await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).map((job) => job.state.kind))).toEqual(["canceled"]);
+    await advance(t, BUILD_TIMEOUT_MS + 1_000);
+    expect(await t.query(internal.machines.failingTimers, {})).toEqual([]);
+    expect(await workerJobs(t)).toEqual([]);
   });
 
   test("the endpoints around the machines: credits only go up, and a missing project reads as nothing", async () => {

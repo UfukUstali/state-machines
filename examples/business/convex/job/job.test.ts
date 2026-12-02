@@ -48,9 +48,8 @@ describe("one job", () => {
       deadline: Date.now() + HEARTBEAT_TIMEOUT_MS,
     });
     expect(await t.timers(id)).toMatchObject([{ event: "STALLED", dueAt: Date.now() + HEARTBEAT_TIMEOUT_MS }]);
-    // Each beat cancels and reschedules a scheduled function, and replaces the timer row.
-    const jobs = await t.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
-    expect(jobs.filter((item) => item.state.kind === "canceled")).toHaveLength(5);
+    // Each beat only moves the deadline in the state: nothing is scheduled per beat.
+    expect(await t.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).toEqual([]);
 
     expect(await t.report(id, { type: "SUCCEEDED", attempt: 1, output: "a drawing of a cat in a hat" })).toMatchObject({
       to: "succeeded",
@@ -211,7 +210,7 @@ describe("many jobs", () => {
 
   test("a send from any code backs off as long as the endpoint's would: the due time is the state's", async () => {
     // The timer is the machine's, not the endpoint's, so a send from internal
-    // code arms it for the same time.
+    // code sets the same deadline.
     const t = setup();
     const id = await t.enqueue(t.ana);
     await t.claim();

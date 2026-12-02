@@ -21,7 +21,7 @@ const scenarios: { title: string; machines: Manifest[] }[] = [
   { title: "5. Delivery dispatch", machines: [manifest("delivery")] },
 ];
 
-// Loading the catalog validates all links, creates and each timer's local policy.
+// Loading the catalog validates all links, creates, each timer's way out and its deadline's index.
 const fence = (code: string) => ["```mermaid", code, "```"].join("\n");
 // A booking telling a booking is a link too, but a linked view of one machine
 // would only point a state at its own box: its diagram's labels say it.
@@ -35,7 +35,7 @@ const markdown = [
   "",
   "Each diagram shows start transitions, shared-row births, roles, deadlines and declared links. Ignore isolates receiver refusals, including refused rollback links below them; any other exception fails the sender step. Rollback keeps the sender and receiver atomic. The rules show declarations, not whether a dynamic target list is empty at runtime.",
   "",
-  "A sends arrow can reach zero to many rows. Links are limited to four deep and 100 per step. A refused timer is spent; a thrown timer step keeps its timer with a failed job until rearmTimer. An after timer counts again after its own stay-put firing; an at timer is spent unless its deadline moves. Final states take no events and may be purged.",
+  "A sends arrow can reach zero to many rows. Links are limited to four deep and 100 per step. A timer is due at a time field of its state: `after` sets that field on entering the state, and again when it fires and the row stays; a plain `at` field is the effect's to write. A timer's event always has an unguarded way out, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `failingTimers` lists it, and `retryTimers` tries it now. Final states take no events and may be purged.",
   "",
   ...scenarios.flatMap(({ title, machines }) => [
     `## ${title}`,

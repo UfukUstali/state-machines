@@ -3,12 +3,14 @@
 // step rolls back on its own and the timer's step stands.
 import { defineSchema, defineTable, internalMutationGeneric, internalQueryGeneric, makeFunctionReference, mutationGeneric } from "convex/server";
 import { v } from "convex/values";
-import { defineMachine, defineMachines, deliveryArgs, machineTimers } from "@convex-dev/state-machines";
+import { defineMachine, defineMachines, deliveryArgs, timerRunArgs, timerRunReturns, timerWorkArgs, timerWorkReturns } from "@convex-dev/state-machines";
 import { components } from "./_generated/api";
 
 const state = v.union(v.object({ kind: v.literal("running") }), v.object({ kind: v.literal("done") }));
+// The source's TICK is due at `tickAt`, a second after it starts running.
+const sourceState = v.union(v.object({ kind: v.literal("running"), tickAt: v.number() }), v.object({ kind: v.literal("done") }));
 export const isolationSchema = defineSchema({
-  sources: defineTable({ state, stateTimers: machineTimers }),
+  sources: defineTable({ state: sourceState }).index("by_state_tickAt", ["state.kind", "state.tickAt"]),
   receivers: defineTable({ state }),
   notes: defineTable({ text: v.string() }),
 });
@@ -21,7 +23,7 @@ const source = defineMachine(
     states: {
       start: { on: { CREATE: { to: "running" } } },
       running: {
-        timers: { TICK: { after: 1_000 } },
+        timers: { TICK: { at: "tickAt", after: 1_000 } },
         on: {
           TICK: { to: "done", effect: "finish", sends: [{ machine: "receiver", event: "HOP", onRefused: "ignore" }] },
           GO: { sends: [{ machine: "receiver", event: "HOP", onRefused: "ignore" }] },
@@ -67,15 +69,19 @@ const delivery = makeFunctionReference<"mutation">("isolationProbe.fixture:deliv
   "mutation",
   "internal"
 >;
+const ref = (name: string) => makeFunctionReference(`isolationProbe.fixture:${name}`) as never;
 const catalog = defineMachines(isolationSchema, [source, receiver], {
   mutation: mutationGeneric,
   internalMutation: internalMutationGeneric,
   internalQuery: internalQueryGeneric,
   deliver: delivery,
   component: components.stateMachines,
+  timers: { worker: components.batchWorker, work: ref("timerWork"), run: ref("timerRun") },
 });
 const internal = catalog.internalMutation;
 export const deliver = internal({ args: deliveryArgs, handler: catalog.deliver });
+export const timerWork = catalog.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: catalog.timerWork });
+export const timerRun = internal({ args: timerRunArgs, returns: timerRunReturns, handler: catalog.timerRun });
 export const create = internal({
   args: {},
   handler: async (ctx) => {

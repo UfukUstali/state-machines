@@ -214,19 +214,21 @@ describe("a scheduled publish", () => {
     expect((await historyOf(p.t, "revision", second))[0]).toMatchObject({ event: "PUBLISH_DUE", to: "discarded", by: "timer" });
   });
 
-  test("a thrown timer effect is still failed work, visible to the operator and repairable by rearm", async () => {
+  test("a thrown timer effect is failing work, visible to the operator and retried once it's fixed", async () => {
     const p = await setup();
     await p.steps(p.first, SUBMIT, schedule(Date.now() + DAY));
     const publish = vi.spyOn(callbacks(revision).effects, "publish").mockRejectedValueOnce(new Error("Publisher unavailable."));
     await advance(p.t, DAY + 1_000);
     expect(await p.kinds(p.first)).toEqual(["scheduled"]);
-    expect(await p.t.query(internal.machines.failedTimers, {})).toEqual([{ machine: "revision", id: p.first, event: "PUBLISH_DUE", dueAt: expect.any(Number) }]);
+    expect(await p.t.query(internal.machines.failingTimers, {})).toEqual([
+      expect.objectContaining({ machine: "revision", subject: p.first, state: "scheduled", event: "PUBLISH_DUE", dueAt: Date.now() - 1_000, error: "Publisher unavailable." }),
+    ]);
     expect((await p.t.query(api.publishing.functions.revisionSteps, { revisionId: p.first }))!.timers).toEqual([{ event: "PUBLISH_DUE", dueAt: Date.now() - 1_000 }]);
     publish.mockRestore();
-    await p.t.mutation(internal.machines.rearmTimer, { machine: "revision", id: p.first, event: "PUBLISH_DUE" });
+    expect(await p.t.mutation(internal.machines.retryTimers, { machine: "revision" })).toBe(1);
     await advance(p.t, 1_000);
     expect(await p.kinds(p.first)).toEqual(["published"]);
-    expect(await p.t.query(internal.machines.failedTimers, {})).toEqual([]);
+    expect(await p.t.query(internal.machines.failingTimers, {})).toEqual([]);
   });
 
   test("manual publication rolls back with a broken supersession below its post", async () => {
@@ -239,7 +241,7 @@ describe("a scheduled publish", () => {
     expect((await p.t.run((ctx) => ctx.db.get("posts", p.postId)))!.state).toMatchObject({ kind: "published", live: p.first });
   });
 
-  test("a broken supersession fails scheduled publication, rolls back everything and can be rearmed", async () => {
+  test("a broken supersession fails scheduled publication, rolls back everything and is retried", async () => {
     const p = await published();
     const second = await p.edit();
     await p.steps(second, SUBMIT, schedule(Date.now() + DAY));
@@ -256,14 +258,14 @@ describe("a scheduled publish", () => {
     expect((await p.t.run((ctx) => ctx.db.get("posts", p.postId)))!.state).toMatchObject({ kind: "published", live: p.first });
     expect(await historyOf(p.t, "revision", second)).toEqual(history);
     expect(await timersOf(p.t, "revision", second)).toEqual([{ event: "PUBLISH_DUE", dueAt: Date.now() - 1 }]);
-    expect(await p.t.query(internal.machines.failedTimers, {})).toEqual([
-      { machine: "revision", id: second, event: "PUBLISH_DUE", dueAt: expect.any(Number) },
+    expect(await p.t.query(internal.machines.failingTimers, {})).toEqual([
+      expect.objectContaining({ machine: "revision", subject: second, event: "PUBLISH_DUE", error: "Supersession broke.", attempts: 1 }),
     ]);
-    await p.t.mutation(internal.machines.rearmTimer, { machine: "revision", id: second, event: "PUBLISH_DUE" });
-    await advance(p.t, 1);
+    expect(await p.t.mutation(internal.machines.retryTimers, { machine: "revision", event: "PUBLISH_DUE" })).toBe(1);
+    await advance(p.t, 100);
     expect(await p.kinds(p.first, second)).toEqual(["superseded", "published"]);
     expect((await p.t.run((ctx) => ctx.db.get("posts", p.postId)))!.state).toMatchObject({ kind: "published", live: second });
-    expect(await p.t.query(internal.machines.failedTimers, {})).toEqual([]);
+    expect(await p.t.query(internal.machines.failingTimers, {})).toEqual([]);
   });
 
   test("without the postOpen guard, an orphan publishes and records the ignored link", async () => {

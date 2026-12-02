@@ -48,7 +48,7 @@ export const payment = defineMachine(
       start: { on: { PLACE: { to: "awaiting", effect: "reserve", description: "The customer places an order; its stock is set aside while we wait for the card." } } },
       awaiting: {
         description: "The order is placed and its stock held, waiting for the card to be authorised; it has 30 minutes.",
-        timers: { NEVER_PAID: { after: WINDOW_MS, description: "30 minutes have passed and the card was never authorised." } },
+        timers: { NEVER_PAID: { at: "payBy", after: WINDOW_MS, description: "30 minutes have passed and the card was never authorised." } },
         on: {
           AUTHORISED: { to: "authorised", effect: "hold", description: "The payment provider authorises the card; the money is held but not yet taken." },
           NEVER_PAID: { to: "voided", effect: "expireUnpaid", sends: expired, description: "Nobody paid in time, so the order lapses, its stock goes back, and the order won't be sent." },
@@ -58,7 +58,7 @@ export const payment = defineMachine(
       authorised: {
         description: "The card is authorised but nothing has been taken yet; for 30 minutes the customer can still cancel free of charge.",
         // The free window: leaving `authorised` drops the capture.
-        timers: { WINDOW_CLOSED: { after: WINDOW_MS, description: "The 30-minute free cancellation window has closed." } },
+        timers: { WINDOW_CLOSED: { at: "windowClosesAt", after: WINDOW_MS, description: "The 30-minute free cancellation window has closed." } },
         on: {
           WINDOW_CLOSED: { to: "capturing", effect: "requestCapture", description: "The window is over, so we ask the provider to take the money." },
           ...cancellable,
@@ -85,6 +85,8 @@ export const payment = defineMachine(
   },
   {
     callers: { customer: signedInAs("customerId") },
+    // `payBy` and `windowClosesAt` are the library's, from their timers'
+    // `after`: the effects entering awaiting and authorised leave them out.
     effects: {
       reserve: async (ctx, { row }) => {
         await takeStock(ctx, row.lines);

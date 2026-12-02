@@ -42,8 +42,11 @@ test("server start events also require the internal brand", async () => {
 test("all operator handlers reject an unbranded caller at runtime", async () => {
   const s = await orderSetup();
   for (const call of [
-    () => s.t.run((ctx) => machines.failedTimers(ctx as never, {})),
-    () => s.t.run((ctx) => machines.rearmTimer(ctx as never, { machine: "payment", id: s.id, event: "NEVER_PAID" })),
+    () => s.t.run((ctx) => machines.failingTimers(ctx as never)),
+    () => s.t.run((ctx) => machines.retryTimers(ctx as never, { machine: "payment" })),
+    () => s.t.run((ctx) => machines.wakeTimers(ctx as never)),
+    () => s.t.run((ctx) => machines.timerWork(ctx as never, {} as never)),
+    () => s.t.run((ctx) => machines.timerRun(ctx as never, { items: [], stale: [] })),
     () => s.t.run((ctx) => machines.pruneHistory(ctx as never, { before: Date.now() })),
     () => s.t.run((ctx) => machines.deliver(ctx as never, { machine: "payment", id: s.id, event: "NEVER_PAID", dueAt: Date.now() })),
   ])

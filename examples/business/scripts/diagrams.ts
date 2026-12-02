@@ -44,7 +44,7 @@ const markdown = [
         "",
         // What it's for, in the rules' own words, before how it works.
         ...(machine.description ? [machine.description, ""] : []),
-        "Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.",
+        "Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A timer is due at a time field of its state: `after` sets that field on entering the state, and again when it fires and the row stays; a plain `at` field is the effect's to write. A timer's event always has an unguarded way out, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `failingTimers` lists it, and `retryTimers` tries it now. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.",
         "",
         fence(stateDiagram(machine)),
         "",

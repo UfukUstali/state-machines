@@ -11,8 +11,8 @@ export const lifecycleState = v.union(
   v.object({ kind: v.literal("open") }),
   v.object({ kind: v.literal("pending_customer"), askedAt: v.number() }),
   v.object({ kind: v.literal("on_hold"), reason: v.string() }),
-  // Closes itself after 7 days unless the customer replies.
-  v.object({ kind: v.literal("solved"), solvedAt: v.number() }),
+  // Closes itself at `closesAt`, 7 days on, unless the customer replies.
+  v.object({ kind: v.literal("solved"), solvedAt: v.number(), closesAt: v.number() }),
   v.object({ kind: v.literal("closed"), closedAt: v.number() }),
 );
 

@@ -48,7 +48,7 @@ describe("dispatch", () => {
     await d.as(dee, pizza, ACCEPT);
     expect(await d.state(pizza)).toEqual({ kind: "assigned", driver: dee });
     expect(await d.available(dee)).toBe(false);
-    // Accepting left `offered`, which cancelled its timer.
+    // Accepting left `offered`, and its deadline with it.
     await advance(d.t, OFFER_MS);
     expect((await d.state(pizza)).kind).toBe("assigned");
 

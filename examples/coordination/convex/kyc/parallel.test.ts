@@ -94,7 +94,7 @@ describe("suspension as a second machine on the row", () => {
     if (token.kind !== "email_unverified") throw new Error("No link.");
     expect(await m.user({ type: "VERIFY_EMAIL", token: token.token })).toMatchObject({ status: "rejected", reasons: ["The account is suspended."] });
     // The link's timer runs on while suspended: a different answer from
-    // kyc.ts, where suspending cancels it and lifting starts a fresh one.
+    // kyc.ts, where suspending stops it and lifting starts a fresh one.
     await advance(m.t, LINK_MS);
     expect((await m.row()).onboardingState.kind).toBe("link_expired");
   });

@@ -1,20 +1,21 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
-import type { GenericId } from "convex/values";
 import { vi } from "vitest";
-import { register } from "@convex-dev/state-machines/test";
+import { register, registerTimers, workerJobs } from "@convex-dev/state-machines/test";
 import { components } from "./_generated/api";
 import { machines } from "./machines";
 import schema from "./schema";
 export { asInternal, throughInternal } from "@convex-dev/state-machines/test";
 
 // Multiple dots in the file name, so the Convex bundler skips this file.
-// Every test instance gets the package's component.
+// Every test instance gets the package's component and Batch Worker, which
+// the timers run on.
 export const modules = import.meta.glob("./**/*.*s");
-/** A test instance with the stateMachines component registered, as convex.config.ts installs it. */
+/** A test instance with the stateMachines component and Batch Worker registered, as convex.config.ts installs them. */
 export const withComponent = <T extends Parameters<typeof register>[0]>(t: T) => {
   register(t);
+  registerTimers(t);
   return t;
 };
 
@@ -23,13 +24,15 @@ export type Test = ReturnType<typeof initConvexTest>;
 
 // Moves fake time on by `ms`, jumping from one due job to the next so a
 // three-day wait doesn't take three days of 50 ms steps. Each job runs at its
-// own due time, so what it schedules is due from then.
+// own due time, so what it schedules is due from then. The timers' loop is a
+// job in Batch Worker, which sleeps until the next deadline, so each timer is
+// delivered exactly at its deadline.
 export async function advance(t: Test, ms: number) {
   const until = Date.now() + ms;
   for (;;) {
     await settle(t);
     const jobs = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
-    const due = jobs.filter((job) => job.state.kind === "pending").map((job) => job.scheduledTime);
+    const due = [...jobs.filter((job) => job.state.kind === "pending").map((job) => job.scheduledTime), ...(await workerJobs(t)).map((job) => job.at)];
     const next = Math.min(...due);
     if (!(next <= until)) break;
     vi.advanceTimersByTime(Math.max(0, next - Date.now()));
@@ -62,22 +65,12 @@ export async function historyOf(t: Test, machine: string, subject: string) {
   return list.page;
 }
 
-// A machine's timers on its row: `<field>Timers`, beside its state. None once the row is gone.
-async function timersOnRow(t: Test, machine: string, subject: string) {
-  const { table, field } = machines.manifests.find((manifest) => manifest.name === machine)!;
-  return await t.run(async (ctx) => {
-    const row = (await ctx.db.get(table as never, subject as never)) as Record<string, unknown> | null;
-    return (row?.[`${field}Timers`] ?? []) as { event: string; dueAt: number; job: GenericId<"_scheduled_functions"> }[];
-  });
-}
-
-/** A row's pending timers. */
+/** A row's pending timers: the deadlines in its state, as `inspect` reports them. None once the row is gone. */
 export async function timersOf(t: Test, machine: string, subject: string) {
-  return (await timersOnRow(t, machine, subject)).map(({ event, dueAt }) => ({ event, dueAt }));
-}
-
-/** A timer's scheduled job state: "pending", "failed", "success", "canceled", or "none" with no such timer. */
-export async function jobOf(t: Test, machine: string, subject: string, event: string) {
-  const timer = (await timersOnRow(t, machine, subject)).find((item) => item.event === event);
-  return timer ? await t.run(async (ctx) => (await ctx.db.system.get("_scheduled_functions", timer.job))?.state.kind) : "none";
+  const { table, field, states } = machines.manifests.find((manifest) => manifest.name === machine)!;
+  return await t.run(async (ctx) => {
+    const state = ((await ctx.db.get(table as never, subject as never)) as Record<string, Record<string, unknown>> | null)?.[field];
+    const timers = states.find((item) => item.kind === state?.kind)?.timers ?? [];
+    return timers.flatMap(({ event, at }) => (at !== undefined ? [{ event, dueAt: state![at] as number }] : []));
+  });
 }

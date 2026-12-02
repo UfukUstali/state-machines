@@ -193,8 +193,8 @@ describe("suspension, and going back to where it was", () => {
     const link = await k.state();
     await advance(k.t, 10 * 60_000);
     await k.admin(SUSPEND);
-    // The timer isn't part of the state, so `resume: state` is the whole of
-    // it. Leaving the state cancelled the timer.
+    // `resume: state` is the whole of it, deadline included. Leaving the
+    // state stopped the timer: a deadline in `resume` is only data.
     expect(await k.state()).toMatchObject({ kind: "suspended", resume: link });
     expect(await k.timers()).toEqual([]);
     await advance(k.t, 60 * 60_000);

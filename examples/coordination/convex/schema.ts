@@ -1,6 +1,5 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { machineTimers } from "@convex-dev/state-machines";
 import { bookingState } from "./booking/states";
 import { deliveryState } from "./dispatch/states";
 import { accessState, kycState, onboardingState } from "./kyc/states";
@@ -9,10 +8,10 @@ import { postState, revisionState } from "./publishing/states";
 
 // Five scenarios, one app. Each machine's states are a union tagged with
 // `kind`, on its table's `state` field (each scenario's states.ts), or on
-// `<name>State` when a row holds two machines. A machine with timers keeps
-// them beside its state, in `stateTimers` (or `<name>StateTimers`), which only
-// the library writes. History is the machineHistory component's
-// (convex.config.ts). Everything else is plain app data.
+// `<name>State` when a row holds two machines. A timer is a deadline field in
+// its state, found through an index on that state's kind and deadline, which
+// the Batch Worker loop reads (machines.ts). History is the stateMachines
+// component's (convex.config.ts). Everything else is plain app data.
 export default defineSchema({
   // ------------------------------------------------------------ 1. Booking
   slots: defineTable({
@@ -26,11 +25,12 @@ export default defineSchema({
     // The identity's subject: the `customer` role checks it.
     customer: v.string(),
     state: bookingState,
-    stateTimers: machineTimers,
   })
     // Places taken are a count over this, per state. The line is the
     // waitlisted range, in joinedAt order (missing in every other state).
-    .index("by_slot_state", ["slotId", "state.kind", "state.joinedAt"]),
+    .index("by_slot_state", ["slotId", "state.kind", "state.joinedAt"])
+    .index("by_state_holdUntil", ["state.kind", "state.holdUntil"])
+    .index("by_state_offerUntil", ["state.kind", "state.offerUntil"]),
 
   // --------------------------------------------------- 2. Lobby and match
   matches: defineTable({
@@ -38,8 +38,7 @@ export default defineSchema({
     minPlayers: v.number(),
     maxPlayers: v.number(),
     state: matchState,
-    stateTimers: machineTimers,
-  }),
+  }).index("by_state_startsAt", ["state.kind", "state.startsAt"]),
   players: defineTable({
     matchId: v.id("matches"),
     name: v.string(),
@@ -64,10 +63,10 @@ export default defineSchema({
     title: v.string(),
     body: v.string(),
     state: revisionState,
-    stateTimers: machineTimers,
   })
     .index("by_post", ["postId", "number"])
-    .index("by_post_state", ["postId", "state.kind"]),
+    .index("by_post_state", ["postId", "state.kind"])
+    .index("by_state_publishAt", ["state.kind", "state.publishAt"]),
 
   // ------------------------------------------------- 4. Onboarding / KYC
   users: defineTable({
@@ -77,22 +76,23 @@ export default defineSchema({
     // needs the subject stored here.
     subject: v.string(),
     state: kycState,
-    stateTimers: machineTimers,
   })
     .index("by_email", ["email"])
     // The identity provider's webhook names the inquiry, not the user. While
     // suspended, the inquiry is in the remembered state, so it needs its own.
     .index("by_inquiry", ["state.inquiryId"])
-    .index("by_resumed_inquiry", ["state.resume.inquiryId"]),
+    .index("by_resumed_inquiry", ["state.resume.inquiryId"])
+    .index("by_state_expiresAt", ["state.kind", "state.expiresAt"]),
   // The same, as two machines on one row (kyc/parallel.ts), to compare.
-  // Only onboarding has a timer, so only it has a timer field.
+  // Only onboarding has a timer, so only it has a deadline index.
   members: defineTable({
     email: v.string(),
     subject: v.string(),
     onboardingState,
-    onboardingStateTimers: machineTimers,
     accessState,
-  }).index("by_inquiry", ["onboardingState.inquiryId"]),
+  })
+    .index("by_inquiry", ["onboardingState.inquiryId"])
+    .index("by_onboardingState_expiresAt", ["onboardingState.kind", "onboardingState.expiresAt"]),
   // The provider's webhook deliveries seen, by its own event ID, so a
   // redelivery runs once. The library keeps no receipts, so the app does.
   identityEvents: defineTable({ eventId: v.string() }).index("by_eventId", ["eventId"]),
@@ -106,8 +106,9 @@ export default defineSchema({
   deliveries: defineTable({
     order: v.string(),
     state: deliveryState,
-    stateTimers: machineTimers,
-  }).index("by_state_driver", ["state.kind", "state.driver"]),
+  })
+    .index("by_state_driver", ["state.kind", "state.driver"])
+    .index("by_state_expiresAt", ["state.kind", "state.expiresAt"]),
   // The driver's live position, one row per delivery on the road, so a ping
   // every few seconds never touches the delivery row the machine and its
   // readers read.

@@ -19,19 +19,20 @@ flowchart LR
 
 The money side of an order: the card is authorised, held for a free cancellation window, then charged, and refunded if the goods come back.
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A timer is due at a time field of its state: `after` sets that field on entering the state, and again when it fires and the row stays; a plain `at` field is the effect's to write. A timer's event always has an unguarded way out, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `failingTimers` lists it, and `retryTimers` tries it now. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "awaiting" as awaiting
+  awaiting : payBy
   note right of awaiting
 The order is placed and its stock held,
 waiting for the card to be authorised;
 it has 30 minutes.
   end note
   state "authorised" as authorised
-  authorised : authorisationId
+  authorised : authorisationId, windowClosesAt
   note right of authorised
 The card is authorised but nothing has
 been taken yet; for 30 minutes the
@@ -119,7 +120,7 @@ From `refunding`:
 
 The goods side of an order: the warehouse packs it once the free cancellation window has closed, ships it once it's paid for, and takes it back if it's returned.
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A timer is due at a time field of its state: `after` sets that field on entering the state, and again when it fires and the row stays; a plain `at` field is the effect's to write. A timer's event always has an unguarded way out, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `failingTimers` lists it, and `retryTimers` tries it now. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
@@ -201,12 +202,13 @@ From `delivered`:
 
 A customer's SaaS subscription: a free trial, then billing every 30 days, with retries and a grace period when a payment fails, and pauses on request.
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A timer is due at a time field of its state: `after` sets that field on entering the state, and again when it fires and the row stays; a plain `at` field is the effect's to write. A timer's event always has an unguarded way out, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `failingTimers` lists it, and `retryTimers` tries it now. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "trialing" as trialing
+  trialing : trialEndsAt
   note right of trialing
 The customer is trying the product free
 for 14 days, with full access.
@@ -343,7 +345,7 @@ flowchart LR
 
 A document going through sign-off: its owner names the approvers, and it is approved when they all approve, or rejected as soon as one rejects.
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A timer is due at a time field of its state: `after` sets that field on entering the state, and again when it fires and the row stays; a plain `at` field is the effect's to write. A timer's event always has an unguarded way out, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `failingTimers` lists it, and `retryTimers` tries it now. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
@@ -404,7 +406,7 @@ From `rejected`:
 
 One approver's decision on one round of a document's review; if they take more than 48 hours, the document's owner is told.
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A timer is due at a time field of its state: `after` sets that field on entering the state, and again when it fires and the row stays; a plain `at` field is the effect's to write. A timer's event always has an unguarded way out, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `failingTimers` lists it, and `retryTimers` tries it now. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
@@ -496,7 +498,7 @@ flowchart LR
 
 A support ticket as agents and customers see it: open, waiting on the customer, on hold, solved, then closed a week after it was solved.
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A timer is due at a time field of its state: `after` sets that field on entering the state, and again when it fires and the row stays; a plain `at` field is the effect's to write. A timer's event always has an unguarded way out, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `failingTimers` lists it, and `retryTimers` tries it now. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
@@ -521,7 +523,7 @@ reason; the resolution clock keeps
 running.
   end note
   state "solved" as solved
-  solved : solvedAt
+  solved : solvedAt, closesAt
   note right of solved
 An agent has solved the ticket; it
 closes itself after 7 days unless the
@@ -582,7 +584,7 @@ From `solved`:
 
 The first-response SLA clock: an agent must reply within an hour of an urgent ticket opening, or 8 hours of a normal one.
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A timer is due at a time field of its state: `after` sets that field on entering the state, and again when it fires and the row stays; a plain `at` field is the effect's to write. A timer's event always has an unguarded way out, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `failingTimers` lists it, and `retryTimers` tries it now. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
@@ -625,7 +627,7 @@ From `due`:
 
 The resolution SLA clock: the ticket must be solved within 4 hours if urgent or 3 days if normal, not counting time spent waiting on the customer.
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A timer is due at a time field of its state: `after` sets that field on entering the state, and again when it fires and the row stays; a plain `at` field is the effect's to write. A timer's event always has an unguarded way out, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `failingTimers` lists it, and `retryTimers` tries it now. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2
@@ -693,7 +695,7 @@ From `met`:
 
 A user's AI generation job, run by outside workers: queued, claimed by a worker, retried with a growing wait if it fails or goes quiet, and given up after four runs.
 
-Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
+Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A timer is due at a time field of its state: `after` sets that field on entering the state, and again when it fires and the row stays; a plain `at` field is the effect's to write. A timer's event always has an unguarded way out, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `failingTimers` lists it, and `retryTimers` tries it now. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.
 
 ```mermaid
 stateDiagram-v2

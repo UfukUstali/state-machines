@@ -41,13 +41,13 @@ export async function writes() {
   // @ts-expect-error the fulfillment belongs to its machine
   await ctx.db.patch("orders", orderId, { fulfillmentState: { kind: "shipped", carrier: "DPD", trackingNumber: "1", shippedAt: 1 } });
   // @ts-expect-error so does the payment
-  await ctx.db.patch("orders", orderId, { paymentState: { kind: "awaiting" } });
+  await ctx.db.patch("orders", orderId, { paymentState: { kind: "awaiting", payBy: 1 } });
   // @ts-expect-error orders are created by a machine's create()
   await ctx.db.insert("orders", {} as never);
   // @ts-expect-error delete must go through internal purge()
   await ctx.db.delete("orders", orderId);
-  // @ts-expect-error the payment's timers are its machine's too
-  await ctx.db.patch("orders", orderId, { paymentStateTimers: [] });
+  // @ts-expect-error a timer's deadline is part of the payment's state: keeping the window open by hand is its machine's too
+  await ctx.db.patch("orders", orderId, { paymentState: { kind: "authorised", authorisationId: "a", windowClosesAt: 1 } });
   // @ts-expect-error a document's ID isn't an order's
   await payment.send(ctx, documentId, { type: "CANCEL" });
 }

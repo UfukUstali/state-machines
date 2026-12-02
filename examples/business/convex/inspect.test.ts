@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import { fulfillment } from "./order/fulfillment";
-import { payment } from "./order/payment";
+import { payment, WINDOW_MS } from "./order/payment";
 import { created, errorOf, initConvexTest, orderSetup } from "./test.setup";
 
 // What `inspect` tells a caller: only its own roles' events, never a row's
@@ -32,12 +32,11 @@ test("every scenario's row inspection hides its birth event", async () => {
   for (const [event, steps] of inspections) expect(steps!.events.map((step) => step.event as string).includes(event), event).toBe(false);
 });
 
-test("inspect is null for an unrelated caller and returns no scheduled job state for an allowed caller", async () => {
+test("inspect is null for an unrelated caller, and gives an allowed caller the pending timers from the state's deadlines", async () => {
   const s = await orderSetup();
   expect(await s.t.withIdentity({ subject: "stranger" }).run((ctx) => payment.inspect(ctx, s.id))).toBeNull();
   const inspection = await s.ana.run((ctx) => payment.inspect(ctx, s.id));
-  expect(inspection).toMatchObject({ timers: [{ event: "NEVER_PAID" }] });
-  expect(inspection!.timers[0]).not.toHaveProperty("jobState");
+  expect(inspection!.timers).toEqual([{ event: "NEVER_PAID", dueAt: Date.now() + WINDOW_MS }]);
 });
 
 test("inspect validates supplied payloads rather than handing malformed data to guards", async () => {

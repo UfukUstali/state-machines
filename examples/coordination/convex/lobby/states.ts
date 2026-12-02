@@ -1,15 +1,15 @@
 import { v } from "convex/values";
 
 // A lobby that becomes a match. The match is the parent row and each player
-// is a child row with a machine of their own. The countdown's timer is the
-// match machine's (match.ts), beside the state in `stateTimers`.
+// is a child row with a machine of their own. The countdown's deadline,
+// `startsAt`, is its timer's (match.ts): the library sets it.
 export const matchState = v.union(
   // Created, nobody in yet. It lives for one mutation: a start transition
   // can't create rows, so the host's player is created by the JOIN after it.
   v.object({ kind: v.literal("empty") }),
   v.object({ kind: v.literal("waiting"), host: v.id("players") }),
   // Everyone's ready and the host started it. Leaving cancels it.
-  v.object({ kind: v.literal("countdown"), host: v.id("players") }),
+  v.object({ kind: v.literal("countdown"), host: v.id("players"), startsAt: v.number() }),
   // Nobody hosts a running match.
   v.object({ kind: v.literal("in_progress"), startedAt: v.number() }),
   // The last one standing won.

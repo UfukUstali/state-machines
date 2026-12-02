@@ -37,12 +37,12 @@ export const version = defineMachine(
       start: { on: { BUILD: { to: "building", effect: "firstModel", description: "Its project starts a build, for a new game, a retry or an edit; it begins with the first model." } } },
       building: {
         description: "A model is generating this version; it has 20 seconds before the watchdog gives up.",
-        timers: { TIMED_OUT: { after: BUILD_TIMEOUT_MS, description: "The watchdog: 20 seconds have passed since the build began, with no finished game." } },
+        timers: { TIMED_OUT: { at: "timeoutAt", after: BUILD_TIMEOUT_MS, description: "The watchdog: 20 seconds have passed since the build began, with no finished game." } },
         on: {
           SUCCEEDED: { to: "ready", effect: "finish", sends: [{ machine: "project", event: "BUILD_SUCCEEDED", onRefused: "ignore" }], description: "The generation pipeline reports a finished game; the project switches to it." },
           FAILED: { to: "failed", effect: "refundFailure", sends: [{ machine: "project", event: "BUILD_FAILED", onRefused: "ignore" }], description: "The pipeline reports an error it can't recover from; the credits go back, and the project hears the build failed." },
           TIMED_OUT: { to: "timedOut", effect: "refundTimeout", sends: [{ machine: "project", event: "BUILD_FAILED", onRefused: "ignore" }], description: "The watchdog gives up on the build; the credits go back, and the project hears it failed." },
-          // No `to`: stays building, with the same deadline.
+          // No `to`: stays building, with the same deadline (the library keeps timeoutAt).
           TRY_FALLBACK: { guard: "hasFallbackModel", effect: "tryNextModel", description: "The current model couldn't make the game, so the pipeline moves on to the next one; the build carries on within the same 20 seconds." },
           // The project asked, so nothing is sent back to it.
           CANCEL: { to: "cancelled", effect: "refundCancel", description: "Its project was deleted mid-build; the build stops and the credits go back." },
@@ -58,7 +58,8 @@ export const version = defineMachine(
     guards: {
       hasFallbackModel: (_ctx, { state }) => nextModel(state.model) !== undefined,
     },
-    // Each returns the whole state it enters.
+    // Each returns the whole state it enters, but for building's timeoutAt,
+    // which the library sets from the timer's `after`.
     effects: {
       firstModel: async () => ({ kind: "building", model: MODELS[0] }),
       // hasFallbackModel passed, so there is a next one.

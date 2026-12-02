@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { api } from "../_generated/api";
+import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { advance, created, historyOf, initConvexTest, internalRun, errorOf, timersOf } from "../test.setup";
+import { advance, created, historyOf, initConvexTest, internalRun, errorOf, timersOf, workerJobs } from "../test.setup";
 import { AUTO_CLOSE_MS, DAY, HOUR, lifecycle } from "./ticket";
 
 // Scenario 4: a support ticket, with three machines on one row: the
@@ -62,6 +62,9 @@ describe("the clocks", () => {
       to: "solved",
     });
     expect((await s.row()).resolutionState).toEqual({ kind: "met", remainingMs: 2.5 * HOUR });
+    // The auto-close's deadline is part of the solved state: the library set it on entering.
+    expect((await s.row()).lifecycleState).toEqual({ kind: "solved", solvedAt: Date.now(), closesAt: Date.now() + AUTO_CLOSE_MS });
+    expect(await timersOf(s.t, "lifecycle", s.id)).toEqual([{ event: "AUTO_CLOSE", dueAt: Date.now() + AUTO_CLOSE_MS }]);
     await advance(s.t, AUTO_CLOSE_MS + 60_000, 60 * 60_000);
     expect((await s.row()).lifecycleState).toEqual({ kind: "closed", closedAt: expect.any(Number) });
   });
@@ -155,7 +158,7 @@ describe("the edges", () => {
   });
 });
 
-test("forced internal purge cancels every sibling's timers and records each machine", async () => {
+test("forced internal purge takes every sibling's deadlines with it and records each machine", async () => {
   const s = await setup();
   await internalRun(s.t, (ctx) => lifecycle.purge(ctx, s.id, { force: true }));
   expect(await s.t.run((ctx) => ctx.db.get("tickets", s.id))).toBeNull();
@@ -163,9 +166,10 @@ test("forced internal purge cancels every sibling's timers and records each mach
     expect(await timersOf(s.t, machine, s.id)).toEqual([]);
     expect((await historyOf(s.t, machine, s.id)).at(-1)).toMatchObject({ kind: "purged", event: "", to: "", by: "server" });
   }
-  // Every timer's job was cancelled, so none runs or waits.
+  // Past every deadline the row had, nothing runs or fails, and the timers' loop is asleep.
   await advance(s.t, 5 * HOUR);
-  expect((await s.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).filter((job) => job.state.kind !== "canceled")).toEqual([]);
+  expect(await s.t.query(internal.machines.failingTimers, {})).toEqual([]);
+  expect(await workerJobs(s.t)).toEqual([]);
 });
 
 test("purge refuses public code and unfinished siblings, then accepts a final row", async () => {

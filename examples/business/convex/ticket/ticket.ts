@@ -14,7 +14,7 @@ import schema from "../schema";
 // final states.
 //
 // The customer's OPEN starts all three. Each clock's start works out its
-// due time from the row's priority, and arms its timer.
+// due time from the row's priority, its timer's deadline (`dueAt`).
 
 export const HOUR = 60 * 60 * 1000;
 export const DAY = 24 * HOUR;
@@ -75,7 +75,7 @@ export const lifecycle = defineMachine(
       },
       solved: {
         description: "An agent has solved the ticket; it closes itself after 7 days unless the customer replies.",
-        timers: { AUTO_CLOSE: { after: AUTO_CLOSE_MS, description: "7 days have passed since the ticket was solved without the customer replying." } },
+        timers: { AUTO_CLOSE: { at: "closesAt", after: AUTO_CLOSE_MS, description: "7 days have passed since the ticket was solved without the customer replying." } },
         on: {
           AUTO_CLOSE: { to: "closed", effect: "close", description: "The customer didn't come back within a week, so the ticket closes for good." },
           CUSTOMER_REPLY: { to: "open", sends: [reopened], description: "The customer replies to a solved ticket, which reopens it and starts the resolution clock again." },
@@ -89,7 +89,7 @@ export const lifecycle = defineMachine(
     effects: {
       ask: async () => ({ kind: "pending_customer", askedAt: Date.now() }),
       hold: async (_ctx, { event }) => ({ kind: "on_hold", reason: event.reason }),
-      // Solving is a public reply too.
+      // Solving is a public reply too. The library sets closesAt from AUTO_CLOSE's `after`.
       solve: async () => ({ kind: "solved", solvedAt: Date.now() }),
       close: async () => ({ kind: "closed", closedAt: Date.now() }),
     },

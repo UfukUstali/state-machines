@@ -2,19 +2,19 @@ import { v } from "convex/values";
 
 // An order's two machines, as two unions on the same row: `paymentState` and
 // `fulfillmentState`. They move on their own, and each member holds only that
-// state's data. The payment's timers sit beside it on the row, in
-// `paymentStateTimers` (schema.ts). The order's lines and total are plain app
-// data next to them, and stock is plain app data on `products`.
+// state's data, the payment's timers' deadlines included. The order's lines
+// and total are plain app data next to them, and stock is plain app data on
+// `products`.
 
 // The money. The provider reports every step after `awaiting`, apart from
 // the two timers and the customer's cancel.
 export const paymentState = v.union(
-  // Placed, its stock held, waiting for the card. Unpaid after 30 minutes,
-  // it gives the stock back.
-  v.object({ kind: v.literal("awaiting") }),
-  // Authorised, nothing taken yet. Until its timer fires, the customer can
-  // cancel free of charge.
-  v.object({ kind: v.literal("authorised"), authorisationId: v.string() }),
+  // Placed, its stock held, waiting for the card. Unpaid by `payBy`, 30
+  // minutes on, it gives the stock back.
+  v.object({ kind: v.literal("awaiting"), payBy: v.number() }),
+  // Authorised, nothing taken yet. Until `windowClosesAt`, 30 minutes on, the
+  // customer can cancel free of charge.
+  v.object({ kind: v.literal("authorised"), authorisationId: v.string(), windowClosesAt: v.number() }),
   // The window closed. The capture is with the provider.
   v.object({ kind: v.literal("capturing"), authorisationId: v.string() }),
   v.object({ kind: v.literal("captured"), chargeId: v.string(), capturedAt: v.number() }),

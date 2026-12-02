@@ -167,7 +167,8 @@ export const kyc = defineMachine(
       appeal: async (_ctx, { state, event }) => ({ kind: "appeal", inquiryId: state.inquiryId, reason: state.reason, message: event.message }),
       upholdAppeal: async (_ctx, { state }) => ({ kind: "verified", inquiryId: state.inquiryId, verifiedAt: Date.now() }),
       denyAppeal: async (_ctx, { state }) => ({ kind: "rejected", inquiryId: state.inquiryId, reason: state.reason, appealed: true }),
-      // The state it leaves, as it is: no timer in it to drop.
+      // The state it leaves, as it is. A deadline in `resume` is only data:
+      // no timer is due while suspended, and LIFT gives the link a fresh one.
       suspend: async (_ctx, { state, event }) => ({ kind: "suspended", reason: event.reason, suspendedAt: Date.now(), resume: state }),
       // Every LIFT branch: the remembered state is the next one. The types
       // allow any of the seven here; the library refuses a `kind` that isn't

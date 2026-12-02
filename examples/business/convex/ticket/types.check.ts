@@ -30,8 +30,8 @@ export async function creating() {
   );
 }
 
-// Several timers in one state compile. Parallel clocks need separate
-// machines because their states don't follow the lifecycle's.
+// A timer is due at a number field of its state. Parallel clocks need
+// separate machines because their states don't follow the lifecycle's.
 const probe = {
   name: "resolutionProbe",
   table: "tickets",
@@ -52,8 +52,8 @@ defineMachine(
     states: {
       start: { on: { OPEN: { to: "running", effect: "start" } } },
       running: {
-        timers: { MISSED: { at: "dueAt" }, NUDGE: { after: 60_000 } },
-        on: { PAUSE: { to: "paused", effect: "pause" }, MISSED: { to: "breached", effect: "breach" }, NUDGE: {} },
+        timers: { MISSED: { at: "dueAt" } },
+        on: { PAUSE: { to: "paused", effect: "pause" }, MISSED: { to: "breached", effect: "breach" } },
       },
       paused: {},
       breached: {},
@@ -80,3 +80,19 @@ defineMachine(
   },
   code,
 );
+// A timer names its deadline field: `after` alone sets none.
+const afterOnly = {
+  ...probe,
+  states: {
+    start: { on: { OPEN: { to: "running", effect: "start" } } },
+    running: {
+      timers: { MISSED: { after: 60_000 } },
+      on: { PAUSE: { to: "paused", effect: "pause" }, MISSED: { to: "breached", effect: "breach" } },
+    },
+    paused: {},
+    breached: {},
+    met: {},
+  },
+} as const;
+// @ts-expect-error MISSED has `after` but no `at`
+defineMachine(schema, afterOnly, code);

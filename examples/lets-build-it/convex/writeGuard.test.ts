@@ -59,9 +59,9 @@ describe("the runtime guard", () => {
     expect(await t.tables()).toEqual(before.tables);
   });
 
-  test("a machine's timers are the library's, like its state", async () => {
+  test("a machine's deadline is part of its state: pushing back the watchdog by hand throws", async () => {
     const t = await setup();
-    expect(await t.attempt("patchTimers")).toBe("STATE_WRITE_OUTSIDE_MACHINE");
+    expect(await t.attempt("patchDeadline")).toBe("STATE_WRITE_OUTSIDE_MACHINE");
   });
 
   test("the app's own fields are still the app's", async () => {

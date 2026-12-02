@@ -66,7 +66,7 @@ export const booking = defineMachine(
       },
       held: {
         description: "A place is held for this customer for 10 minutes while they pay.",
-        timers: { HOLD_LAPSED: { after: HOLD_MS, description: "Ten minutes have passed since the place was held and the customer still hasn't paid." } },
+        timers: { HOLD_LAPSED: { at: "holdUntil", after: HOLD_MS, description: "Ten minutes have passed since the place was held and the customer still hasn't paid." } },
         on: {
           PAY: { to: "confirmed", effect: "confirm", description: "The payment provider reports that the customer paid, so the place is theirs." },
           HOLD_LAPSED: { to: "expired", effect: "lapse", sends: [offer], description: "The customer didn't pay in time; the hold ends and the place is offered to the first booking on the waitlist." },
@@ -84,7 +84,7 @@ export const booking = defineMachine(
       },
       offered: {
         description: "A place came free and is kept for this customer for 15 minutes while they pay.",
-        timers: { OFFER_LAPSED: { after: OFFER_MS, description: "Fifteen minutes have passed since the place was offered and the customer still hasn't paid." } },
+        timers: { OFFER_LAPSED: { at: "offerUntil", after: OFFER_MS, description: "Fifteen minutes have passed since the place was offered and the customer still hasn't paid." } },
         on: {
           PAY: { to: "confirmed", effect: "confirm", description: "The payment provider reports that the customer paid for the offered place, so it's theirs." },
           OFFER_LAPSED: { to: "expired", effect: "lapse", sends: [offer], description: "The customer didn't take up the offer in time; the place passes to the next booking in line." },

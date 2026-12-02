@@ -122,7 +122,7 @@ function done<Result extends { status: string }>(result: Result, what: string) {
   return result as Extract<Result, { status: "done" }>;
 }
 
-// Removes every row, through the machines, so pending timers are cancelled.
+// Removes every row, through the machines, so their deadlines go with them.
 // History stays, ending with each row's purge. Local use only.
 export const reset = internalMutation({
   args: {},

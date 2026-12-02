@@ -1,33 +1,36 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
 import type { GenericDataModel, GenericQueryCtx } from "convex/server";
-import type { GenericId } from "convex/values";
 import { vi } from "vitest";
 import { api, components } from "./_generated/api";
 import schema from "./schema";
 import type { MutationCtx } from "./functions";
 import { machines } from "./machines";
 import type { InternalCtx } from "@convex-dev/state-machines";
-import { register, throughInternal } from "@convex-dev/state-machines/test";
-export { asInternal, throughInternal } from "@convex-dev/state-machines/test";
+import { register, registerTimers, throughInternal } from "@convex-dev/state-machines/test";
+export { asInternal, throughInternal, workerJobs } from "@convex-dev/state-machines/test";
 
 // Multiple dots in the file name, so the Convex bundler skips this file.
-// Every test instance gets the package's component.
+// Every test instance gets the package's component and Batch Worker, which
+// the timers run on.
 export const modules = import.meta.glob("./**/*.*s");
-/** A test instance with the stateMachines component registered, as convex.config.ts installs it. */
+/** A test instance with the stateMachines component and Batch Worker registered, as convex.config.ts installs them. */
 export const withComponent = <T extends Parameters<typeof register>[0]>(t: T) => {
   register(t);
+  registerTimers(t);
   return t;
 };
 
 export const initConvexTest = () => withComponent(convexTest(schema, modules));
 export type Test = ReturnType<typeof initConvexTest>;
 
-// Moves fake time on by `ms`, letting everything due on the way run. A
-// timer's delivery can schedule an action, and the action a mutation that
-// arms the next timer, so time moves in steps and each step runs until it
-// settles. `step` is the grain: 50 ms for seconds, more for days.
-export async function advance(t: Test, ms: number, step = Math.max(50, Math.floor(ms / 400))) {
+// Moves fake time on by `ms`, letting everything due on the way run, the
+// timers' loop included. A timer's delivery can schedule an action, and the
+// action a mutation that sets the next deadline, so time moves in steps and
+// each step runs until it settles. `step` is the grain: 50 ms for seconds,
+// more for days, when a timer is delivered at the first step past its
+// deadline.
+export async function advance(t: { finishInProgressScheduledFunctions(): Promise<void> }, ms: number, step = Math.max(50, Math.floor(ms / 400))) {
   const until = Date.now() + ms;
   for (;;) {
     for (let hop = 0; hop < 4; hop++) {
@@ -67,12 +70,13 @@ export async function orderSetup() {
   return { t, ana, productId, id };
 }
 
-/** A machine's pending timers on a row: its `<field>Timers`, beside its state. None once the row is gone. */
+/** A machine's pending timers on a row: the deadlines in its state, as `survey` reports them. None once the row is gone. */
 export const timersOf = (t: Test, machine: string, subject: string) =>
   t.run(async (ctx) => {
-    const { table, field } = machines.manifests.find((manifest) => manifest.name === machine)!;
-    const row = (await ctx.db.get(table as never, subject as never)) as Record<string, unknown> | null;
-    return (row?.[`${field}Timers`] ?? []) as { event: string; dueAt: number; job: GenericId<"_scheduled_functions"> }[];
+    const { table, field, states } = machines.manifests.find((manifest) => manifest.name === machine)!;
+    const state = ((await ctx.db.get(table as never, subject as never)) as Record<string, Record<string, unknown>> | null)?.[field];
+    const timers = states.find((item) => item.kind === state?.kind)?.timers ?? [];
+    return timers.flatMap(({ event, at }) => (at !== undefined ? [{ event, dueAt: state![at] as number }] : []));
   });
 /** A row's history, oldest first, as the component keeps it. */
 export async function historyOf(t: { run<R>(fn: (ctx: { runQuery: GenericQueryCtx<GenericDataModel>["runQuery"] }) => Promise<R>): Promise<R> }, machine: string, subject: string) {

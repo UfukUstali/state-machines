@@ -8,7 +8,7 @@ import { firstResponse, lifecycle, resolution } from "./ticket";
 // who may send it is the lifecycle's roles, and the links and the clocks'
 // timers are the machines'.
 
-// The customer's OPEN starts all three machines; the clocks' starts arm their timers.
+// The customer's OPEN starts all three machines; the clocks' starts set their deadlines.
 export const open = mutation({
   returns: lifecycle.results.create,
   args: { event: v.optional(lifecycle.startEvents.customer), subject: v.string(), priority: v.union(v.literal("normal"), v.literal("urgent")) },

@@ -2,8 +2,8 @@ import { v } from "convex/values";
 
 // One delivery, from the shop to the door. A driver is offered it for 30
 // seconds at a time; whoever passes (or doesn't answer) goes on `passedOn`,
-// so the next offer goes to someone else. The offer's timer is the machine's
-// (delivery.ts), beside the state in `stateTimers`.
+// so the next offer goes to someone else. The offer's timer is due at its
+// `expiresAt` (delivery.ts).
 //
 // The driver's live position isn't here, or anywhere on the delivery's row:
 // it changes every few seconds, so it has a table of its own

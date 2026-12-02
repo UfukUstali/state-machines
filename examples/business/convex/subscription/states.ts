@@ -10,8 +10,9 @@ import { v } from "convex/values";
 export const plan = v.union(v.literal("basic"), v.literal("pro"));
 
 export const subscriptionState = v.union(
-  // 14 days free. The trial's end is a timer, 14 days after it starts.
-  v.object({ kind: v.literal("trialing") }),
+  // 14 days free. The trial's end is a timer at `trialEndsAt`, 14 days after
+  // it starts.
+  v.object({ kind: v.literal("trialing"), trialEndsAt: v.number() }),
   v.object({ kind: v.literal("active"), periodStart: v.number(), periodEnd: v.number() }),
   // Dunning: an invoice failed, and the next retry is due at `nextRetryAt`
   // (days 1, 3 and 7 after the failure). The retry's timer is at that field.

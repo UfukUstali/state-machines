@@ -1,8 +1,8 @@
 import type { Code } from "../capture.setup";
 import type { Infer } from "convex/values";
-import { makeFunctionReference } from "convex/server";
+import { makeFunctionReference, type GenericMutationCtx, type GenericQueryCtx } from "convex/server";
 import { defineMachine, defineMachines, type InternalCtx } from "@convex-dev/state-machines";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { DataModel, Doc, Id } from "./_generated/dataModel";
 import { booking } from "./booking/booking";
 import { delivery } from "./dispatch/delivery";
 import type { MutationCtx } from "./functions";
@@ -40,7 +40,7 @@ export async function bookingShortcuts(slotId: Id<"slots">) {
   // @ts-expect-error offering a place by writing the state
   await ctx.db.patch("bookings", bookingId, { state: { kind: "offered", offeredAt: 0 } });
   // @ts-expect-error a machine owns inserts too
-  await ctx.db.insert("bookings", { slotId, customer: "Mia", state: { kind: "held" }, stateTimers: [] });
+  await ctx.db.insert("bookings", { slotId, customer: "Mia", state: { kind: "held", holdUntil: 0 } });
   // @ts-expect-error a birth takes an event, not an initial state
   await booking.create(ctx, { slotId, customer: "Mia", state: { kind: "held" } }, { type: "REQUEST" });
   // @ts-expect-error every birth needs its start event
@@ -54,10 +54,10 @@ export async function bookingShortcuts(slotId: Id<"slots">) {
   await booking.send(ctx, bookingId, { type: "HOLD_LAPSED" });
   // @ts-expect-error send takes no request receipt
   await booking.send(ctx, bookingId, { type: "CANCEL" }, { requestId: "retry" });
-  // @ts-expect-error use internal purge(), which cancels timers and records deletion
+  // @ts-expect-error use internal purge(), which records deletion
   await ctx.db.delete("bookings", bookingId);
-  // @ts-expect-error a booking's timers belong to the booking machine, like its state
-  await ctx.db.patch("bookings", bookingId, { stateTimers: [] });
+  // @ts-expect-error a hold's deadline is its state's, so pushing it back is a state write
+  await ctx.db.patch("bookings", bookingId, { state: { kind: "held", holdUntil: Date.now() + 60_000 } });
   await ctx.db.patch("bookings", bookingId, { customer: "Mia Lee" });
 }
 
@@ -65,7 +65,10 @@ const bookingBase = {
   name: "bookingProbe", table: "bookings", callers: { customer: "Customer only." },
   events: { customer: { REQUEST: {} } }, guards: { placeFree: "Full." },
 } as const;
-const bookingEnds = { held: {}, waitlisted: {}, offered: {}, confirmed: {}, checked_in: {}, completed: {}, no_show: {}, cancelled: {}, expired: {} } as const;
+// held's only data is its timer's deadline, so entering it needs no effect.
+const hold = { timers: { EXPIRE: { at: "holdUntil", after: 1 } } } as const;
+const expire = { EXPIRE: {} } as const;
+const bookingEnds = { held: { ...hold, on: expire }, waitlisted: {}, offered: {}, confirmed: {}, checked_in: {}, completed: {}, no_show: {}, cancelled: {}, expired: {} } as const;
 
 defineMachine(schema, {
   ...bookingBase,
@@ -112,7 +115,7 @@ export const passHostTooLittle: Effect<typeof match, "passHost"> = async () => (
 export const wrongHostKind: Effect<typeof match, "passHost"> = async () => ({ kind: "countdown", host: playerId });
 
 export async function publishingShortcuts() {
-  // @ts-expect-error writing a deadline would skip moving the timer
+  // @ts-expect-error rescheduling by writing the deadline skips SCHEDULE's guard
   await ctx.db.patch("revisions", revisionId, { state: { kind: "scheduled", publishAt: 0 } });
   // App data can still be edited after publication: the endpoint enforces this.
   await ctx.db.patch("revisions", revisionId, { body: "Edited after publishing." });
@@ -167,7 +170,8 @@ defineMachine(schema, {
   states: {
     start: { on: { REQUEST: { to: "held" } } },
     ...bookingEnds,
-    held: { on: {
+    held: { ...hold, on: {
+      ...expire,
       // @ts-expect-error every link must choose a refusal policy
       REQUEST: { sends: [{ machine: "booking", event: "OFFER" }] },
     } },
@@ -179,7 +183,7 @@ defineMachine(schema, {
   states: {
     start: { on: { REQUEST: { to: "held" } } },
     ...bookingEnds,
-    held: { timers: { EXPIRE: { after: 1 } }, on: {
+    held: { timers: { EXPIRE: { at: "holdUntil", after: 1 } }, on: {
       // @ts-expect-error a timer cannot roll back on receiver refusal
       EXPIRE: { sends: [{ machine: "booking", event: "OFFER", onRefused: "rollback" }] },
     } },
@@ -215,13 +219,19 @@ export const nestedFunctions: Effect<typeof booking, "cancel"> = async (effectCt
   return { kind: "cancelled", refunded: 0, cancelledAt: 0 };
 };
 // Operators need the internal brand. The casted fixture checks the runtime too.
-export async function publicOperatorsRefused() {
+// The timers' operators take a public function's ctx, as Convex gives it, to
+// show the brand is all that's missing.
+export async function publicOperatorsRefused(query: GenericQueryCtx<DataModel>, mutation: GenericMutationCtx<DataModel>) {
+  await machines.failingTimers(query as typeof query & InternalCtx);
+  await machines.retryTimers(mutation as typeof mutation & InternalCtx, {});
   // @ts-expect-error operators require the catalog's internal brand
-  await machines.failedTimers(ctx, {});
+  await machines.failingTimers(query);
   // @ts-expect-error operators require the catalog's internal brand
   await machines.pruneHistory(ctx, { before: 0 });
   // @ts-expect-error operators require the catalog's internal brand
-  await machines.rearmTimer(ctx, { machine: "booking", id: bookingId, event: "HOLD_LAPSED" });
+  await machines.retryTimers(mutation, { machine: "booking", event: "HOLD_LAPSED" });
+  // @ts-expect-error operators require the catalog's internal brand
+  await machines.wakeTimers(mutation);
   // @ts-expect-error operators require the catalog's internal brand
   await machines.deliver(ctx, { machine: "booking", id: bookingId, event: "HOLD_LAPSED" });
 }
@@ -230,7 +240,8 @@ defineMachine(schema, {
   ...bookingBase,
   states: {
     start: { on: { REQUEST: { to: "held" } } }, ...bookingEnds,
-    held: { on: {
+    held: { ...hold, on: {
+      ...expire,
       // @ts-expect-error a transition can't target its own state
       REQUEST: { to: "held" },
     } },

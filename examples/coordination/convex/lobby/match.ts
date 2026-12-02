@@ -60,12 +60,12 @@ export const match = defineMachine(
       },
       countdown: {
         description: "The match is about to begin; any player leaving now calls it off.",
-        timers: { GO: { after: COUNTDOWN_MS, description: "Ten seconds have passed since the host started the countdown." } },
+        timers: { GO: { at: "startsAt", after: COUNTDOWN_MS, description: "Ten seconds have passed since the host started the countdown." } },
         on: {
           GO: { to: "in_progress", effect: "startMatch", sends: [{ machine: "player", event: "MATCH_STARTED", onRefused: "ignore" }], description: "The countdown ends, so the match begins and every ready player starts playing." },
           PLAYER_LEFT: [
             { to: "abandoned", guard: "nobodyLeft", effect: "abandon", description: "The last player leaves during the countdown, so the lobby is abandoned." },
-            // Leaving the state cancels its timer.
+            // Leaving the state leaves its deadline behind.
             { to: "waiting", effect: "passHost", description: "A player leaves during the countdown, so it's called off and the lobby goes back to waiting; if the host left, whoever has been in the lobby longest becomes host." },
           ],
         },
