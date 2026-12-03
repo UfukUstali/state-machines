@@ -38,5 +38,6 @@ cd ../../viewer && npm install && npm run dev   # http://localhost:5191
 - `convex/viewer.ts`: the viewer's functions, behind `MACHINES_VIEWER` and `MACHINES_VIEWER_SEND`.
 - `convex/seed.ts`: made-up orders in every state, and a reset. It writes the orders past a timer straight in, then calls `wakeTimers`.
 - `convex/demo.ts`, `convex/crons.ts`: the docs site's playground starts again from the seed every hour, only where `DEMO_RESET` is on. That's the only cron: the timers need none.
-- `convex/tea.test.ts`, `convex/viewer.test.ts`: each timer at its deadline and not before, the guard, refusals, the seed, and the viewer's functions.
+- `convex/playground.ts`: the docs site's playground buttons, public mutations that do nothing unless `DEMO_RESET` is on, each answering with a sentence: `place` (a made-up customer; a full shop, at `MACHINES_VIEWER_MAX_ROWS`, first loses its oldest finished order), `nextMove` (collects the order ready longest, else starts the one waiting longest, else places one), `skipWait` (brings the soonest deadline, or a given order's, to now and wakes the timers, so its timer fires within a second or two), `remove`, `clearFinished` and `startAgain` (reset, then the seed). Removing goes through `order.purge`.
+- `convex/tea.test.ts`, `convex/viewer.test.ts`, `convex/playground.test.ts`: each timer at its deadline and not before, the guard, refusals, the seed, the viewer's functions, and the playground's buttons.
 - `convex/types.check.ts`: compile-time probes. Each `@ts-expect-error` must be an error.

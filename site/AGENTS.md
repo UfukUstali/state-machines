@@ -108,6 +108,15 @@ day (over whiteboard, a light editorial notebook and blueprint).
 - Page 3's code sample carries `description`s (3 Dec 2026), the example's own sentences: on the `waiting` state, its
   `NOBODY_STARTED` timer and its `START` transition (the machine's own is too long a line for the code block), with a chalk note "what it means, for humans" from the end
   of the waiting state's line. An inline chalk note's words wrap to stay inside the code block, clear of the braces.
+- The playground has a strip of chalk buttons under its note (`PlaygroundControls.tsx`, 3 Dec 2026): New order, Next
+  move, Skip a wait, Clear finished, Start again, and a Keep it moving toggle (the next move every 2.5 seconds, stopping
+  by itself after 2 minutes, in a hidden tab and on leaving the page). With an order open in the viewer it adds Remove this
+  order and Skip its wait, reading the order from the viewer's hash (`openOrder.ts`, unit-tested) without touching the
+  viewer. Each calls one of the tea example's playground mutations (`examples/tea/convex/playground.ts`) over HTTP and
+  shows the sentence it answers in one `aria-live` line (quiet for screen readers while Keep it moving is on); a failed call, or a backend without those functions, says so and
+  leaves every button usable. Buttons wrap and stay 44px tall down to 320px. The docs check keeps its effect on the shared
+  shop net zero (one order placed, then removed), never presses Start again, and fakes the answers for Keep it moving and
+  the failures.
 - Step numbers (`1`..`6`) must stay visible beside guide titles at every viewport width
   (laptop, wide screen, and mobile menu).
 - Frame the library from a late-2026 agent-first developer's perspective:

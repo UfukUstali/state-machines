@@ -684,6 +684,45 @@ html:has(.doc-figure.resizing) { overflow-anchor: none; }
 .site .playground { --mv-top: 58px; }
 .site .playground .mv { background: transparent; }
 .site .playground-note { margin: 0; padding: 14px 28px; font-size: 14px; color: var(--c-muted); border-bottom: 1.5px dashed var(--c-line); }
+/* The playground's buttons (PlaygroundControls.tsx): chalk buttons that wrap, and the last one's sentence under them. */
+.site .pg-strip { padding: 12px 28px 10px; border-bottom: 1.5px dashed var(--c-line); }
+.site .pg-buttons, .site .pg-order { display: flex; flex-wrap: wrap; gap: 8px 10px; }
+.site .pg-order { padding-left: 12px; border-left: 1.5px dashed var(--c-line); }
+.site .pg-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 4px 14px;
+  font: 600 20px var(--c-hand);
+  line-height: 1;
+  color: var(--c-chalk);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1.5px dashed rgba(245, 242, 231, 0.36);
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.site .pg-button:hover { border-color: var(--c-chalk); background: rgba(255, 255, 255, 0.1); }
+.site .pg-button:focus-visible { outline: 2px dashed var(--c-yellow); outline-offset: 2px; }
+.site .pg-button.working { border-color: var(--c-yellow); cursor: progress; }
+.site .pg-dots { display: inline-block; width: 18px; height: 4px; background: radial-gradient(circle, var(--c-yellow) 1.6px, transparent 2px) 0 50% / 6px 4px repeat-x; animation: pg-dots 0.9s steps(4) infinite; }
+@keyframes pg-dots { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 -10% 0 0); } }
+.site .pg-light { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; }
+.site .pg-moving.on { color: var(--c-yellow); border-color: var(--c-yellow); border-style: solid; background: rgba(247, 220, 121, 0.1); }
+.site .pg-moving.on .pg-light { background: var(--c-yellow); box-shadow: 0 0 8px var(--c-yellow); animation: pg-glow 1.25s ease-in-out infinite alternate; }
+@keyframes pg-glow { to { opacity: 0.45; } }
+.site .pg-on { font-size: 18px; }
+.site .pg-said { margin: 8px 0 0; min-height: 21px; font-size: 14px; line-height: 21px; color: var(--c-text); overflow-wrap: anywhere; }
+@media (max-width: 440px) {
+  .site .pg-strip { padding: 10px 14px 8px; }
+  .site .pg-order { padding-left: 0; border-left: 0; }
+  .site .pg-button { padding: 4px 11px; font-size: 19px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .site .pg-dots { animation: none; }
+  .site .pg-moving.on .pg-light { animation: none; }
+}
 
 /* Responsive adjustments */
 @media (max-width: 1340px) {

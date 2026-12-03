@@ -25,6 +25,10 @@ https://convex-state-machines-docs.mikeysee.workers.dev
   up to the row cap, and it starts again from `seed:seed` every hour (`convex/demo.ts`).
   To push a change to it, copy the example's `convex/` into a folder whose `.env.local`
   points there and run `npx convex dev --once`.
+- `src/PlaygroundControls.tsx`: the playground's buttons, above the viewer. They call the
+  example's `convex/playground.ts` (place, next move, skip a wait, remove, clear finished, start
+  again), which act only where `DEMO_RESET` is on. `src/openOrder.ts` reads the order open in the
+  viewer from its hash.
 
 ```bash
 npm install
@@ -46,5 +50,6 @@ reference pages, page 1's made-up orders (they move, pause, wait off screen and 
 hidden tab, step one move a click with reduced motion, and never shift the page), page
 2's tea-order sketch and video (nothing from YouTube before it's played), page 3's chalk
 notes, panning, zooming, opening states and the resize grip on diagram figures, the
-playground, and chalkboard-theme isolation against light system/saved preferences.
+playground and its buttons (net zero on the shared shop: one order placed and removed, Start
+again never pressed, failures faked in the browser), and chalkboard-theme isolation against light system/saved preferences.
 `DOCS_URL` and `DOCS_SHOTS` override the URL and screenshot folder.

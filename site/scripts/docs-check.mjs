@@ -993,6 +993,120 @@ try {
   await page.waitForTimeout(1500);
   await shot("playground-desktop");
 
+  // The playground's buttons. This runs against the public deployment too, so what it does to the shop is
+  // net zero: one order placed and that order removed. It never presses Start again, and Keep it moving
+  // and the failures run on answers faked in the browser, which never reach the backend.
+  const STRIP = ["New order", "Next move", "Skip a wait", "Clear finished", "Start again", "Keep it moving"];
+  const strip = page.locator(".pg-strip");
+  const stripButton = (name) => strip.getByRole("button", { name, exact: true });
+  const said = strip.locator(".pg-said");
+  const stripLayout = () =>
+    page.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth - innerWidth,
+      buttons: [...document.querySelectorAll(".pg-strip button")].map((b) => {
+        const r = b.getBoundingClientRect();
+        return { name: b.textContent.trim(), height: Math.round(r.height), out: r.left < 0 || r.right > innerWidth };
+      }),
+    }));
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width > 1000 ? 1000 : 844 });
+    await page.goto(`${base}/playground#/`);
+    await strip.waitFor();
+    await page.locator(".mv-type-head").first().waitFor();
+    const layout = await stripLayout();
+    assert.deepEqual(layout.buttons.map((b) => b.name), STRIP, `the playground's buttons at ${width}px`);
+    assert.ok(layout.buttons.every((b) => b.height >= 44 && !b.out), `a playground button is under 44px tall or off screen at ${width}px: ${JSON.stringify(layout.buttons)}`);
+    assert.ok(layout.overflow <= 0, `the playground scrolls sideways by ${layout.overflow}px at ${width}px`);
+    assert.equal(await said.getAttribute("aria-live"), "polite");
+    await page.waitForTimeout(500);
+    await shot(`playground-strip-${width}`);
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto(`${base}/playground#/`);
+  await page.locator(".mv-type-head").first().waitFor();
+  const orderCount = async () => Number((await page.locator(".mv-type-head").first().innerText()).match(/\d+/)?.[0] ?? NaN);
+  const countBecomes = async (n, what) => {
+    for (let tries = 0; tries < 40 && (await orderCount()) !== n; tries++) await page.waitForTimeout(250);
+    assert.equal(await orderCount(), n, what);
+  };
+  const before = await orderCount();
+  assert.ok(Number.isFinite(before), "the playground's orders count");
+  // New order: the button shows it's working at once, then the sentence, and the count goes up by one.
+  const newOrder = stripButton("New order");
+  // The list names orders by their ID, which the answer carries.
+  const [placedReply] = await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/mutation")), newOrder.click()]);
+  const placedId = (await placedReply.json()).value?.orderId;
+  await page.waitForFunction(() => /Placed an order for|full/.test(document.querySelector(".pg-said").textContent));
+  const placedText = await said.textContent();
+  const placed = placedText.match(/^Placed an order for (\w+)\.$/)?.[1];
+  assert.ok(placed, `New order should place an order with room to spare, and said: ${placedText}`);
+  assert.equal(await newOrder.getAttribute("aria-busy"), "false", "New order stays working");
+  await countBecomes(before + 1, "New order should add one order");
+  await shot("playground-new-order");
+  // Opening that order offers Remove this order and Skip its wait; removing it takes the count back.
+  await page.goto(`${base}/playground#/t/orders`);
+  await page.locator(`.mv-rows a[href="#/r/orders/${placedId}"]`).click();
+  await page.waitForFunction(() => location.hash.startsWith("#/r/orders/"));
+  await stripButton("Remove this order").waitFor();
+  assert.equal(await stripButton("Skip its wait").count(), 1, "an open order should offer Skip its wait");
+  await page.waitForTimeout(800);
+  await shot("playground-order-open");
+  await stripButton("Remove this order").click();
+  await page.waitForFunction((name) => document.querySelector(".pg-said").textContent === `Removed ${name}'s order.`, placed);
+  await page.waitForFunction(() => location.hash === "#/t/orders");
+  assert.equal(await stripButton("Remove this order").count(), 0, "Remove this order should go with the order");
+  await page.goto(`${base}/playground#/`);
+  await page.locator(".mv-type-head").first().waitFor();
+  await countBecomes(before, "removing the order should take the count back");
+
+  // Keep it moving, on faked answers: it shows it's on, says each move, and one click stops it. A hidden tab stops it too.
+  const fakeMove = (route) =>
+    route.request().postDataJSON()?.path === "playground:nextMove"
+      ? route.fulfill({ contentType: "application/json", body: JSON.stringify({ status: "success", value: { ok: true, said: "Sam started Ava's tea." }, logLines: [] }) })
+      : route.abort();
+  await page.route("**/api/mutation", fakeMove);
+  const moving = stripButton("Keep it moving");
+  await moving.click();
+  await page.waitForFunction(() => document.querySelector(".pg-said").textContent === "Sam started Ava's tea.");
+  assert.equal(await moving.getAttribute("aria-pressed"), "true");
+  assert.equal(await said.getAttribute("aria-live"), "off", "the strip shouldn't read out every move while it keeps moving");
+  await shot("playground-keep-moving");
+  await moving.click();
+  assert.equal(await moving.getAttribute("aria-pressed"), "false");
+  assert.equal(await said.textContent(), "Stopped moving.");
+  assert.equal(await said.getAttribute("aria-live"), "polite");
+  await moving.click();
+  await page.waitForFunction(() => document.querySelector(".pg-said").textContent === "Sam started Ava's tea.");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  assert.equal(await moving.getAttribute("aria-pressed"), "false", "a hidden tab should stop Keep it moving");
+  assert.equal(await said.textContent(), "Stopped moving while the tab was hidden.");
+  await page.evaluate(() => delete document.hidden);
+  await page.unroute("**/api/mutation", fakeMove);
+
+  // A call that fails says so, and leaves every button usable; so does a backend without these functions.
+  await page.route("**/api/mutation", async (route) => {
+    await new Promise((done) => setTimeout(done, 700));
+    await route.abort();
+  });
+  await stripButton("Next move").click();
+  // Working at once, before any answer.
+  assert.equal(await stripButton("Next move").getAttribute("aria-busy"), "true", "Next move should show it's working at once");
+  assert.equal(await strip.locator(".pg-button.working .pg-dots").count(), 1);
+  await page.waitForFunction(() => /Couldn't reach the playground's backend/.test(document.querySelector(".pg-said").textContent));
+  await shot("playground-failed");
+  await page.unroute("**/api/mutation");
+  await page.route("**/api/mutation", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify({ status: "error", errorMessage: "Server Error\nCould not find public function for 'playground:nextMove'.\n" }) }),
+  );
+  await stripButton("Next move").click();
+  await page.waitForFunction(() => /isn't up to date/.test(document.querySelector(".pg-said").textContent));
+  await page.unroute("**/api/mutation");
+  assert.deepEqual(await strip.locator("button[aria-busy='true']").count(), 0, "a playground button stayed working after a failure");
+  assert.ok(await stripButton("Next move").isEnabled());
+
   assert.deepEqual(errors, []);
   // Figures carry no caption strip and never show scroll bars of their own (the diagram fits its width).
 for (const path of ["/", "/guide/viewer"]) {
@@ -1048,7 +1162,7 @@ for (const width of [390, 1440]) {
   await moving.close();
 }
 
-console.log("PASS: 6 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects (the diagrams page to the viewer's), unified Reference layout, page 1's made-up orders (moves every 1 to 2s on the drawing and in the list, lit arrow and row flash, pause and play, waits off screen and in a hidden tab, no layout shift, steps one move a click under reduced motion, fits 320/390px, static label, no live region), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), page 2's video (nothing from YouTube before the click, local poster, title link, the nocookie player at once after it), page 3's chalk notes with the descriptions note, diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), opening a state widens a figure into the margin, the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), page 1's figure starting wider at 1440px with its hint showing (column width at 390px), diagram zoom (wheel when armed, page scroll when not, ctrl+wheel and two-finger touch pinch, one finger scrolls, 0.5x to 3x limits, drag distance when zoomed, Back to the middle, no reflow, WebKit wheel and synthetic Safari gestures), copy that says when it failed, Playground, and chalkboard-theme isolation.");
+console.log("PASS: 6 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects (the diagrams page to the viewer's), unified Reference layout, page 1's made-up orders (moves every 1 to 2s on the drawing and in the list, lit arrow and row flash, pause and play, waits off screen and in a hidden tab, no layout shift, steps one move a click under reduced motion, fits 320/390px, static label, no live region), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), page 2's video (nothing from YouTube before the click, local poster, title link, the nocookie player at once after it), page 3's chalk notes with the descriptions note, diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), opening a state widens a figure into the margin, the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), page 1's figure starting wider at 1440px with its hint showing (column width at 390px), diagram zoom (wheel when armed, page scroll when not, ctrl+wheel and two-finger touch pinch, one finger scrolls, 0.5x to 3x limits, drag distance when zoomed, Back to the middle, no reflow, WebKit wheel and synthetic Safari gestures), copy that says when it failed, Playground, the playground's buttons (all there at 1440/390px, 44px tall, no sideways overflow; New order adds one and says so, its order offers Remove this order and Skip its wait, and removing it takes the count back; Keep it moving shows it's on, stops on a click and in a hidden tab; working at once; a failed call and an out-of-date backend each said, with every button usable), and chalkboard-theme isolation.");
 } finally {
   await browser.close();
 }

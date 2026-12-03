@@ -14,6 +14,7 @@ import type * as functions from "../functions.js";
 import type * as machines from "../machines.js";
 import type * as order from "../order.js";
 import type * as orders from "../orders.js";
+import type * as playground from "../playground.js";
 import type * as seed from "../seed.js";
 import type * as states from "../states.js";
 import type * as viewer from "../viewer.js";
@@ -31,6 +32,7 @@ declare const fullApi: ApiFromModules<{
   machines: typeof machines;
   order: typeof order;
   orders: typeof orders;
+  playground: typeof playground;
   seed: typeof seed;
   states: typeof states;
   viewer: typeof viewer;
