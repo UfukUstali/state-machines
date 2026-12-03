@@ -36,6 +36,16 @@ function useNarrow() {
 /** How far a drawing grows at rest, and in a figure sized by hand: its words at about 14px, and at most about 24px. */
 const REST_GROW = 1.15;
 const SIZED_GROW = 1.9;
+/**
+ * How much bigger page 1's overview starts: wider by this share of the prose column, into the open board to its
+ * right, with its drawing grown to fill it. Where the board has less room it takes what there is.
+ */
+const OVERVIEW_BIGGER = 0.3;
+const BIGGER: Partial<Record<FigureKind, number>> = { overview: OVERVIEW_BIGGER };
+/** Less open board than this beside the prose column, and a figure keeps the column's width at rest. */
+const LEAST_WIDER = 24;
+/** The open board the chalked hint takes beside a figure; with less, it hangs off the figure's top right corner. */
+const HINT_ROOM = 214;
 /** The tallest a figure is sized by hand, as a share of the window's height. */
 const TALLEST = 0.85;
 /** One arrow key's step, and with Shift. */
@@ -45,9 +55,13 @@ const BIG_STEP = 96;
 /** A figure sized by hand: its extra width beyond the prose column, its height, and the height the drawing gets. */
 type Sized = { w: number; h: number; room: number };
 
-function Drawn({ manifest, all, open = [], onOpenChange, sized }: { manifest: Manifest; all: Manifest[]; open?: string[]; onOpenChange?: (count: number) => void; sized: Sized | null }) {
+/**
+ * `column`, for a figure that starts wider than the prose column: the column's width, which its word size is worked
+ * out for, so the whole drawing grows with the figure, and `grow`, how much more than `REST_GROW` it may grow at rest.
+ */
+function Drawn({ manifest, all, open = [], onOpenChange, sized, column, grow = 1 }: { manifest: Manifest; all: Manifest[]; open?: string[]; onOpenChange?: (count: number) => void; sized: Sized | null; column?: number; grow?: number }) {
   const [pins, setPins] = useState(open);
-  return <Diagram manifest={manifest} all={all} pinned={pins} onPin={setPins} maxGrow={sized ? SIZED_GROW : REST_GROW} room={sized?.room} onOpenChange={onOpenChange} />;
+  return <Diagram manifest={manifest} all={all} pinned={pins} onPin={setPins} maxGrow={sized ? Math.max(SIZED_GROW, REST_GROW * grow) : REST_GROW * grow} room={sized?.room} wordsFor={column} onOpenChange={onOpenChange} />;
 }
 
 export type FigureKind = "overview" | "states" | "rules" | "calling" | "mermaid" | "descriptions" | "viewer";
@@ -63,14 +77,14 @@ type Scene = {
   resizable?: boolean;
 };
 
-function sceneFor(kind: FigureKind, narrow: boolean, onOpenChange: (count: number) => void, sized: Sized | null): Scene {
+function sceneFor(kind: FigureKind, narrow: boolean, onOpenChange: (count: number) => void, sized: Sized | null, bigger: { column?: number; grow: number }): Scene {
   switch (kind) {
     case "overview":
       return {
         title: "Tea order statechart",
         hint: "Hover or click any state",
         resizable: true,
-        body: <Drawn key="overview" sized={sized} manifest={order} all={all} onOpenChange={onOpenChange} />,
+        body: <Drawn key="overview" sized={sized} {...bigger} manifest={order} all={all} onOpenChange={onOpenChange} />,
         settings: { direction: "horizontal" },
       };
     case "states":
@@ -146,12 +160,17 @@ export function Figure({ kind }: { kind: FigureKind }) {
   // Open chalkboard to the right of the prose column: all of it for a figure sized by hand, some for one that
   // widens on its own as a state opens.
   const [right, setRight] = useState(0);
+  const [column, setColumn] = useState(0);
   const extra = Math.min(240, right);
+  // A figure that starts wider than the column (page 1's overview): by how much, and how much more its drawing grows.
+  const bigger = Math.min(right, Math.round(column * (BIGGER[kind] ?? 0)));
+  const restExtra = bigger >= LEAST_WIDER ? bigger : 0;
+  const grow = restExtra && column ? (column + restExtra) / column : 1;
   const [sized, setSized] = useState<Sized | null>(null);
   const [resizing, setResizing] = useState(false);
-  const { title, hint, body, settings, steady, resizable } = sceneFor(kind, narrow, setOpenCount, sized);
+  const { title, hint, body, settings, steady, resizable } = sceneFor(kind, narrow, setOpenCount, sized, { column: restExtra ? column : undefined, grow });
 
-  // Measure open chalkboard room to the right of the prose column (never the figure's own
+  // Measure open chalkboard room to the right of the prose column, and the column's width (never the figure's own
   // width, so widening the figure can never feed back into the measurement).
   useLayoutEffect(() => {
     const measure = () => {
@@ -159,6 +178,8 @@ export function Figure({ kind }: { kind: FigureKind }) {
       const prose = fig?.parentElement;
       const board = fig?.closest(".board-surface");
       if (!prose || !board) return setRight(0);
+      const css = getComputedStyle(prose);
+      setColumn(prose.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight));
       setRight(Math.max(0, Math.floor(board.getBoundingClientRect().right - prose.getBoundingClientRect().right - 28)));
     };
     measure();
@@ -166,7 +187,7 @@ export function Figure({ kind }: { kind: FigureKind }) {
     return () => window.removeEventListener("resize", measure);
   }, []);
 
-  const wider = Math.min(sized?.w ?? 0, right);
+  const wider = Math.max(restExtra, Math.min(sized?.w ?? 0, right));
   const expanded = openCount > 0 && extra > wider;
   const widen = Math.max(wider, expanded ? extra : 0);
   const style = { ...(widen ? { "--fig-extra": `${widen}px` } : {}), ...(sized ? { minHeight: `${sized.h}px` } : {}) } as CSSProperties;
@@ -178,11 +199,16 @@ export function Figure({ kind }: { kind: FigureKind }) {
       aria-label={title}
     >
       <ChalkFrame />
-      {hint && <MarginPointer hidden={widen > 0}>{hint}</MarginPointer>}
+      {/* Beside the figure while the board has room for it there, else hung off its top right corner; hidden while the figure grows over it. */}
+      {hint && (
+        <MarginPointer hidden={widen > restExtra} corner={restExtra > 0 && right - restExtra < HINT_ROOM}>
+          {hint}
+        </MarginPointer>
+      )}
       <WithSettings key={steady ? kind : `${kind}-${narrow ? "narrow" : "wide"}`} defaults={{ theme: "dark", direction: "horizontal", ...settings }} persist={false}>
         <div className="doc-figure-body">{body}</div>
       </WithSettings>
-      {resizable && <ResizeGrip figure={figRef} sized={sized} right={right} onSize={setSized} onResizing={setResizing} />}
+      {resizable && <ResizeGrip figure={figRef} sized={sized} least={restExtra} right={right} onSize={setSized} onResizing={setResizing} />}
     </figure>
   );
 }
@@ -190,9 +216,10 @@ export function Figure({ kind }: { kind: FigureKind }) {
 /**
  * The chalk grip in a figure's bottom right corner: dragged (mouse, pen or touch) or moved with the arrow keys,
  * it makes the figure wider, into the open board to the right of the prose column, and taller, and its drawing
- * grows with it. Never smaller than the figure at rest; a double-click puts it back. Kept only while the page is open.
+ * grows with it. Never smaller than the figure at rest (`least`: how much wider than the column that is); a
+ * double-click puts it back. Kept only while the page is open.
  */
-function ResizeGrip({ figure, sized, right, onSize, onResizing }: { figure: { current: HTMLElement | null }; sized: Sized | null; right: number; onSize: (sized: Sized | null) => void; onResizing: (on: boolean) => void }) {
+function ResizeGrip({ figure, sized, least, right, onSize, onResizing }: { figure: { current: HTMLElement | null }; sized: Sized | null; least: number; right: number; onSize: (sized: Sized | null) => void; onResizing: (on: boolean) => void }) {
   // The figure at rest: its height, and how much of it isn't the drawing (padding, the dotted board's margins).
   const rest = useRef<{ h: number; chrome: number } | null>(null);
   // Where the pointer holds the grip, from the figure's bottom right corner. Sizes follow the pointer from the
@@ -212,8 +239,8 @@ function ResizeGrip({ figure, sized, right, onSize, onResizing }: { figure: { cu
     const at = rest.current;
     if (!at) return;
     const tallest = Math.max(at.h, Math.round(innerHeight * TALLEST));
-    const next = { w: Math.round(Math.max(0, Math.min(right, w))), h: Math.round(Math.max(at.h, Math.min(tallest, h))) };
-    if (next.w === 0 && next.h === at.h) return onSize(null);
+    const next = { w: Math.round(Math.max(least, Math.min(right, w))), h: Math.round(Math.max(at.h, Math.min(tallest, h))) };
+    if (next.w <= least && next.h === at.h) return onSize(null);
     onSize({ ...next, room: next.h - at.chrome });
   };
   /** The size that puts the grip under the pointer. */
@@ -227,7 +254,7 @@ function ResizeGrip({ figure, sized, right, onSize, onResizing }: { figure: { cu
     const column = prose.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
     sizeTo(event.clientX + now.dx - box.left - column, event.clientY + now.dy - box.top);
   };
-  const current = () => ({ w: Math.min(sized?.w ?? 0, right), h: figure.current?.offsetHeight ?? 0 });
+  const current = () => ({ w: Math.max(least, Math.min(sized?.w ?? 0, right)), h: figure.current?.offsetHeight ?? 0 });
 
   const end = () => {
     const now = drag.current;

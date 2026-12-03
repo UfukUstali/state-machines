@@ -176,18 +176,23 @@
 .mv-mini a:hover :is(.mv-mini-name, .mv-mini-count) { stroke: var(--raised); }
 
 /* ---------- the drawing ---------- */
-.mv-diagram { min-width: 0; position: relative; isolation: isolate; }
-.mv-drawing { position: relative; }
-/* The board: dots under the drawing to the panel's edges, moving with it as it's dragged (like the comparison
-   window's canvas). The panel clips a drawing dragged past its edge. */
+/* One finger on the board scrolls the page; a pinch there is the board's own (Diagram zooms the drawing), never the page's. */
+.mv-diagram { min-width: 0; position: relative; isolation: isolate; touch-action: pan-x pan-y; }
+.mv-drawing { position: relative; transform-origin: 0 0; }
+/* The board: dots under the drawing to the panel's edges, moving with it as it's dragged and spaced by its zoom
+   (like the comparison window's canvas). The panel clips a drawing dragged or zoomed past its edge. */
 .mv-panel:has(> .mv-diagram) { overflow: clip; }
-.mv-diagram::before { content: ""; position: absolute; z-index: -1; inset: -4px -16px -16px; border-radius: 0 0 13px 13px; pointer-events: none; background-image: radial-gradient(circle, color-mix(in srgb, var(--line2) 25%, var(--panel)) 1px, transparent 1.5px); background-size: 24px 24px; background-position: calc(12px + var(--pan-x, 0px)) calc(12px + var(--pan-y, 0px)); }
+.mv-diagram::before { content: ""; position: absolute; z-index: -1; inset: -4px -16px -16px; border-radius: 0 0 13px 13px; pointer-events: none; background-image: radial-gradient(circle, color-mix(in srgb, var(--line2) 25%, var(--panel)) 1px, transparent 1.5px); background-size: var(--dots, 24px) var(--dots, 24px); background-position: var(--dots-x, 12px) var(--dots-y, 12px); }
 .mv-diagram:not(.has-pins) { cursor: grab; }
 .mv-diagram.panning, .mv-diagram.panning * { cursor: grabbing !important; user-select: none; }
 .mv-diagram.panning .mv-drawing { pointer-events: none; }
-/* Back to the middle: eased, where a drag follows the pointer. */
-.mv-diagram:not(.panning) .mv-drawing:not(.gliding) { transition: translate 0.2s cubic-bezier(0.33, 1, 0.68, 1); }
-.mv-diagram:not(.panning)::before { transition: background-position 0.2s cubic-bezier(0.33, 1, 0.68, 1); }
+/* Back to the middle: eased, where a drag, a wheel or a pinch follows the pointer. Back from a zoom, the drawing
+   eases by its scale (in Diagram), so its offset jumps under that. */
+.mv-diagram:not(.panning, .zooming, .zooming-back) .mv-drawing:not(.gliding) { transition: translate 0.2s cubic-bezier(0.33, 1, 0.68, 1); }
+.mv-diagram:not(.panning, .zooming)::before { transition: background-position 0.2s cubic-bezier(0.33, 1, 0.68, 1), background-size 0.2s cubic-bezier(0.33, 1, 0.68, 1); }
+@media (prefers-reduced-motion: reduce) {
+  .mv-diagram .mv-drawing, .mv-diagram::before { transition: none !important; }
+}
 .mv-recentre-at { position: sticky; z-index: 9; top: calc(var(--mv-top, 0px) + var(--mv-bar-h, 0px) + 50px); height: 0; }
 .mv-recentre { position: absolute; right: 0; top: 6px; background: var(--raised); border-color: var(--line2); animation: mv-fade 0.15s both; }
 .mv-recentre:hover { color: var(--ink); }

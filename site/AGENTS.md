@@ -58,6 +58,21 @@ day (over whiteboard, a light editorial notebook and blueprint).
   diagrams are wide and short, so the drawing grows only as far as the extra width allows; extra height
   beyond that is empty board around the centred drawing. Any drag on a figure, a pan or a resize, ends
   wherever the button comes up, including outside the window.
+- Page 1's overview figure starts bigger (3 Dec 2026): wider than the prose column by 30% of it
+  (`OVERVIEW_BIGGER` in `Figure.tsx`), into the open board to its right (never past the board's edge less 28px),
+  with the whole drawing, words too, grown to fill it (`wordsFor` on the `Diagram`). With less room it takes what
+  there is; with under 24px (phones, tablets) it keeps the column's width. The grip grows it from there, and a
+  double-click puts it back there. Its hint stays at rest, hung off the figure's top right corner where there's
+  no room beside it. Only the overview starts wider.
+- Diagrams zoom (3 Dec 2026), in the guide's figures, the playground and the viewer app: over the dotted board the
+  wheel (or a two-finger trackpad scroll) zooms the drawing about the pointer, and a pinch zooms it about the
+  fingers (ctrl+wheel in Chrome and Firefox, gesture events in desktop Safari, two fingers on a touch screen,
+  which also move it). One finger still scrolls the page, and a pinch on the board never zooms the page. A plain
+  wheel zooms only once the pointer has really moved over the board since the page last scrolled, so scrolling
+  past a figure with a still pointer never zooms it; a pinch always zooms. From half to 3x the fitted size (words
+  at most about 40px), the wheel swallowed at a limit. The drawing is redrawn at each zoom, so it's sharp, inside a
+  box that keeps its fitted size: nothing on the page moves, and the board clips it as it does a pan. Back to the
+  middle puts the zoom back too.
 - Page 5's figure is `PlayBoard.tsx`: the tea order's moves out of `waiting` (Add sugar,
   Start, Cancel, and the 2 minute NOBODY_STARTED timer, both of whose arrows end in
   `refunded`), built from the real manifest (events, guard reason, timer and its duration,

@@ -365,6 +365,12 @@ body {
 .site .chalk-pointer span { padding-top: 14px; max-width: 140px; }
 .site .chalk-pointer path { fill: none; stroke: var(--c-yellow); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 0.7s ease; }
 .site .chalk-pointer.in path { stroke-dashoffset: 0; }
+/* No room beside the figure (narrower screens, or a figure that starts wide): the hint sits just above its top
+   right corner, without its arrow. */
+.site .chalk-pointer.corner { left: auto; right: 2px; top: -32px; width: auto; font-size: 20px; transform: rotate(-1.5deg); }
+.site .chalk-pointer.corner.hide { transform: translateY(6px) rotate(-1.5deg); }
+.site .chalk-pointer.corner svg { display: none; }
+.site .chalk-pointer.corner span { padding-top: 0; max-width: none; }
 .site .chalk-crosses ul { list-style: none; padding: 0; }
 .site .chalk-crosses li { position: relative; padding-left: 30px; }
 .site .chalk-crosses li::before { content: ""; position: absolute; left: 2px; top: 5px; width: 18px; height: 18px; background: url("./chalk/cross.svg") center / contain no-repeat; }

@@ -56,6 +56,11 @@ export type DiagramProps = {
   maxGrow?: number;
   /** The height the drawing may grow into, in place of the window's height below it: a box sized by hand. */
   room?: number;
+  /**
+   * The width its word size is worked out for, in place of the width it has: a figure that starts wider than its
+   * column keeps the column's words, and the whole drawing grows with it.
+   */
+  wordsFor?: number;
   /** Called when the count of opened (hovered or pinned) states changes. */
   onOpenChange?: (openCount: number) => void;
   all: Manifest[];
@@ -257,7 +262,7 @@ function detailOf(state: Manifest["states"][number], kk: number, inner: number) 
   return { about: about.lines, cut: about.cut, timer, lines, count: about.lines.length + lines.length + (timer ? 1 : 0) };
 }
 
-export function Diagram({ manifest, all, details, path, counts, pinned, onPin, row, maxGrow = MAX_GROW, room: roomGiven, onOpenChange }: DiagramProps) {
+export function Diagram({ manifest, all, details, path, counts, pinned, onPin, row, maxGrow = MAX_GROW, room: roomGiven, wordsFor, onOpenChange }: DiagramProps) {
   const { settings } = useSettings();
   const detailed = settings.detail === "detailed";
   const dir = settings.direction;
@@ -272,7 +277,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   const roomBelow = useRoomBelow(frame);
   const room = roomGiven ?? roomBelow;
   /** How much a drawing is shrunk to fit: across, to the width it has; down, to the window, but by no more than FIT_DOWN. */
-  const fitOf = (drawing: { width: number; height: number }) => Math.min(1, width / drawing.width, Math.max(FIT_DOWN, room / drawing.height));
+  const fitOf = (drawing: { width: number; height: number }, across = width) => Math.min(1, across / drawing.width, Math.max(FIT_DOWN, room / drawing.height));
   const [hover, setHoverNow] = useState<Hover>(null);
   // Arrows, pills and doors sit close together, with gaps between them that are background or another
   // arrow's line. Set on every enter and leave, the card blinked off and on, or flashed a neighbour's card,
@@ -389,11 +394,11 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     return layout(manifest, { ...grown(kk, rest), ...(token && (lines || about) ? { [token]: { h: Math.ceil(lines * DATA_LINE * kk + about * DETAIL_LINE * kk) + 6, w: Math.ceil(w / 8) * 8 } } : {}) }, path, dir);
   };
   // The words grow by as much as the drawing is shrunk to fit (across, or down: `fitOf`), so they're read at the same size.
-  const kOf = (drawing: { width: number; height: number }) => Math.round(Math.min(1.25, 1 / (width ? fitOf(drawing) : 1)) * 20) / 20;
+  const kOf = (drawing: { width: number; height: number }) => Math.round(Math.min(1.25, 1 / (width ? fitOf(drawing, Math.min(width, wordsFor ?? width)) : 1)) * 20) / 20;
   // The word size is the closed drawing's: opening a state moves the others aside, it doesn't zoom them.
   // The word size is held while a state is open, the same way, so a bar can't re-lay the drawing out.
   const kHeld = useRef<{ key: string; width: number; k: number } | null>(null);
-  const kKey = `${manifest.name}|${dir}|${detailed}|${token ?? ""}|${room}|${lines}`;
+  const kKey = `${manifest.name}|${dir}|${detailed}|${token ?? ""}|${room}|${lines}|${wordsFor ?? ""}`;
   let k = kOf(sized(kOf(layout(manifest, grown(1, true), path, dir)), true));
   if (want.length && kHeld.current?.key === kKey && sameWidth(kHeld.current.width)) k = kHeld.current.k;
   else if (width) kHeld.current = { key: kKey, width, k };
@@ -705,16 +710,33 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   const restKey = `${manifest.name}|${dir}|${detailed}|${token ?? ""}|${Math.round(shut.width)}x${Math.round(shut.height)}|${room}`;
   const restScale = useRef<{ key: string; width: number; closed: number; held: number } | null>(null);
   const rest = restScale.current?.key === restKey && sameWidth(restScale.current.width) ? restScale.current : null;
-  let scale: number;
+  // `fitted`: the drawing's own size on its board. Zooming draws it bigger or smaller than that (`scale`), while
+  // its place on the board (and so the page around it) keeps the fitted size.
+  let fitted: number;
   if (!laidList.length) {
-    scale = closedScale(view.width, view.height);
-    if (width) restScale.current = { key: restKey, width, closed: scale, held: scale };
-  } else if (rest) scale = rest.held = Math.min(rest.held, rest.closed, fitWidth);
+    fitted = closedScale(view.width, view.height);
+    if (width) restScale.current = { key: restKey, width, closed: fitted, held: fitted };
+  } else if (rest) fitted = rest.held = Math.min(rest.held, rest.closed, fitWidth);
   else {
     const closed = closedScale(shut.width + view.width - lay.width, shut.height + view.height - lay.height);
-    scale = Math.min(closed, fitWidth);
-    if (width) restScale.current = { key: restKey, width, closed, held: scale };
+    fitted = Math.min(closed, fitWidth);
+    if (width) restScale.current = { key: restKey, width, closed, held: fitted };
   }
+  // The drawing sits on a dotted board and drags around it like a canvas (Mike, 23 Nov): a drag that starts on
+  // the background moves the whole drawing, cards and all, and the dots with it. A press that doesn't move is
+  // still a click. The wheel or a pinch over the board zooms it, about the pointer or the fingers. Pan and zoom
+  // are kept per machine; a new one starts in the middle at its fitted size.
+  const [pan, setPan] = useState({ of: manifest.name, x: 0, y: 0, z: 1 });
+  const moved = pan.of === manifest.name ? pan : { of: manifest.name, x: 0, y: 0, z: 1 };
+  /**
+   * How far it zooms, as shares of its fitted size: out to half, or until its words are about 7px (a drawing
+   * already shrunk to fit a phone doesn't zoom out), and in to three times, or until its words are about 40px.
+   */
+  const zoomLeast = Math.min(1, Math.max(MIN_ZOOM, MIN_WORDS / (k * fitted)));
+  const zoomMost = Math.max(1, Math.min(MAX_ZOOM, MAX_WORDS / (k * fitted)));
+  const zoomIn = (z: number) => Math.max(zoomLeast, Math.min(zoomMost, z));
+  const zoom = zoomIn(moved.z);
+  const scale = fitted * zoom;
 
   // The states at the other end of a focused state's lit arrows stay clear: where it can go, and (with arrows in
   // on) where it can be reached from.
@@ -735,26 +757,39 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     ...looks.flatMap(({ edge }) => runs(edge).map((rect) => ({ rect: toPx(rect), weight: 3 }))),
   ];
   const bounds = { w: view.width * scale, h: view.height * scale };
-  // The drawing sits on a dotted board and drags around it like a canvas (Mike, 23 Nov): a drag that starts on
-  // the background moves the whole drawing, cards and all, and the dots with it. A press that doesn't move is
-  // still a click. Kept per machine; a new one starts in the middle.
-  const [pan, setPan] = useState({ of: manifest.name, x: 0, y: 0 });
-  const moved = pan.of === manifest.name ? pan : { x: 0, y: 0 };
+  /** The drawing's place on the board, at its fitted size: what the page lays out around, whatever the zoom. */
+  const home = { w: view.width * fitted, h: view.height * fitted };
+  /** Where that place starts across the board: a vertical drawing's is centred. */
+  const homeLeft = dir === "vertical" ? Math.max(0, (width - home.w) / 2) : 0;
   const drag = useRef<{ id: number; x: number; y: number; from: { x: number; y: number }; on: boolean } | null>(null);
   const [panning, setPanning] = useState(false);
   // A drag ends in a click on the background, which mustn't also let the pinned states go.
   const dragged = useRef(false);
-  /** The drawing's offset, held so at least `KEEP` px of it stays on the board. */
-  const panTo = (x: number, y: number) => {
-    const [w, h] = [bounds.w - KEEP, bounds.h - KEEP];
-    const sx = Math.max(w, (width + bounds.w) / 2 - KEEP);
-    setPan({ of: manifest.name, x: Math.round(Math.max(-sx, Math.min(sx, x))), y: Math.round(Math.max(-h, Math.min(h, y))) });
+  /** A pan and zoom, held so the zoom is in its range and at least `KEEP` px of the drawing stays on the board. */
+  const held = (x: number, y: number, z: number) => {
+    const at = zoomIn(z);
+    const [w, h] = [view.width * fitted * at, view.height * fitted * at];
+    const [kx, ky] = [Math.min(KEEP, w), Math.min(KEEP, h)];
+    return { of: manifest.name, x: Math.max(kx - homeLeft - w, Math.min(width - kx - homeLeft, x)), y: Math.max(ky - h, Math.min(home.h - ky, y)), z: at };
   };
-  // If the user panned the board and then opens a state whose expanded box would clip off the edge,
+  // The latest pan and zoom, ahead of the render while a wheel or a pinch is under way: its moves come faster
+  // than frames, and are drawn once a frame.
+  const live = useRef(moved);
+  const nextFrame = useRef(0);
+  if (!nextFrame.current) live.current = moved;
+  useEffect(() => () => cancelAnimationFrame(nextFrame.current), []);
+  const show = (next: typeof moved) => {
+    live.current = next;
+    cancelAnimationFrame(nextFrame.current);
+    nextFrame.current = 0;
+    setPan(next);
+  };
+  const panTo = (x: number, y: number) => show(held(x, y, zoom));
+  // If the user panned or zoomed the board and then opens a state whose expanded box would clip off the edge,
   // nudge pan.x just enough to keep the opened state fully in view (Mike, 1 Dec).
   const panCheckedFor = useRef("");
   useLayoutEffect(() => {
-    if (!laidList.length || !width || panning || moved.x === 0) {
+    if (!laidList.length || !width || panning || (moved.x === 0 && zoom === 1)) {
       panCheckedFor.current = laidKey;
       return;
     }
@@ -763,15 +798,166 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     const focusKind = peeked && lay.boxes[peeked] ? peeked : laidList[laidList.length - 1];
     const box = lay.boxes[focusKind];
     if (!box) return;
-    const baseLeft = dir === "vertical" ? Math.max(0, (width - bounds.w) / 2) : 0;
     const pad = 12;
-    const leftPx = baseLeft + (box.x - view.x) * scale + moved.x;
-    const rightPx = baseLeft + (box.x + box.w - view.x) * scale + moved.x;
+    const leftPx = homeLeft + (box.x - view.x) * scale + moved.x;
+    const rightPx = homeLeft + (box.x + box.w - view.x) * scale + moved.x;
     let dx = 0;
     if (rightPx > width - pad) dx = width - pad - rightPx;
     if (leftPx + dx < pad) dx = pad - leftPx;
     if (Math.abs(dx) > 1) panTo(moved.x + dx, moved.y);
   });
+  // Zooming. A long page is scrolled with the wheel, and figures pass under a pointer that isn't moving, so a
+  // plain wheel zooms only once the pointer has really moved over the board since the page last scrolled (it's
+  // "armed"); else it's left to scroll the page. A pinch always zooms: a trackpad's (a wheel with ctrlKey, or
+  // Safari's gesture events) and two fingers on a touch screen, which also move the drawing as they go. One
+  // finger still scrolls the page.
+  const drawingRef = useRef<HTMLDivElement>(null);
+  const armed = useRef(false);
+  /** While a wheel or a pinch zooms, and while the drawing eases back from a zoom: either way the drawing's offset jumps rather than eases. */
+  const [still, setStill] = useState<"zoom" | "back" | null>(null);
+  const stillTimer = useRef(0);
+  useEffect(() => () => clearTimeout(stillTimer.current), []);
+  const holdStill = (why: "zoom" | "back", ms: number) => {
+    setStill(why);
+    clearTimeout(stillTimer.current);
+    stillTimer.current = window.setTimeout(() => setStill(null), ms);
+  };
+  /**
+   * Zooms by `factor`, keeping the point of the drawing that was under `from` (in the window's pixels) under `to`:
+   * the same point for the wheel, the fingers' new middle for a pinch.
+   */
+  const zoomAt = (from: Pt, to: Pt, factor: number) => {
+    const [board, box] = [frame.current, drawingRef.current];
+    if (!board || !box) return;
+    const at = board.getBoundingClientRect();
+    // The drawing's place on the board (its layout, before its pan), in the window's pixels.
+    const [ox, oy] = [at.left + board.clientLeft + box.offsetLeft, at.top + board.clientTop + box.offsetTop];
+    const now = live.current.of === manifest.name ? live.current : moved;
+    const was = zoomIn(now.z);
+    const next = zoomIn(was * factor);
+    live.current = held(to.x - ox - (from.x - ox - now.x) * (next / was), to.y - oy - (from.y - oy - now.y) * (next / was), next);
+    holdStill("zoom", ZOOM_SETTLE);
+    nextFrame.current ||= requestAnimationFrame(() => {
+      nextFrame.current = 0;
+      setPan(live.current);
+    });
+  };
+  const zoomer = useRef(zoomAt);
+  zoomer.current = zoomAt;
+  useEffect(() => {
+    const board = frame.current;
+    if (!board) return;
+    trackPointer();
+    const disarm = () => (armed.current = false);
+    // Two fingers on the board: their middle and how far apart they are, at their last move.
+    let pinch: { mid: Pt; apart: number } | null = null;
+    // A Safari gesture's scale at its last change, while one is under way.
+    let gesture: number | null = null;
+    let fingers = 0;
+    const onBoard = (event: TouchEvent) => [...event.touches].filter((touch) => board.contains(touch.target as Node));
+    const pair = ([a, b]: Touch[]) => ({ mid: { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 }, apart: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)) });
+    const wheel = (event: WheelEvent) => {
+      if (gesture !== null) return void (event.ctrlKey && event.preventDefault());
+      // A plain wheel zooms only while armed, and only up and down: a sideways swipe is the browser's.
+      if (!event.ctrlKey && (!armed.current || Math.abs(event.deltaY) <= Math.abs(event.deltaX))) return;
+      // Swallowed even at a limit, so the page doesn't take over mid-zoom.
+      event.preventDefault();
+      const per = event.deltaMode === 1 ? 0.05 : event.deltaMode === 2 ? 1 : 0.002;
+      const factor = 2 ** Math.max(-1, Math.min(1, -event.deltaY * per * (event.ctrlKey ? 10 : 1)));
+      const at = { x: event.clientX, y: event.clientY };
+      zoomer.current(at, at, factor);
+    };
+    const touchStart = (event: TouchEvent) => {
+      const on = onBoard(event);
+      fingers = on.length;
+      if (on.length < 2) return;
+      if (event.cancelable) event.preventDefault();
+      pinch = pair(on);
+    };
+    const touchMove = (event: TouchEvent) => {
+      if (!pinch) return;
+      const on = onBoard(event);
+      if (on.length < 2) return void (pinch = null);
+      if (event.cancelable) event.preventDefault();
+      const next = pair(on);
+      zoomer.current(pinch.mid, next.mid, next.apart / pinch.apart);
+      pinch = next;
+    };
+    // A finger lifted: two or more left carry on the pinch from where they are; one left is no pinch (and no drag).
+    const touchEnd = (event: TouchEvent) => {
+      const on = onBoard(event);
+      fingers = on.length;
+      pinch = on.length >= 2 ? pair(on) : null;
+    };
+    // Safari's own pinch, on a trackpad. On a touch screen it fires as well, for a pinch the touches already zoom.
+    type Gesture = Event & { scale?: number; clientX?: number; clientY?: number };
+    const gestureStart = (event: Event) => {
+      event.preventDefault();
+      gesture = fingers >= 2 ? null : 1;
+    };
+    const gestureChange = (event: Gesture) => {
+      event.preventDefault();
+      if (gesture === null || fingers >= 2 || !event.scale) return;
+      const box = board.getBoundingClientRect();
+      const at = event.clientX !== undefined && event.clientY !== undefined ? { x: event.clientX, y: event.clientY } : { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      zoomer.current(at, at, event.scale / gesture);
+      gesture = event.scale;
+    };
+    const gestureEnd = (event: Event) => {
+      event.preventDefault();
+      gesture = null;
+    };
+    const active = { passive: false };
+    board.addEventListener("wheel", wheel, active);
+    board.addEventListener("touchstart", touchStart, active);
+    board.addEventListener("touchmove", touchMove, active);
+    board.addEventListener("touchend", touchEnd);
+    board.addEventListener("touchcancel", touchEnd);
+    board.addEventListener("gesturestart", gestureStart, active);
+    board.addEventListener("gesturechange", gestureChange, active);
+    board.addEventListener("gestureend", gestureEnd, active);
+    // Any scroll, of the page or a pane the board is in, disarms the wheel until the pointer moves again.
+    document.addEventListener("scroll", disarm, { capture: true, passive: true });
+    return () => {
+      board.removeEventListener("wheel", wheel);
+      board.removeEventListener("touchstart", touchStart);
+      board.removeEventListener("touchmove", touchMove);
+      board.removeEventListener("touchend", touchEnd);
+      board.removeEventListener("touchcancel", touchEnd);
+      board.removeEventListener("gesturestart", gestureStart);
+      board.removeEventListener("gesturechange", gestureChange);
+      board.removeEventListener("gestureend", gestureEnd);
+      document.removeEventListener("scroll", disarm, { capture: true });
+    };
+  }, [frame]);
+  // Back to the middle, and to the fitted size. From a zoom, the drawing eases back by its scale, then is drawn
+  // sharp at its own size.
+  const easeFrom = useRef<DOMRect | null>(null);
+  const recentre = () => {
+    if (zoom !== 1) {
+      if (!stillPlease()) easeFrom.current = svgRef.current?.getBoundingClientRect() ?? null;
+      holdStill("back", EASE_BACK + 40);
+    }
+    show(held(0, 0, 1));
+  };
+  useLayoutEffect(() => {
+    const from = easeFrom.current;
+    easeFrom.current = null;
+    const [svg, box] = [svgRef.current, drawingRef.current];
+    if (!from || !svg || !box) return;
+    const to = svg.getBoundingClientRect();
+    if (!to.width) return;
+    box.animate([{ transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width})` }, { transform: "none" }], { duration: EASE_BACK, easing: GLIDE_EASE });
+  });
+  // The board's dots stay with the drawing: spaced by its zoom, and offset by its pan and where it sits.
+  const homeTop = useRef(0);
+  useLayoutEffect(() => {
+    homeTop.current = drawingRef.current?.offsetTop ?? 0;
+  });
+  const dots = { x: 16 + homeLeft * (1 - zoom) + moved.x - 4 * zoom, y: 4 + homeTop.current * (1 - zoom) + moved.y + 8 * zoom };
+  // Where a floating card may go, in the drawing's pixels: the drawing and a little around it, or zoomed, the
+  // part of the board that shows.
+  const cardRoom: Rect = zoom === 1 ? { l: -12, t: -12, r: bounds.w + 12, b: bounds.h + 12 } : { l: 6 - homeLeft - moved.x, t: 6 - moved.y, r: width - 6 - homeLeft - moved.x, b: home.h - 6 - moved.y };
   const onBackground = (target: EventTarget) => !(target as Element).closest(".mv-state, .mv-edge, .mv-label-pill, .mv-door, .mv-float, .mv-recentre");
   // A drag ends wherever the button comes up: over the drawing, anywhere else on the page, or outside the window.
   // The pointer is captured from the press, so its moves and its release come here even when the first move
@@ -855,7 +1041,10 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   // Where the pointer really is: a state's box (an open one's whole box, pin and all), or one of the open
   // state's arrows, which keep it open so its arrows' cards can be read.
   const pointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === "touch" || dragMove(event)) return;
+    if (event.pointerType === "touch") return;
+    // A move the pointer really made, not one the browser sends as the page scrolls under a still pointer.
+    if (pointerAt.real) armed.current = true;
+    if (dragMove(event)) return;
     const target = event.target as Element;
     const kind = (target.closest?.(".mv-state") as SVGElement | null)?.dataset.kind;
     // An arrow's line or its name's pill: the pill sits over the line, and leaving the open state for it closed
@@ -961,21 +1150,26 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
 
   return (
     <div
-      className={`mv-diagram ${pins.length ? "has-pins" : ""} ${panning ? "panning" : ""}`}
+      className={`mv-diagram ${pins.length ? "has-pins" : ""} ${panning ? "panning" : ""} ${still === "zoom" ? "zooming" : still === "back" ? "zooming-back" : ""}`}
       ref={frame}
-      style={{ "--pan-x": `${moved.x}px`, "--pan-y": `${moved.y}px` } as CSSProperties}
+      style={{ "--pan-x": `${moved.x}px`, "--pan-y": `${moved.y}px`, "--dots-x": `${dots.x}px`, "--dots-y": `${dots.y}px`, "--dots": `${24 * zoom}px` } as CSSProperties}
       onClick={background}
       onPointerDown={pointerDown}
       onPointerMove={pointerMove}
       onPointerUp={pointerUp}
       onPointerCancel={pointerUp}
       onLostPointerCapture={(event) => drag.current?.id === event.pointerId && endDrag(false)}
-      onPointerLeave={() => drag.current?.on || (hoverOn.leave(), setHover(null))}
+      onPointerLeave={() => {
+        armed.current = false;
+        if (drag.current?.on) return;
+        hoverOn.leave();
+        setHover(null);
+      }}
     >
-      {/* Back to the middle once dragged: kept in view under the panel's name as a tall drawing scrolls. */}
+      {/* Back to the middle once dragged or zoomed: kept in view under the panel's name as a tall drawing scrolls. */}
       <div className="mv-recentre-at">
-        {!!(moved.x || moved.y) && (
-          <button className="mv-iconbtn mv-recentre" aria-label="Back to the middle" title="Back to the middle" onClick={() => panTo(0, 0)}>
+        {!!(moved.x || moved.y || zoom !== 1) && (
+          <button className="mv-iconbtn mv-recentre" aria-label="Back to the middle" title="Back to the middle" onClick={recentre}>
             <Icon name="recentre" size={15} />
           </button>
         )}
@@ -996,7 +1190,8 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
         </div>
       ))}
       {/* What floats is placed in the drawing's own pixels, so it shares this box with the drawing. Vertical, the box is centred: a tall, narrow drawing. */}
-      <div className={`mv-drawing ${dir} ${gliding ? "gliding" : ""}`} style={{ height: view.height * scale, translate: `${moved.x}px ${moved.y}px` }}>
+      {/* Its box keeps the fitted size as it zooms, so nothing around it moves; the board clips what spills past. */}
+      <div ref={drawingRef} className={`mv-drawing ${dir} ${gliding ? "gliding" : ""}`} style={{ height: home.h, ...(dir === "vertical" ? { width: home.w } : {}), translate: `${moved.x}px ${moved.y}px` }}>
         <svg ref={svgRef} className={`mv-map ${focused.size ? "focusing" : ""} ${gliding ? "gliding" : ""}`} width={view.width * scale} height={view.height * scale} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} style={{ "--k": k } as CSSProperties}>
           <g ref={rootRef}>
           {/* History under everything: the arrows this row took, warm. */}
@@ -1197,7 +1392,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
 
         {/* A door's card waits while its refusal is up: the refusal says the same, and the two would stack. */}
         {hover?.on === "door" && hoverDoor && !form && refusal?.event !== hoverDoor.key && (
-          <Floating key={`door:${hoverDoor.key}`} anchor={doorRect(hoverDoor)} avoid={avoid} bounds={bounds}>
+          <Floating key={`door:${hoverDoor.key}`} anchor={doorRect(hoverDoor)} avoid={avoid} room={cardRoom}>
             <TransitionCard manifest={manifest} all={all} from={token!} events={[hoverDoor.key]} surveyed={hoverDoor.event} tone="out" via={hoverDoor.event.via ? row!.ref(row!.tableOf(hoverDoor.event.from), hoverDoor.event.via).label : undefined} />
           </Floating>
         )}
@@ -1208,7 +1403,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
             // by the arrow's middle, sometimes far from its name).
             anchor={toPx(hover.pill ?? allLabels.find((label) => label.key.endsWith(`:${hover.id}`))?.rect ?? around(along(lay.byId[hover.id].poly, lay.byId[hover.id].len / 2), 12, 12))}
             avoid={avoid}
-            bounds={bounds}
+            room={cardRoom}
             beside
           >
             <TransitionCard manifest={manifest} all={all} from={lay.byId[hover.id].from} events={hover.event ? [hover.event] : lay.byId[hover.id].events} to={lay.byId[hover.id].stay ? null : lay.byId[hover.id].to} tone={hotTone} />
@@ -1216,17 +1411,17 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
         )}
         {hovered && hovered === token && ownAbout.cut && lay.boxes[token] && (
           // The token's box holds its row's data, so it doesn't open: a description it had no room for is in a card.
-          <Floating key={`state:${token}`} anchor={toPx(boxRect(lay.boxes[token]))} avoid={avoid} bounds={bounds}>
+          <Floating key={`state:${token}`} anchor={toPx(boxRect(lay.boxes[token]))} avoid={avoid} room={cardRoom}>
             <StateCard manifest={manifest} kind={token} />
           </Floating>
         )}
         {formDoor && (
-          <Floating key={`form:${formDoor.key}`} anchor={doorRect(formDoor)} avoid={avoid} bounds={bounds} solid>
+          <Floating key={`form:${formDoor.key}`} anchor={doorRect(formDoor)} avoid={avoid} room={cardRoom} solid>
             <PayloadForm fields={details?.payloads[formDoor.key] ?? formDoor.event.fields.map((name) => ({ name: name.replace(/\?$/, ""), type: "string" as const, optional: name.endsWith("?") }))} busy={!!pending} onSend={(payload) => void fire(formDoor.key, payload)} onClose={() => setForm(null)} />
           </Floating>
         )}
         {refusal && (
-          <Floating key="refusal" anchor={refusedDoor ? doorRect(refusedDoor) : tokenBox ? toPx(boxRect(tokenBox)) : { l: 0, t: 0, r: 0, b: 0 }} avoid={avoid} bounds={bounds} solid>
+          <Floating key="refusal" anchor={refusedDoor ? doorRect(refusedDoor) : tokenBox ? toPx(boxRect(tokenBox)) : { l: 0, t: 0, r: 0, b: 0 }} avoid={avoid} room={cardRoom} solid>
             <button className="mv-refusal" onClick={() => setRefusal(null)}>
               <Icon name="lock" size={13} />
               <span>{refusal.reasons.join(" ") || "Refused."}</span>
@@ -1372,6 +1567,32 @@ const HOVER_SETTLE = 90;
 const DRAG_FROM = 4;
 /** How much of a dragged drawing stays on the board, in px. */
 const KEEP = 120;
+/** How far a drawing zooms out and in, as shares of its fitted size, and how small and big its words get (as `k` times its scale). */
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 3;
+const MIN_WORDS = 0.6;
+const MAX_WORDS = 3.2;
+/** How long after a wheel's or a pinch's last move the drawing's offset eases again; how long it eases back from a zoom. */
+const ZOOM_SETTLE = 160;
+const EASE_BACK = 220;
+/**
+ * Where the pointer last was on the screen, and whether its last move went anywhere: the browser also sends a
+ * move, from where the pointer already was, as the page scrolls under it. One listener for the page.
+ */
+const pointerAt = { x: NaN, y: NaN, real: false };
+let tracking = false;
+function trackPointer() {
+  if (tracking || typeof window === "undefined") return;
+  tracking = true;
+  window.addEventListener(
+    "pointermove",
+    (event) => {
+      pointerAt.real = event.screenX !== pointerAt.x || event.screenY !== pointerAt.y;
+      [pointerAt.x, pointerAt.y] = [event.screenX, event.screenY];
+    },
+    { capture: true, passive: true },
+  );
+}
 /** How long a focused state's arrows take to grow out of it. */
 const DRAW = 180;
 const GLIDE_EASE = "cubic-bezier(0.33, 1, 0.68, 1)";
@@ -1495,14 +1716,15 @@ const shapeOf = (d: string) => d.replace(/-?[\d.]+(e-?\d+)?/g, "#").replace(/[\s
  * A card by what it's about. `beside`: to its right or left, not above or below, where it would sit on the
  * arrow and cover the names stacked with the one hovered (Mike, 20 Nov).
  */
-function Floating({ anchor, avoid, bounds, solid, beside, children }: { anchor: Rect; avoid: { rect: Rect; weight: number }[]; bounds: { w: number; h: number }; solid?: boolean; beside?: boolean; children: ReactNode }) {
+/** A card over the drawing, by `anchor` and clear of what it should `avoid`, inside `room`: all in the drawing's pixels. */
+function Floating({ anchor, avoid, room, solid, beside, children }: { anchor: Rect; avoid: { rect: Rect; weight: number }[]; room: Rect; solid?: boolean; beside?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ left: number; top: number; w: number; h: number } | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const size = { w: el.offsetWidth, h: el.offsetHeight };
-    const next = spot(anchor, size, avoid, bounds, beside, beside ? 14 : 8);
+    const next = spot(anchor, size, avoid, room, beside, beside ? 14 : 8);
     if (!at || Math.abs(at.left - next.left) > 0.5 || Math.abs(at.top - next.top) > 0.5 || at.w !== size.w || at.h !== size.h) setAt({ ...next, ...size });
   });
   return (
@@ -1512,10 +1734,9 @@ function Floating({ anchor, avoid, bounds, solid, beside, children }: { anchor: 
   );
 }
 
-function spot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weight: number }[], bounds: { w: number; h: number }, beside = false, gap = 8) {
-  const pad = 12;
-  if (beside) return besideSpot(a, size, avoid, bounds, gap, pad);
-  const inX = (x: number) => Math.max(-pad, Math.min(bounds.w + pad - size.w, x));
+function spot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weight: number }[], frame: Rect, beside = false, gap = 8) {
+  if (beside) return besideSpot(a, size, avoid, frame, gap);
+  const inX = (x: number) => Math.max(frame.l, Math.min(frame.r - size.w, x));
   const xs = [(a.l + a.r) / 2 - size.w / 2, a.l, a.r - size.w, ...avoid.flatMap(({ rect }) => [rect.r + 8, rect.l - size.w - 8])].map(inX);
   const ys = [(a.t + a.b) / 2 - size.h / 2, a.t, a.b - size.h, ...avoid.flatMap(({ rect }) => [rect.b + 8, rect.t - size.h - 8])];
   // Next to the anchor, not drifted off along the drawing.
@@ -1530,7 +1751,6 @@ function spot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weig
     ...ys.filter(nearY).map((y) => ({ x: a.r + gap, y, side: 2 })),
     ...ys.filter(nearY).map((y) => ({ x: a.l - gap - size.w, y, side: 3 })),
   ];
-  const frame: Rect = { l: -pad, t: -pad, r: bounds.w + pad, b: bounds.h + pad };
   const score = ({ x, y, side }: { x: number; y: number; side: number }) => {
     const rect = { l: x, t: y, r: x + size.w, b: y + size.h };
     // Covering any of a door, the token or a name at all costs a lot, not just by how much: a name cut by
@@ -1553,13 +1773,12 @@ function spot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weig
  * off along the drawing: cards that opened hundreds of pixels up from their pill read as about something else.
  * It may cover a state box; it avoids names and doors.
  */
-function besideSpot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weight: number }[], bounds: { w: number; h: number }, gap: number, pad: number) {
-  const top = (y: number) => Math.max(-pad, Math.min(bounds.h + pad - size.h, y));
+function besideSpot(a: Rect, size: { w: number; h: number }, avoid: { rect: Rect; weight: number }[], frame: Rect, gap: number) {
+  const top = (y: number) => Math.max(frame.t, Math.min(frame.b - size.h, y));
   const ys = [a.t - 14, (a.t + a.b) / 2 - size.h / 2, a.b + 14 - size.h].map(top);
   // Kept on the drawing: in a narrow one, a side with no room slides in, over the pill only if nothing else fits.
-  const left = (x: number) => Math.max(-pad, Math.min(bounds.w + pad - size.w, x));
+  const left = (x: number) => Math.max(frame.l, Math.min(frame.r - size.w, x));
   const spots = [a.r + gap, a.l - gap - size.w].map(left).flatMap((x, side) => ys.map((y) => ({ x, y, side })));
-  const frame: Rect = { l: -pad, t: -pad, r: bounds.w + pad, b: bounds.h + pad };
   const score = ({ x, y, side }: { x: number; y: number; side: number }) => {
     const rect = { l: x, t: y, r: x + size.w, b: y + size.h };
     const covered = avoid.reduce((sum, { rect: other, weight }) => sum + (weight >= 8 ? overlap(rect, other) * weight : 0), 0);

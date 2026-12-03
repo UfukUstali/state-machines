@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 
 const require = createRequire(path.join(process.env.PLAYWRIGHT_FROM ?? process.cwd(), "package.json"));
-const { chromium } = require("playwright");
+const { chromium, webkit } = require("playwright");
 
 function findCachedChrome() {
   if (process.env.PLAYWRIGHT_CHROME) return process.env.PLAYWRIGHT_CHROME;
@@ -39,6 +39,327 @@ const GUIDE_PAGES = [
 const executablePath = existsSync(chromium.executablePath()) ? undefined : findCachedChrome();
 const browser = await chromium.launch(executablePath ? { executablePath } : {});
 const errors = [];
+
+// Zooming a diagram, and page 1's figure starting bigger. Each check opens its own pages. DOCS_ONLY=zoom,page-1
+// runs just the checks whose names start with those, each said to pass or fail (to see them fail on an older
+// deploy), and nothing else.
+const freshPage = async (options = {}, target = "/", engine = browser) => {
+  const p = await engine.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce", ...options });
+  p.on("pageerror", (error) => errors.push(error.message));
+  await p.goto(`${base}${target}`);
+  await p.locator(".doc-figure .mv-map").first().waitFor();
+  await p.locator(".doc-figure").first().scrollIntoViewIfNeeded();
+  await p.waitForTimeout(400);
+  return p;
+};
+/** A spot on the first diagram's dotted board, clear of states, arrows, names and buttons. */
+const boardSpot = (p) =>
+  p.locator(".doc-figure .mv-diagram").first().evaluate((board) => {
+    const r = board.getBoundingClientRect();
+    for (let fy = 0.08; fy < 0.95; fy += 0.04)
+      for (let fx = 0.3; fx < 0.8; fx += 0.03) {
+        const [x, y] = [r.x + r.width * fx, r.y + r.height * fy];
+        const el = document.elementFromPoint(x, y);
+        if (el?.closest(".mv-diagram") === board && !el.closest(".mv-state, .mv-edge, .mv-label-pill, .mv-door, .mv-float, .mv-recentre")) return { x: Math.round(x), y: Math.round(y) };
+      }
+    return null;
+  });
+/** The first figure, its drawing, what follows it on the page, and the page's scroll. */
+const seen = (p) =>
+  p.evaluate(() => {
+    const fig = document.querySelector(".doc-figure");
+    const svg = fig.querySelector(".mv-map").getBoundingClientRect();
+    const box = fig.getBoundingClientRect();
+    return {
+      x: svg.x, y: svg.y, w: svg.width, h: svg.height,
+      figW: box.width, figH: box.height, after: fig.nextElementSibling.getBoundingClientRect().y - box.y,
+      scrollY, recentre: !!fig.querySelector(".mv-recentre"), pageZoom: visualViewport.scale,
+    };
+  });
+/** Where a point in the window sits on the drawing, as shares of its width and height. */
+const onDrawing = (at, d) => ({ fx: (at.x - d.x) / d.w, fy: (at.y - d.y) / d.h });
+const moveOnto = async (p, at) => {
+  await p.mouse.move(at.x - 14, at.y - 8);
+  await p.mouse.move(at.x, at.y, { steps: 4 });
+};
+const roll = async (p, dy, times = 1) => {
+  for (let i = 0; i < times; i++) {
+    await p.mouse.wheel(0, dy);
+    await p.waitForTimeout(40);
+  }
+  await p.waitForTimeout(300);
+};
+/** A page with the pointer resting on page 1's board but never moved over it: the page was scrolled under it. */
+const underStillPointer = async () => {
+  const p = await freshPage();
+  const at = await boardSpot(p);
+  await p.evaluate(() => scrollBy(0, -260));
+  await p.waitForTimeout(150);
+  await p.mouse.move(at.x, at.y, { steps: 3 });
+  await roll(p, 260);
+  const over = await p.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest(".doc-figure .mv-diagram"), at);
+  assert.ok(over, "the page didn't scroll page 1's board under the pointer");
+  return { p, at };
+};
+const near = (a, b, within, what) => assert.ok(Math.abs(a - b) <= within, `${what}: ${a} vs ${b}`);
+const fresh = {
+  "page-1: the overview starts wider at 1440px with its hint showing, and keeps the column's width at 390px": async () => {
+    for (const width of [1440, 1280, 1920, 2400]) {
+      const p = await freshPage({ viewport: { width, height: 1000 } });
+      await p.waitForTimeout(500);
+      const m = await p.evaluate(() => {
+        const fig = document.querySelector(".doc-figure");
+        const prose = fig.parentElement;
+        const css = getComputedStyle(prose);
+        const column = prose.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+        const box = fig.getBoundingClientRect();
+        const hint = fig.querySelector(".chalk-pointer");
+        const words = hint.querySelector("span").getBoundingClientRect();
+        return {
+          column, figW: box.width, figRight: box.right, drawW: fig.querySelector(".mv-map").getBoundingClientRect().width,
+          boardRight: fig.closest(".board-surface").getBoundingClientRect().right, page: document.documentElement.scrollWidth,
+          hint: { opacity: getComputedStyle(hint).opacity, l: words.left, r: words.right, t: words.top, b: words.bottom, inside: words.top < box.bottom && words.bottom > box.top && words.left < box.right && words.right > box.left },
+        };
+      });
+      if (width === 1440) {
+        assert.ok(m.figW >= m.column * 1.25, `page 1's figure isn't wider than its column at rest at 1440px (${m.figW} for a ${m.column}px column)`);
+        assert.ok(m.drawW >= m.column * 1.25, `page 1's drawing didn't grow with its figure at 1440px (${m.drawW}px)`);
+      }
+      assert.ok(m.figRight <= m.boardRight - 28 + 1, `page 1's figure runs past the board's edge at ${width}px (${m.figRight} > ${m.boardRight - 28})`);
+      assert.ok(m.page <= width, `page 1 scrolls sideways at ${width}px`);
+      assert.equal(m.hint.opacity, "1", `page 1's hint is hidden at rest at ${width}px`);
+      assert.ok(!m.hint.inside && m.hint.l >= 0 && m.hint.r <= m.boardRight && m.hint.t >= 0, `page 1's hint is covered or off the board at ${width}px (${JSON.stringify(m.hint)})`);
+      await p.close();
+    }
+    // A phone has no open board beside the column: there the figure is the column's width, as it always was.
+    const p = await freshPage({ viewport: { width: 390, height: 844 } });
+    const m = await p.evaluate(() => {
+      const fig = document.querySelector(".doc-figure");
+      const prose = fig.parentElement;
+      const css = getComputedStyle(prose);
+      return { column: prose.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), figW: fig.getBoundingClientRect().width, page: document.documentElement.scrollWidth };
+    });
+    near(m.figW, m.column, 1, "page 1's figure at 390px should be its column's width");
+    assert.ok(m.page <= 390, "page 1 scrolls sideways at 390px");
+    await p.close();
+  },
+  "zoom: the wheel zooms an armed board about the pointer, and nothing around it moves": async () => {
+    const p = await freshPage();
+    const at = await boardSpot(p);
+    const rest = await seen(p);
+    await moveOnto(p, at);
+    const steps = [];
+    for (let i = 0; i < 4; i++) {
+      await roll(p, -100);
+      steps.push(await seen(p));
+    }
+    const zoomed = steps[steps.length - 1];
+    assert.ok(zoomed.w > rest.w * 1.5, `the wheel didn't zoom page 1's diagram (${rest.w} -> ${zoomed.w})`);
+    near(zoomed.scrollY, rest.scrollY, 0, "the wheel scrolled the page as it zoomed");
+    const [was, now] = [onDrawing(at, rest), onDrawing(at, zoomed)];
+    near(now.fx * zoomed.w, was.fx * zoomed.w, 2, "the point under the pointer moved across as it zoomed (px)");
+    near(now.fy * zoomed.h, was.fy * zoomed.h, 2, "the point under the pointer moved down as it zoomed (px)");
+    for (const step of steps) {
+      near(step.figW, rest.figW, 0.5, "the figure's width changed as it zoomed");
+      near(step.figH, rest.figH, 0.5, "the figure's height changed as it zoomed");
+      near(step.after, rest.after, 0.5, "what follows the figure moved as it zoomed");
+    }
+    assert.ok(zoomed.recentre, "Back to the middle should show once zoomed");
+    await p.screenshot({ path: `${output}/zoom-wheel-in.png` });
+    // Out again past where it started: smaller than at rest.
+    await roll(p, 100, 6);
+    assert.ok((await seen(p)).w < rest.w * 0.95, "the wheel didn't zoom page 1's diagram out");
+    await p.close();
+  },
+  "zoom: a wheel over a board the page scrolled under a still pointer scrolls the page, until the pointer moves": async () => {
+    const { p, at } = await underStillPointer();
+    await p.waitForTimeout(700);
+    const before = await seen(p);
+    await roll(p, 120);
+    const after = await seen(p);
+    assert.ok(after.scrollY > before.scrollY + 60, `the wheel didn't scroll the page over a board it slid under (${before.scrollY} -> ${after.scrollY})`);
+    near(after.w, before.w, 0.5, "a wheel zoomed a board the page slid under a still pointer");
+    // Moving onto it arms it at once.
+    const spot = await boardSpot(p);
+    await moveOnto(p, spot);
+    await roll(p, -100, 2);
+    const armed = await seen(p);
+    assert.ok(armed.w > after.w * 1.2, `moving onto the board didn't arm the wheel (${after.w} -> ${armed.w})`);
+    near(armed.scrollY, after.scrollY, 0, "the page scrolled while the armed board zoomed");
+    void at;
+    await p.close();
+  },
+  "zoom: a trackpad pinch (ctrl+wheel) zooms even when the board isn't armed": async () => {
+    const { p } = await underStillPointer();
+    const before = await seen(p);
+    await p.keyboard.down("Control");
+    for (let i = 0; i < 6; i++) await p.mouse.wheel(0, -12);
+    await p.keyboard.up("Control");
+    await p.waitForTimeout(300);
+    const after = await seen(p);
+    assert.ok(after.w > before.w * 1.3, `a pinch didn't zoom page 1's diagram (${before.w} -> ${after.w})`);
+    near(after.scrollY, before.scrollY, 0, "a pinch scrolled the page");
+    near(after.pageZoom, 1, 0, "a pinch zoomed the page");
+    await p.close();
+  },
+  "zoom: it stops at about 3x and half, swallowing the wheel there": async () => {
+    const p = await freshPage();
+    const at = await boardSpot(p);
+    const rest = await seen(p);
+    await moveOnto(p, at);
+    await roll(p, -100, 25);
+    const most = await seen(p);
+    assert.ok(most.w > rest.w * 2.5 && most.w <= rest.w * 3.01, `the most it zooms in should be about 3x (${rest.w} -> ${most.w})`);
+    await roll(p, -100, 3);
+    const past = await seen(p);
+    near(past.w, most.w, 0.5, "it zoomed past its most");
+    near(past.scrollY, rest.scrollY, 0, "the wheel at the most zoom scrolled the page");
+    await p.screenshot({ path: `${output}/zoom-most.png` });
+    await roll(p, 100, 40);
+    const least = await seen(p);
+    near(least.w, rest.w * 0.5, 1, "the least it zooms out should be half");
+    near(least.scrollY, rest.scrollY, 0, "the wheel at the least zoom scrolled the page");
+    await p.close();
+  },
+  "zoom: a drag moves a zoomed drawing as far as the pointer, and Back to the middle puts it back": async () => {
+    const p = await freshPage();
+    const at = await boardSpot(p);
+    const rest = await seen(p);
+    await moveOnto(p, at);
+    await roll(p, -100, 4);
+    const zoomed = await seen(p);
+    assert.ok(zoomed.w > rest.w * 1.5, `the wheel didn't zoom page 1's diagram (${rest.w} -> ${zoomed.w})`);
+    const from = await boardSpot(p);
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down();
+    await p.mouse.move(from.x - 73, from.y + 31, { steps: 8 });
+    await p.mouse.up();
+    await p.waitForTimeout(300);
+    const dragged = await seen(p);
+    near(dragged.x - zoomed.x, -73, 1, "a zoomed drawing moved across by more or less than the pointer");
+    near(dragged.y - zoomed.y, 31, 1, "a zoomed drawing moved down by more or less than the pointer");
+    await p.locator(".doc-figure .mv-recentre").click();
+    await p.waitForTimeout(400);
+    const back = await seen(p);
+    for (const key of ["x", "y", "w", "h", "figW", "figH"]) near(back[key], rest[key], 0.5, `Back to the middle didn't put ${key} back`);
+    assert.equal(back.recentre, false, "Back to the middle still shows at rest");
+    await p.close();
+  },
+  "zoom: two fingers on a touch screen pinch the drawing and move it, one finger scrolls the page": async () => {
+    const p = await freshPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+    const cdp = await p.context().newCDPSession(p);
+    const touch = (type, points) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x: Math.round(x), y: Math.round(y), id })) });
+    const fig = await p.locator(".doc-figure .mv-diagram").first().boundingBox();
+    const [cx, cy] = [fig.x + fig.width / 2, fig.y + fig.height / 2];
+    const rest = await seen(p);
+    await touch("touchStart", [[cx - 30, cy], [cx + 30, cy]]);
+    for (let i = 1; i <= 6; i++) {
+      await touch("touchMove", [[cx - 30 - i * 5, cy], [cx + 30 + i * 5, cy]]);
+      await p.waitForTimeout(20);
+    }
+    const pinched = await seen(p);
+    assert.ok(pinched.w > rest.w * 1.6, `two fingers didn't zoom page 1's diagram (${rest.w} -> ${pinched.w})`);
+    near(pinched.pageZoom, 1, 0, "two fingers on the board zoomed the page");
+    near(pinched.scrollY, rest.scrollY, 0, "two fingers on the board scrolled the page");
+    // Both fingers move together: the drawing goes with them.
+    for (let i = 1; i <= 4; i++) {
+      await touch("touchMove", [[cx - 60 + i * 10, cy + i * 5], [cx + 60 + i * 10, cy + i * 5]]);
+      await p.waitForTimeout(20);
+    }
+    const moved = await seen(p);
+    near(moved.x - pinched.x, 40, 2, "two fingers moving together didn't move the drawing across with them");
+    near(moved.y - pinched.y, 20, 2, "two fingers moving together didn't move the drawing down with them");
+    await touch("touchEnd", []);
+    await p.waitForTimeout(300);
+    // One finger lifted mid-pinch and the other moving on is no drag. CDP can't lift one finger of two, so the
+    // browser's touch events are dispatched as it would send them.
+    const fingers = (steps) =>
+      p.evaluate(([x, y, steps]) => {
+        const target = document.querySelector(".doc-figure .mv-map");
+        const finger = ([id, dx]) => new Touch({ identifier: id, target, clientX: x + dx, clientY: y });
+        for (const [type, touches, changed] of steps) target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: touches.map(finger), targetTouches: touches.map(finger), changedTouches: changed.map(finger) }));
+      }, [cx, cy, steps]);
+    await fingers([
+      ["touchstart", [[1, -30], [2, 30]], [[1, -30], [2, 30]]],
+      ["touchmove", [[1, -40], [2, 40]], [[1, -40], [2, 40]]],
+      ["touchend", [[1, -40]], [[2, 40]]],
+    ]);
+    await p.waitForTimeout(300);
+    const lifted = await seen(p);
+    assert.ok(lifted.w > moved.w * 1.1, `a two-finger pinch didn't zoom (${moved.w} -> ${lifted.w})`);
+    await fingers([1, 2, 3, 4].map((i) => ["touchmove", [[1, -40 + i * 15]], [[1, -40 + i * 15]]]).concat([["touchend", [], [[1, 20]]]]));
+    await p.waitForTimeout(300);
+    const still = await seen(p);
+    near(still.x, lifted.x, 0.5, "a pinch that ended with one finger down dragged the drawing");
+    near(still.w, lifted.w, 0.5, "a pinch that ended with one finger down kept zooming");
+    // One finger on the board scrolls the page, as anywhere else.
+    await p.waitForTimeout(300);
+    await touch("touchStart", [[cx, cy]]);
+    for (let i = 1; i <= 10; i++) {
+      await touch("touchMove", [[cx, cy - i * 20]]);
+      await p.waitForTimeout(16);
+    }
+    await touch("touchEnd", []);
+    await p.waitForTimeout(500);
+    const scrolled = await seen(p);
+    assert.ok(scrolled.scrollY > lifted.scrollY + 80, `one finger on the board didn't scroll the page (${lifted.scrollY} -> ${scrolled.scrollY})`);
+    near(scrolled.w, lifted.w, 0.5, "one finger on the board zoomed the drawing");
+    near(scrolled.pageZoom, 1, 0, "the page zoomed");
+    await p.close();
+  },
+  "zoom: WebKit zooms with the wheel and with Safari's gesture events (synthetic)": async () => {
+    const engine = await webkit.launch();
+    try {
+      const p = await freshPage({}, "/", engine);
+      const at = await boardSpot(p);
+      const rest = await seen(p);
+      await moveOnto(p, at);
+      await roll(p, -100, 3);
+      const wheeled = await seen(p);
+      assert.ok(wheeled.w > rest.w * 1.3, `the wheel didn't zoom page 1's diagram in WebKit (${rest.w} -> ${wheeled.w})`);
+      near(wheeled.scrollY, rest.scrollY, 0, "the wheel scrolled the page in WebKit as it zoomed");
+      await p.locator(".doc-figure .mv-recentre").click();
+      await p.waitForTimeout(400);
+      // Playwright can't pinch Safari's trackpad, which sends gesture events with a scale: dispatched here as Safari would.
+      const prevented = await p.evaluate(({ x, y }) => {
+        const board = document.querySelector(".doc-figure .mv-diagram");
+        const fire = (type, scale) => {
+          const event = new Event(type, { bubbles: true, cancelable: true });
+          for (const [key, value] of Object.entries({ scale, clientX: x, clientY: y })) Object.defineProperty(event, key, { value });
+          board.dispatchEvent(event);
+          return event.defaultPrevented;
+        };
+        return [fire("gesturestart", 1), fire("gesturechange", 1.4), fire("gesturechange", 2), fire("gestureend", 2)];
+      }, at);
+      await p.waitForTimeout(300);
+      const pinched = await seen(p);
+      assert.deepEqual(prevented, [true, true, true, true], "Safari's gesture events over the board should be kept from zooming the page");
+      near(pinched.w, rest.w * 2, 2, "Safari's gesture events didn't zoom the drawing 2x");
+      const [was, now] = [onDrawing(at, rest), onDrawing(at, pinched)];
+      near(now.fx * pinched.w, was.fx * pinched.w, 2, "the point under a Safari pinch moved across (px)");
+      await p.close();
+    } finally {
+      await engine.close();
+    }
+  },
+};
+
+const only = process.env.DOCS_ONLY?.split(",").filter(Boolean);
+if (only) {
+  let failed = 0;
+  for (const [name, check] of Object.entries(fresh)) {
+    if (!only.some((prefix) => name.startsWith(prefix))) continue;
+    try {
+      await check();
+      console.log(`pass  ${name}`);
+    } catch (error) {
+      failed++;
+      console.log(`FAIL  ${name}\n      ${error.message.split("\n")[0]}`);
+    }
+  }
+  await browser.close();
+  process.exit(failed ? 1 : 0);
+}
 
 try {
   // Use light OS preference + light saved viewer settings to prove the chalkboard theme stays locked.
@@ -263,41 +584,45 @@ try {
     await board.close();
   }
 
-  // Hovering a state on Page 1 expands the figure horizontally into the open right chalkboard margin,
-  // fades out the margin note, keeps Cold unclipped (even after panning right), and collapses back at rest.
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto(base);
-  await page.locator(".doc-figure").scrollIntoViewIfNeeded();
-  await page.waitForTimeout(200);
-  const restW = Math.round((await page.locator(".doc-figure").boundingBox()).width);
-  const tBox = await page.locator(".doc-figure .mv-state[data-kind='cold']").boundingBox();
-  await page.mouse.move(tBox.x + tBox.width / 2, tBox.y + tBox.height / 2, { steps: 4 });
-  await page.waitForFunction(() => document.querySelector(".doc-figure.expanded-x") && document.querySelector(".doc-figure .mv-state.open"));
-  await page.waitForTimeout(300);
-  const openMeasure = await page.evaluate(() => {
-    const fig = document.querySelector(".doc-figure").getBoundingClientRect();
-    const board = document.querySelector(".board-surface").getBoundingClientRect();
-    const open = document.querySelector(".doc-figure .mv-state.open").getBoundingClientRect();
-    const pointer = document.querySelector(".doc-figure .chalk-pointer");
-    return {
-      figW: Math.round(fig.width),
-      figRight: Math.round(fig.right),
-      boardRight: Math.round(board.right),
-      openRight: Math.round(open.right),
-      pointerOpacity: pointer ? getComputedStyle(pointer).opacity : null,
-    };
-  });
-  assert.ok(openMeasure.figW > restW + 80, `expected figure to widen on hover (rest ${restW}, open ${openMeasure.figW})`);
-  assert.ok(openMeasure.figRight <= openMeasure.boardRight - 10, `expanded figure overflowed board (${openMeasure.figRight} > ${openMeasure.boardRight})`);
-  assert.ok(openMeasure.openRight <= openMeasure.figRight - 4, `opened Cold clipped on right (${openMeasure.openRight} > ${openMeasure.figRight})`);
-  assert.equal(openMeasure.pointerOpacity, "0", "margin note should fade out while figure expands right");
-  await shot("page-1-expanded-x-desktop");
-  // Moving away collapses the figure back to prose width cleanly.
-  await page.mouse.move(20, 20, { steps: 4 });
-  await page.waitForFunction(() => !document.querySelector(".doc-figure.expanded-x"));
-  await page.waitForTimeout(300);
-  const backW = Math.round((await page.locator(".doc-figure").boundingBox()).width);
-  assert.equal(backW, restW, `expected figure to return to ${restW}px, got ${backW}px`);
+  // Hovering a state expands a figure horizontally into the open right chalkboard margin (page 2's, which starts at
+  // the column's width), fading out the margin note, keeping Cold unclipped, and collapsing back at rest. Page 1's
+  // starts wide already: opening Cold there never narrows it, never runs it off the board, and never clips Cold.
+  for (const target of ["/guide/states", "/"]) {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto(`${base}${target}`);
+    await page.locator(".doc-figure").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(200);
+    const restW = Math.round((await page.locator(".doc-figure").boundingBox()).width);
+    const tBox = await page.locator(".doc-figure .mv-state[data-kind='cold']").boundingBox();
+    await page.mouse.move(tBox.x + tBox.width / 2, tBox.y + tBox.height / 2, { steps: 4 });
+    await page.waitForFunction(() => document.querySelector(".doc-figure .mv-state.open"));
+    await page.waitForTimeout(300);
+    const openMeasure = await page.evaluate(() => {
+      const fig = document.querySelector(".doc-figure").getBoundingClientRect();
+      const board = document.querySelector(".board-surface").getBoundingClientRect();
+      const open = document.querySelector(".doc-figure .mv-state.open").getBoundingClientRect();
+      const pointer = document.querySelector(".doc-figure .chalk-pointer");
+      return {
+        figW: Math.round(fig.width),
+        figRight: Math.round(fig.right),
+        boardRight: Math.round(board.right),
+        openRight: Math.round(open.right),
+        pointerOpacity: pointer ? getComputedStyle(pointer).opacity : null,
+      };
+    });
+    if (target === "/") assert.ok(openMeasure.figW >= restW, `page 1's figure narrowed as Cold opened (rest ${restW}, open ${openMeasure.figW})`);
+    else assert.ok(openMeasure.figW > restW + 80, `expected figure to widen on hover (rest ${restW}, open ${openMeasure.figW})`);
+    assert.ok(openMeasure.figRight <= openMeasure.boardRight - 10, `expanded figure overflowed board (${openMeasure.figRight} > ${openMeasure.boardRight})`);
+    assert.ok(openMeasure.openRight <= openMeasure.figRight - 4, `opened Cold clipped on right (${openMeasure.openRight} > ${openMeasure.figRight})`);
+    if (openMeasure.figW > restW) assert.equal(openMeasure.pointerOpacity ?? "0", "0", "margin note should fade out while figure expands right");
+    if (target === "/") await shot("page-1-expanded-x-desktop");
+    // Moving away collapses the figure back to its rest width cleanly.
+    await page.mouse.move(20, 20, { steps: 4 });
+    await page.waitForFunction(() => !document.querySelector(".doc-figure .mv-state.open"));
+    await page.waitForTimeout(300);
+    const backW = Math.round((await page.locator(".doc-figure").boundingBox()).width);
+    assert.equal(backW, restW, `expected figure to return to ${restW}px, got ${backW}px`);
+  }
 
   // Panning page 1's figure ends wherever the button comes up: below it, beside it, after a drag whose very first
   // move leaves the figure, outside the window (a move arrives with no button held, and no release), and when the
@@ -419,9 +744,42 @@ try {
       await p.waitForTimeout(250);
     };
 
+    // Page 1's figure starts as wide as the board allows at 1440px: the grip makes it taller, never narrower than
+    // that, and a double-click or Home puts it back to that.
+    {
+      const p = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
+      p.on("pageerror", (error) => errors.push(error.message));
+      await p.goto(base);
+      await p.locator(".doc-figure").first().scrollIntoViewIfNeeded();
+      await p.waitForTimeout(300);
+      const rest = await measure(p);
+      await dragGrip(p, 160, 120);
+      const some = await measure(p);
+      assert.ok(some.w >= rest.w && some.h > rest.h + 80, `dragging page 1's grip didn't grow its figure (${JSON.stringify(rest)} -> ${JSON.stringify(some)})`);
+      assert.ok(some.right <= some.boardRight - 28 + 1, `page 1's figure ran off the board (${some.right} > ${some.boardRight - 28})`);
+      await p.evaluate(() => scrollBy(0, document.querySelector(".doc-figure").getBoundingClientRect().top - 60));
+      const g = await p.locator(".doc-figure .fig-grip").first().boundingBox();
+      await dragGrip(p, 20 - g.x, 30 - g.y);
+      const least = await measure(p);
+      assert.ok(Math.abs(least.w - rest.w) <= 1 && Math.abs(least.h - rest.h) <= 2, `page 1's figure shrank below its rest size (${JSON.stringify(rest)} -> ${JSON.stringify(least)})`);
+      await dragGrip(p, 100, 100);
+      await p.locator(".doc-figure .fig-grip").first().dblclick();
+      await p.waitForTimeout(250);
+      const back = await measure(p);
+      assert.ok(Math.abs(back.w - rest.w) <= 1 && Math.abs(back.h - rest.h) <= 2, `double-click didn't put page 1's figure back (${JSON.stringify(rest)} -> ${JSON.stringify(back)})`);
+      await p.locator(".doc-figure .fig-grip").first().focus();
+      await p.keyboard.press("ArrowDown");
+      await p.keyboard.press("Home");
+      await p.waitForTimeout(250);
+      const home = await measure(p);
+      assert.ok(Math.abs(home.w - rest.w) <= 1 && Math.abs(home.h - rest.h) <= 2, `Home didn't put page 1's figure back (${JSON.stringify(rest)} -> ${JSON.stringify(home)})`);
+      await p.close();
+    }
+
+    // The rest on page 2's figure, which starts at the column's width.
     const p = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
     p.on("pageerror", (error) => errors.push(error.message));
-    await p.goto(base);
+    await p.goto(`${base}/guide/states`);
     await p.locator(".doc-figure").first().scrollIntoViewIfNeeded();
     await p.waitForTimeout(300);
     const rest = await measure(p);
@@ -429,7 +787,7 @@ try {
     const some = await measure(p);
     assert.ok(some.w > rest.w + 100 && some.h > rest.h + 80, `dragging the grip didn't grow the figure (${JSON.stringify(rest)} -> ${JSON.stringify(some)})`);
     assert.ok(some.drawW > rest.drawW + 60 && some.drawH > rest.drawH + 15, `the drawing didn't grow with its figure (${JSON.stringify(rest)} -> ${JSON.stringify(some)})`);
-    await p.screenshot({ path: `${output}/page-1-figure-resized.png` });
+    await p.screenshot({ path: `${output}/page-2-figure-resized.png` });
     await dragGrip(p, 2000, 2000);
     const most = await measure(p);
     assert.ok(most.right <= most.boardRight - 10, `a resized figure ran off the board (${most.right} > ${most.boardRight})`);
@@ -522,6 +880,9 @@ try {
     await p.close();
   }
 
+  // Zooming a diagram (wheel, pinch, touch, WebKit) and page 1's figure starting bigger: the checks above `only`.
+  for (const check of Object.values(fresh)) await check();
+
   // Saved localStorage preference was never clobbered by docs pages.
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("machines-viewer:settings:v1")).theme), "light");
 
@@ -574,7 +935,7 @@ for (const width of [390, 1440]) {
   await moving.close();
 }
 
-console.log("PASS: 7 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects, unified Reference layout, the playable tea-order board on page 5 (guard, refusals, skip ahead, the real 2:00 timer), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), Playground, and chalkboard-theme isolation.");
+console.log("PASS: 7 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects, unified Reference layout, the playable tea-order board on page 5 (guard, refusals, skip ahead, the real 2:00 timer), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), page 1's figure starting wider at 1440px with its hint showing (column width at 390px), diagram zoom (wheel when armed, page scroll when not, ctrl+wheel and two-finger touch pinch, one finger scrolls, 0.5x to 3x limits, drag distance when zoomed, Back to the middle, no reflow, WebKit wheel and synthetic Safari gestures), Playground, and chalkboard-theme isolation.");
 } finally {
   await browser.close();
 }
