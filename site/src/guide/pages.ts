@@ -5,8 +5,7 @@ import Page2 from "./02-states.mdx";
 import Page3 from "./03-rules.mdx";
 import Page4 from "./04-wiring.mdx";
 import Page5 from "./05-calling.mdx";
-import Page6 from "./06-diagrams.mdx";
-import Page7 from "./07-viewer.mdx";
+import Page6 from "./06-viewer.mdx";
 
 export type GuidePage = {
   number: number;
@@ -22,8 +21,7 @@ export const guidePages: GuidePage[] = [
   { number: 3, path: "/guide/rules", label: "The rules", title: "The rules, guards and timers", Page: Page3 },
   { number: 4, path: "/guide/wiring", label: "Putting it together", title: "Putting it together", Page: Page4 },
   { number: 5, path: "/guide/calling", label: "Calling it", title: "Calling it from mutations and UI", Page: Page5 },
-  { number: 6, path: "/guide/diagrams", label: "Diagrams & descriptions", title: "Diagrams and descriptions", Page: Page6 },
-  { number: 7, path: "/guide/viewer", label: "The live viewer", title: "The live viewer", Page: Page7 },
+  { number: 6, path: "/guide/viewer", label: "The live viewer", title: "The live viewer", Page: Page6 },
 ];
 
 export const guideByPath: Record<string, GuidePage> = Object.fromEntries(guidePages.map((page) => [page.path, page]));

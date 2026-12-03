@@ -331,6 +331,16 @@
 .mv-trail { fill: none; stroke: var(--trail); stroke-width: 3; stroke-opacity: 0.42; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1 1; stroke-dashoffset: 1; animation: mv-draw 0.55s ease-out forwards; pointer-events: none; }
 .mv-trail.last { stroke-opacity: 0.95; }
 @keyframes mv-draw { to { stroke-dashoffset: 0; } }
+/* A row that just moved, among many: its arrow drawn in warm, then fading, as a dot runs along it (Diagram's `taken`). */
+.mv-moved { pointer-events: none; animation: mv-moved 1.7s ease-in both; }
+.mv-moved-line, .mv-moved-head { fill: none; stroke: var(--trail); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.mv-moved-line { stroke-dasharray: 1 1; stroke-dashoffset: 1; animation: mv-draw 0.65s cubic-bezier(0.45, 0, 0.35, 1) forwards; }
+.mv-moved-dot { fill: var(--trail); opacity: 0; }
+@keyframes mv-moved { 0%, 55% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .mv-moved { animation-duration: 2.4s; }
+  .mv-moved-line { animation: none; stroke-dashoffset: 0; }
+}
 
 /* ---------- doors ---------- */
 .mv-doors { transition: opacity 0.2s; }

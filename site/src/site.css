@@ -491,18 +491,6 @@ html:has(.doc-figure.resizing) { overflow-anchor: none; }
 .site .prose .mv-card p, .site .prose .mv-state-body p { margin: 0; }
 .site .prose .mv-card .mv-tip-hint { margin-top: 5px; }
 .site .prose .mv-card .mv-tip-hint:first-child { margin-top: 0; }
-.site .doc-figure-code {
-  margin: 0 !important;
-  border: none !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  background: transparent !important;
-  padding: 16px 20px !important;
-  font: 11.5px/1.58 var(--mono) !important;
-  color: var(--c-text);
-  white-space: pre;
-  overflow-x: auto;
-}
 .site .doc-figure-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 16px; }
 .site .doc-figure-cards .mv-tile { background: rgba(11, 29, 21, 0.36); border: 1.5px dashed var(--c-edge); border-radius: 4px; box-shadow: none; }
 .site .doc-figure-cards .mv-tile strong { color: var(--c-chalk); font-size: 14px; }
@@ -511,6 +499,65 @@ html:has(.doc-figure.resizing) { overflow-anchor: none; }
 .site .doc-figure-cards .doc-figure-bar { border-top: none; }
 .site .doc-figure-link { font-size: 14px; font-weight: 600; color: var(--c-yellow) !important; text-decoration: none !important; }
 .site .doc-figure-link:hover { text-decoration: underline !important; }
+
+/* Page 1's made-up orders (LiveOrders.tsx): the drawing with a count on each state, and the orders' list beside it
+   where the figure has room, under it where it hasn't. The list keeps the height of all its rows, so nothing moves
+   as orders come and go. */
+.site .orders { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); }
+.site .orders-drawing { min-width: 0; }
+.site .orders-list { padding: 4px 16px 14px; border-top: 1.5px dashed var(--c-line); }
+@container (min-width: 560px) {
+  .site .orders { grid-template-columns: minmax(0, 1fr) minmax(190px, 30%); }
+  .site .orders-list { align-self: center; padding: 14px 18px 14px 14px; border-top: none; }
+}
+.site .prose .orders-head { display: flex; align-items: baseline; gap: 7px; margin: 0 0 4px; padding: 0 8px; font-size: 14px; font-weight: 600; color: var(--c-chalk); }
+.site .orders-head .mv-total { font-weight: 400; color: var(--c-muted); font-variant-numeric: tabular-nums; }
+.site .prose .orders-list ul { height: calc(var(--most, 6) * 34px); margin: 0; padding: 0; list-style: none; }
+.site .prose .orders-row { position: relative; display: flex; align-items: center; gap: 10px; height: 34px; margin: 0; padding: 0 8px; border-radius: 6px; font-size: 14px; list-style: none; }
+.site .prose .orders-row::before, .site .prose .orders-row::marker { content: none; }
+.site .orders-row { animation: orders-in 0.35s ease-out both; }
+.site .orders-row .mv-kind { position: relative; }
+.site .orders-flash { position: absolute; inset: 0; border-radius: 6px; pointer-events: none; background: rgba(247, 220, 121, 0.16); box-shadow: inset 3px 0 0 rgba(247, 220, 121, 0.8); animation: orders-flash 1.6s ease-in both; }
+@keyframes orders-flash { 0%, 45% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes orders-in { from { opacity: 0; } }
+.site .orders-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
+.site .orders-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 18px var(--c-hand);
+  line-height: 24px;
+  color: var(--c-chalk);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1.5px dashed rgba(245, 242, 231, 0.36);
+  border-radius: 6px;
+  padding: 1px 12px 1px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.site .orders-play:hover { border-color: var(--c-chalk); background: rgba(255, 255, 255, 0.1); }
+.site .orders-play:focus-visible { outline: 2px dashed var(--c-yellow); outline-offset: 2px; }
+.site .orders-play svg { display: block; overflow: visible; }
+.site .orders-play path { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+/* Sized by hand: the drawing takes the height, and the list stays in the middle beside it. */
+.site .doc-figure.sized .orders { flex: 1 1 auto; }
+.site .doc-figure.sized .orders-drawing { display: flex; flex-direction: column; }
+@media (prefers-reduced-motion: reduce) {
+  .site .orders-row { animation: none; }
+  .site .orders-flash { animation-duration: 2.4s; }
+}
+
+/* A video (Video.tsx): its poster and play button in a chalk frame until it's played, its title a link under it. */
+.site .doc-video { margin: 30px 0; padding: 0; }
+.site .doc-video-frame { aspect-ratio: 16 / 9; background: #0b1d15; border-radius: 4px; }
+.site .doc-video-frame img, .site .doc-video-frame iframe { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; border-radius: 4px; object-fit: cover; }
+.site .doc-video-play { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; width: 100%; padding: 0; border: 0; border-radius: 4px; background: rgba(11, 29, 21, 0.28); color: var(--c-chalk); cursor: pointer; transition: background 0.15s, color 0.15s; }
+.site .doc-video-play:hover { background: rgba(11, 29, 21, 0.12); color: var(--c-yellow); }
+.site .doc-video-play:focus-visible { outline: 2px dashed var(--c-yellow); outline-offset: -6px; color: var(--c-yellow); }
+.site .doc-video-play svg { display: block; overflow: visible; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55)); }
+.site .doc-video-play path, .site .doc-video-play g circle { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.site .doc-video-disc { fill: rgba(11, 29, 21, 0.82); }
+.site .doc-video figcaption { margin-top: 10px; font-size: 14.5px; }
 
 /* Page 5's playable board (PlayBoard.tsx) */
 .site .board { position: relative; overflow: hidden; }
@@ -722,7 +769,7 @@ html:has(.doc-figure.resizing) { overflow-anchor: none; }
 .site .chalk-brace path { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 0.6s ease; }
 .site .chalk-brace.in path { stroke-dashoffset: 0; }
 .site .chalk-brace-label { position: absolute; left: 22px; transform: translateY(-50%) rotate(-2deg); width: 150px; font: 600 22px/1.05 var(--c-hand); opacity: 0; transition: opacity 0.4s 0.4s; }
-.site .chalk-brace.inline .chalk-brace-label { left: 38px; width: max-content; }
+.site .chalk-brace.inline .chalk-brace-label { left: 38px; width: max-content; text-wrap: balance; }
 .site .chalk-brace.in .chalk-brace-label { opacity: 1; }
 .site .chalk-brace-label b, .site .chalk-badge {
   display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 2px;

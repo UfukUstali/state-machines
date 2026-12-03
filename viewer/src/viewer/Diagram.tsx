@@ -72,6 +72,11 @@ export type DiagramProps = {
   pinned?: string[];
   onPin?: (kinds: string[]) => void;
   row?: RowOnDiagram;
+  /**
+   * Rows that just moved, for a page that shows many rows' moves on one drawing (a count on each state, no one
+   * row's own): each one's arrow lights up for a moment, with a dot running along it. A new `key` plays it again.
+   */
+  taken?: { key: string; from: string; to: string }[];
 };
 
 // An arrow hovered, or one event of an arrow several take, by its name in the arrow's label.
@@ -262,7 +267,7 @@ function detailOf(state: Manifest["states"][number], kk: number, inner: number) 
   return { about: about.lines, cut: about.cut, timer, lines, count: about.lines.length + lines.length + (timer ? 1 : 0) };
 }
 
-export function Diagram({ manifest, all, details, path, counts, pinned, onPin, row, maxGrow = MAX_GROW, room: roomGiven, wordsFor, onOpenChange }: DiagramProps) {
+export function Diagram({ manifest, all, details, path, counts, pinned, onPin, row, taken, maxGrow = MAX_GROW, room: roomGiven, wordsFor, onOpenChange }: DiagramProps) {
   const { settings } = useSettings();
   const detailed = settings.detail === "detailed";
   const dir = settings.direction;
@@ -1217,6 +1222,14 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
               </g>
             ))}
           </g>
+          {taken && (
+            <g className="mv-moves">
+              {taken.map((move) => {
+                const edge = lay.byId[`${move.from}>${move.to}`];
+                return edge ? <MovedAlong key={move.key} edge={edge} /> : null;
+              })}
+            </g>
+          )}
           {lay.kinds.map((kind) => {
             const box = lay.boxes[kind];
             // Everything in a state is drawn from its own top left, so the state moves as one piece; what
@@ -1430,6 +1443,40 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
         )}
       </div>
     </div>
+  );
+}
+
+/** How long a moved row's dot takes along its arrow. */
+const MOVE_RUN = 650;
+/**
+ * An arrow a row just took: lit for a moment, with a dot running along it to the state it went to (none where the
+ * reader asks for less motion: the arrow lights up and fades, and that's all).
+ */
+function MovedAlong({ edge }: { edge: Edge }) {
+  const line = useRef<SVGPathElement>(null);
+  const dot = useRef<SVGCircleElement>(null);
+  useLayoutEffect(() => {
+    const [path, mark] = [line.current, dot.current];
+    if (!path || !mark || stillPlease() || typeof mark.animate !== "function") return;
+    const length = path.getTotalLength();
+    // Points along the arrow as it's drawn, its rounded corners too.
+    const frames = Array.from({ length: 25 }, (_, i) => {
+      const at = path.getPointAtLength((length * i) / 24);
+      return { transform: `translate(${at.x}px, ${at.y}px)` };
+    });
+    const run = mark.animate(frames, { duration: MOVE_RUN, easing: "cubic-bezier(0.45, 0, 0.35, 1)", fill: "forwards" });
+    const show = mark.animate([{ opacity: 1 }, { opacity: 1, offset: 0.75 }, { opacity: 0 }], { duration: MOVE_RUN + 350, fill: "forwards" });
+    return () => {
+      run.cancel();
+      show.cancel();
+    };
+  }, []);
+  return (
+    <g className="mv-moved" data-edge={edge.id}>
+      <path ref={line} className="mv-moved-line" d={edge.d} pathLength={1} />
+      <path className="mv-moved-head" d={edge.head} />
+      <circle ref={dot} className="mv-moved-dot" r={5} />
+    </g>
   );
 }
 

@@ -26,6 +26,10 @@ function useInView<T extends Element>() {
   return [ref, seen] as const;
 }
 
+/** Where an inline note's words start, from the end of its line's text, and the least room they're given. */
+const INLINE_WORDS = 38;
+const INLINE_LEAST = 120;
+
 function Note({ place, label, n, inline }: { place: Placed; label: string; n: number; inline?: boolean }) {
   // Watch the lit lines, not the note: they're always inside the code block, where a note may sit off screen.
   const [ref, seen] = useInView<HTMLDivElement>();
@@ -50,7 +54,8 @@ function Note({ place, label, n, inline }: { place: Placed; label: string; n: nu
             <path pathLength={1} d={d} />
           </g>
         </svg>
-        <span className="chalk-brace-label" style={{ top: mid }}>
+        {/* A note from the end of a line keeps its words inside the code block, on two lines if it must, clear of the braces beside it. */}
+        <span className="chalk-brace-label" style={{ top: mid, ...(inline ? { maxWidth: Math.max(INLINE_LEAST, place.codeLeft + place.codeWidth - place.left - INLINE_WORDS - 10) } : {}) }}>
           <b>{n}</b> <span>{label}</span>
         </span>
       </div>

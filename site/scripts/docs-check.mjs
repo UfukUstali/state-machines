@@ -32,9 +32,19 @@ const GUIDE_PAGES = [
   { n: 3, path: "/guide/rules", heading: "The rules, guards and timers" },
   { n: 4, path: "/guide/wiring", heading: "Putting it together" },
   { n: 5, path: "/guide/calling", heading: "Calling it from mutations and UI" },
-  { n: 6, path: "/guide/diagrams", heading: "Diagrams and descriptions" },
-  { n: 7, path: "/guide/viewer", heading: "The live viewer" },
+  { n: 6, path: "/guide/viewer", heading: "The live viewer" },
 ];
+const STEPS = GUIDE_PAGES.map((page) => String(page.n));
+/** Page 1's made-up orders, moving through the order's states on their own. */
+const ORDERS = ".doc-figure[data-figure='orders']";
+/** What the orders figure shows: the count on each state, each row's name and state, and the arrow lit. */
+const ordersNow = (p) =>
+  p.evaluate((selector) => {
+    const fig = document.querySelector(selector);
+    const counts = Object.fromEntries([...fig.querySelectorAll(".mv-state")].map((state) => [state.dataset.kind, state.querySelector(".mv-count text")?.textContent ?? "0"]));
+    const rows = [...fig.querySelectorAll(".orders-row")].map((row) => row.textContent);
+    return { counts: JSON.stringify(counts), rows: rows.join("|"), lit: [...fig.querySelectorAll(".mv-moved")].map((g) => g.dataset.edge).join(","), flashed: fig.querySelectorAll(".orders-flash").length };
+  }, ORDERS);
 
 const executablePath = existsSync(chromium.executablePath()) ? undefined : findCachedChrome();
 const browser = await chromium.launch(executablePath ? { executablePath } : {});
@@ -402,17 +412,17 @@ try {
   );
   assert.equal(strayBoardSvgs, 0, "unexpected decorative background SVG on the board");
 
-  // Step through all 7 guide pages via the Next pager button.
+  // Step through every guide page via the Next pager button.
   for (let i = 0; i < GUIDE_PAGES.length; i++) {
     const expected = GUIDE_PAGES[i];
     await page.getByRole("heading", { level: 1, name: new RegExp(expected.heading) }).waitFor();
     assert.equal(new URL(page.url()).pathname, expected.path);
 
-    // Every numbered sidebar item 1..7 must be visible on desktop.
+    // Every numbered sidebar item must be visible on desktop.
     const visibleNumbers = await page.locator(".docs-side .docs-steps .nav-n").evaluateAll((els) =>
       els.filter((el) => getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0).map((el) => el.textContent?.trim()),
     );
-    assert.deepEqual(visibleNumbers, ["1", "2", "3", "4", "5", "6", "7"]);
+    assert.deepEqual(visibleNumbers, STEPS);
 
     // Every page has a chalk-framed figure or code block (page 4 is all code), and every chalk frame must settle onto its container's real pixel edges.
     const framed = await page.locator(".chalk-boxed").count();
@@ -435,51 +445,8 @@ try {
       { timeout: 2_000 },
     );
 
-    if (expected.n !== 5) {
-      await page.waitForTimeout(200);
-      await shot(`page-${expected.n}-desktop`);
-    }
-
-    if (expected.n === 5) {
-      // The playable board follows the real order rules: the tea example's manifest and sugar limit.
-      const readout = page.locator(".board-readout code");
-      const label = (event) => page.locator(`.board-label[aria-label="Send ${event}"]`);
-      const said = (text) => page.waitForFunction((t) => document.querySelector(".board-readout code")?.textContent?.includes(t), text);
-      await page.waitForTimeout(200);
-      await shot("page-5-desktop");
-      await page.locator(".board").scrollIntoViewIfNeeded();
-      assert.match(await readout.textContent(), /NOBODY_STARTED due in 2:00/);
-      await label("PLACE").click();
-      await said("NOT_ACCEPTED");
-      assert.match(await readout.textContent(), /PLACE isn't possible in order/);
-      for (const sugars of [1, 2, 3, 4]) {
-        await label("ADD_SUGAR").click();
-        await page.waitForFunction((n) => document.querySelector(".board-sub")?.textContent === `sugars: ${n}`, sugars);
-      }
-      await label("ADD_SUGAR").click();
-      await said("GUARD_BLOCKED");
-      assert.match(await readout.textContent(), /That's already four sugars\./);
-      await page.locator(".doc-figure:has(.board)").screenshot({ path: `${output}/board-refused-fifth-sugar.png` });
-      await label("START").click();
-      await said('to: "steeping"');
-      assert.match(await readout.textContent(), /madeBy: "Sam"/);
-      await label("CANCEL").click();
-      await said("CANCEL isn't possible while steeping. It's possible from waiting.");
-      await page.locator(".board-label[aria-label^='Skip ahead']").click();
-      await said("no NOBODY_STARTED pending");
-      await page.locator(".board-rub:not(.board-skip)").click();
-      await said("due in 2:00");
-      // Skip ahead: the timer fires as it would at its deadline, and the order is refunded.
-      await page.locator(".board-skip").click();
-      await said('to: "refunded"');
-      assert.match(await readout.textContent(), /the timer sent NOBODY_STARTED at its deadline/);
-      await page.waitForTimeout(200);
-      await page.locator(".doc-figure:has(.board)").screenshot({ path: `${output}/board-timer-fired.png` });
-      await label("ADD_SUGAR").click();
-      await said("refunded is final. Nothing more can happen.");
-      await page.locator(".board-rub:not(.board-skip)").click();
-      await said("due in 2:00");
-    }
+    await page.waitForTimeout(200);
+    await shot(`page-${expected.n}-desktop`);
 
     if (i < GUIDE_PAGES.length - 1) {
       await page.locator(".page-pager .pager-next").click();
@@ -488,7 +455,7 @@ try {
 
   // Previous link and browser Back work.
   await page.locator(".page-pager .pager-prev").click();
-  assert.equal(new URL(page.url()).pathname, "/guide/diagrams");
+  assert.equal(new URL(page.url()).pathname, "/guide/calling");
   await page.goBack();
   assert.equal(new URL(page.url()).pathname, "/guide/viewer");
 
@@ -500,6 +467,7 @@ try {
     ["/#chapter-1", "/"],
     ["/#chapter-3", "/guide/rules"],
     ["/example", "/guide/states"],
+    ["/guide/diagrams", "/guide/viewer"],
   ]) {
     await page.goto(`${base}${from}`);
     await page.waitForURL((url) => url.pathname === to, { timeout: 5_000 });
@@ -508,13 +476,13 @@ try {
   // Reference page uses the same unified docs layout.
   await page.goto(`${base}/api`);
   await page.getByRole("heading", { level: 1, name: "API" }).waitFor();
-  assert.equal(await page.locator(".docs-side .docs-steps li").count(), 7);
+  assert.equal(await page.locator(".docs-side .docs-steps li").count(), GUIDE_PAGES.length);
   await shot("reference-api-desktop");
 
   // Check responsive widths (no horizontal overflow, visible numbers).
   for (const width of [320, 390, 1280, 1440, 2400]) {
     await page.setViewportSize({ width, height: 900 });
-    for (const target of ["/", "/guide/rules", "/guide/viewer"]) {
+    for (const target of ["/", "/guide/states", "/guide/rules", "/guide/viewer"]) {
       await page.goto(`${base}${target}`);
       await page.getByRole("heading", { level: 1 }).waitFor();
       await page.waitForTimeout(180);
@@ -528,9 +496,18 @@ try {
         const count = await page.locator(".docs-side .docs-steps .nav-n").evaluateAll((els) =>
           els.filter((el) => el.getBoundingClientRect().width > 0).length,
         );
-        assert.equal(count, 7, `step numbers missing at ${width}px on ${target}`);
+        assert.equal(count, GUIDE_PAGES.length, `step numbers missing at ${width}px on ${target}`);
       } else {
         assert.equal(await page.locator(".docs-mobile-nav").isVisible(), true);
+        if (width <= 390 && target === "/") {
+          // Page 1's orders figure fits the phone: nothing of it past the window's edge.
+          const fig = await page.locator(ORDERS).evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            const out = [...el.querySelectorAll(".orders-row, .orders-play, .doc-figure-link, .mv-map")].filter((each) => each.getBoundingClientRect().right > innerWidth + 0.5).length;
+            return { left: r.left, right: r.right, out };
+          });
+          assert.ok(fig.left >= 0 && fig.right <= width && fig.out === 0, `page 1's orders figure runs off a ${width}px screen (${JSON.stringify(fig)})`);
+        }
         if (width === 390 && target === "/") {
           await shot("page-1-phone");
           await page.locator(".docs-mobile-nav summary").click();
@@ -549,59 +526,41 @@ try {
     }
   }
 
-  // The board's timer keeps a real deadline through a sleeping tab, the board keeps its
-  // state across the phone breakpoint, and copy only claims success when it worked.
+  // Copy only claims success when it worked.
   {
-    const board = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
-    board.on("pageerror", (error) => errors.push(error.message));
-    await board.clock.install();
-    await board.goto(`${base}/guide/calling`);
-    await board.locator(".board").scrollIntoViewIfNeeded();
-    await board.clock.runFor(1500);
-    await board.locator('.board-label[aria-label="Send ADD_SUGAR"]').click();
-    await board.clock.runFor(500);
-    await board.waitForFunction(() => document.querySelector(".board-sub")?.textContent === "sugars: 1");
-    // The real two minutes, as m:ss, counting down.
-    await board.clock.runFor(2000);
-    assert.match(await board.locator(".board-clock").textContent(), /^1:5\d$/);
-    await board.setViewportSize({ width: 844, height: 390 });
-    await board.clock.runFor(500);
-    assert.equal(await board.locator(".board-sub").textContent(), "sugars: 1", "rotating the phone reset the board");
-    await board.clock.fastForward(121000);
-    await board.clock.runFor(1000);
-    await board.waitForFunction(() => document.querySelector(".board-readout code")?.textContent?.includes('to: "refunded"'));
-    // The keyboard sends too: Enter on a focused label, after the row has moved on.
-    await board.locator('.board-label[aria-label="Send START"]').focus();
-    await board.keyboard.press("Enter");
-    await board.waitForFunction(() => document.querySelector(".board-readout code")?.textContent?.includes("refunded is final"));
-    await board.evaluate(() => {
+    const p = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+    p.on("pageerror", (error) => errors.push(error.message));
+    await p.goto(`${base}/guide/calling`);
+    await p.locator(".code-copy").first().waitFor();
+    await p.evaluate(() => {
       Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new DOMException("denied", "NotAllowedError")) } });
       document.execCommand = () => false;
     });
-    await board.locator(".code-copy").first().click();
-    await board.locator(".code-copy.failed").first().waitFor();
-    assert.equal(await board.locator(".code-copy").first().textContent(), "couldn't copy");
-    await board.close();
+    await p.locator(".code-copy").first().click();
+    await p.locator(".code-copy.failed").first().waitFor();
+    assert.equal(await p.locator(".code-copy").first().textContent(), "couldn't copy");
+    await p.close();
   }
 
-  // Hovering a state expands a figure horizontally into the open right chalkboard margin (page 2's, which starts at
-  // the column's width), fading out the margin note, keeping Cold unclipped, and collapsing back at rest. Page 1's
-  // starts wide already: opening Cold there never narrows it, never runs it off the board, and never clips Cold.
-  for (const target of ["/guide/states", "/"]) {
+  // Hovering a state expands a figure horizontally into the open right chalkboard margin (page 1's orders figure,
+  // which starts at the column's width), fading out the margin note, keeping Cold unclipped, and collapsing back at
+  // rest. Page 1's overview starts wide already: opening Cold there never narrows it, never runs it off the board,
+  // and never clips Cold.
+  for (const [target, figure] of [["/", ORDERS], ["/", ".doc-figure"]]) {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(`${base}${target}`);
-    await page.locator(".doc-figure").scrollIntoViewIfNeeded();
+    await page.locator(figure).first().scrollIntoViewIfNeeded();
     await page.waitForTimeout(200);
-    const restW = Math.round((await page.locator(".doc-figure").boundingBox()).width);
-    const tBox = await page.locator(".doc-figure .mv-state[data-kind='cold']").boundingBox();
+    const restW = Math.round((await page.locator(figure).first().boundingBox()).width);
+    const tBox = await page.locator(figure).first().locator(".mv-state[data-kind='cold']").boundingBox();
     await page.mouse.move(tBox.x + tBox.width / 2, tBox.y + tBox.height / 2, { steps: 4 });
-    await page.waitForFunction(() => document.querySelector(".doc-figure .mv-state.open"));
+    await page.waitForFunction((figure) => document.querySelector(`${figure} .mv-state.open`), figure);
     await page.waitForTimeout(300);
-    const openMeasure = await page.evaluate(() => {
-      const fig = document.querySelector(".doc-figure").getBoundingClientRect();
+    const openMeasure = await page.evaluate((figure) => {
+      const fig = document.querySelector(figure).getBoundingClientRect();
       const board = document.querySelector(".board-surface").getBoundingClientRect();
-      const open = document.querySelector(".doc-figure .mv-state.open").getBoundingClientRect();
-      const pointer = document.querySelector(".doc-figure .chalk-pointer");
+      const open = document.querySelector(`${figure} .mv-state.open`).getBoundingClientRect();
+      const pointer = document.querySelector(`${figure} .chalk-pointer`);
       return {
         figW: Math.round(fig.width),
         figRight: Math.round(fig.right),
@@ -609,18 +568,18 @@ try {
         openRight: Math.round(open.right),
         pointerOpacity: pointer ? getComputedStyle(pointer).opacity : null,
       };
-    });
-    if (target === "/") assert.ok(openMeasure.figW >= restW, `page 1's figure narrowed as Cold opened (rest ${restW}, open ${openMeasure.figW})`);
+    }, figure);
+    if (figure !== ORDERS) assert.ok(openMeasure.figW >= restW, `page 1's figure narrowed as Cold opened (rest ${restW}, open ${openMeasure.figW})`);
     else assert.ok(openMeasure.figW > restW + 80, `expected figure to widen on hover (rest ${restW}, open ${openMeasure.figW})`);
     assert.ok(openMeasure.figRight <= openMeasure.boardRight - 10, `expanded figure overflowed board (${openMeasure.figRight} > ${openMeasure.boardRight})`);
     assert.ok(openMeasure.openRight <= openMeasure.figRight - 4, `opened Cold clipped on right (${openMeasure.openRight} > ${openMeasure.figRight})`);
     if (openMeasure.figW > restW) assert.equal(openMeasure.pointerOpacity ?? "0", "0", "margin note should fade out while figure expands right");
-    if (target === "/") await shot("page-1-expanded-x-desktop");
+    await shot(figure === ORDERS ? "page-1-orders-expanded-x-desktop" : "page-1-expanded-x-desktop");
     // Moving away collapses the figure back to its rest width cleanly.
     await page.mouse.move(20, 20, { steps: 4 });
-    await page.waitForFunction(() => !document.querySelector(".doc-figure .mv-state.open"));
+    await page.waitForFunction((figure) => !document.querySelector(`${figure} .mv-state.open`), figure);
     await page.waitForTimeout(300);
-    const backW = Math.round((await page.locator(".doc-figure").boundingBox()).width);
+    const backW = Math.round((await page.locator(figure).first().boundingBox()).width);
     assert.equal(backW, restW, `expected figure to return to ${restW}px, got ${backW}px`);
   }
 
@@ -699,7 +658,7 @@ try {
     await p.goto(base);
     await p.locator(".doc-figure").first().scrollIntoViewIfNeeded();
     await p.waitForTimeout(300);
-    await p.locator(".doc-figure .mv-state[data-kind='steeping']").click();
+    await p.locator(".doc-figure .mv-state[data-kind='steeping']").first().click();
     await p.waitForSelector(".doc-figure .mv-state.picked");
     await p.waitForTimeout(400);
     const at = await backgroundSpot(p);
@@ -718,24 +677,21 @@ try {
   // drawing bigger, never past the board's right edge; it ends wherever the button comes up; arrow keys step it;
   // a double-click puts it back; and on a phone only the height grows, with no sideways overflow.
   {
-    for (const target of ["/", "/guide/states", "/guide/rules", "/guide/diagrams"]) {
-      await page.goto(`${base}${target}`);
-      await page.waitForSelector(".doc-figure-body");
-      const grips = await page.locator(".doc-figure:has(.mv-diagram) .fig-grip[aria-label='Resize diagram']").count();
-      const diagrams = await page.locator(".doc-figure:has(.mv-diagram)").count();
-      assert.ok(diagrams >= 1 && grips === diagrams, `expected a resize grip on each diagram figure on ${target} (${grips}/${diagrams})`);
-    }
-    assert.equal(await page.locator(".doc-figure:has(.board) .fig-grip").count(), 0, "the playable board shouldn't have a resize grip");
+    await page.goto(base);
+    await page.waitForSelector(".doc-figure-body");
+    const grips = await page.locator(".doc-figure:has(.mv-diagram) .fig-grip[aria-label='Resize diagram']").count();
+    const diagrams = await page.locator(".doc-figure:has(.mv-diagram)").count();
+    assert.ok(diagrams === 2 && grips === diagrams, `expected a resize grip on each of page 1's two diagram figures (${grips}/${diagrams})`);
 
-    const measure = (p) => p.locator(".doc-figure").first().evaluate((fig) => {
+    const measure = (p, figure = ".doc-figure") => p.locator(figure).first().evaluate((fig) => {
       const r = fig.getBoundingClientRect();
       const d = fig.querySelector(".mv-drawing").getBoundingClientRect();
       const b = fig.closest(".board-surface").getBoundingClientRect();
       return { w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right), drawW: Math.round(d.width), drawH: Math.round(d.height), boardRight: Math.round(b.right), page: document.documentElement.scrollWidth, inner: innerWidth };
     });
-    const dragGrip = async (p, dx, dy) => {
-      await p.locator(".doc-figure .fig-grip").first().scrollIntoViewIfNeeded();
-      const g = await p.locator(".doc-figure .fig-grip").first().boundingBox();
+    const dragGrip = async (p, dx, dy, figure = ".doc-figure") => {
+      await p.locator(`${figure} .fig-grip`).first().scrollIntoViewIfNeeded();
+      const g = await p.locator(`${figure} .fig-grip`).first().boundingBox();
       const [x, y] = [g.x + g.width / 2, g.y + g.height / 2];
       await p.mouse.move(x, y);
       await p.mouse.down();
@@ -776,59 +732,59 @@ try {
       await p.close();
     }
 
-    // The rest on page 2's figure, which starts at the column's width.
+    // The rest on page 1's orders figure, which starts at the column's width.
     const p = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
     p.on("pageerror", (error) => errors.push(error.message));
-    await p.goto(`${base}/guide/states`);
-    await p.locator(".doc-figure").first().scrollIntoViewIfNeeded();
+    await p.goto(base);
+    await p.locator(ORDERS).scrollIntoViewIfNeeded();
     await p.waitForTimeout(300);
-    const rest = await measure(p);
-    await dragGrip(p, 160, 120);
-    const some = await measure(p);
+    const rest = await measure(p, ORDERS);
+    await dragGrip(p, 160, 120, ORDERS);
+    const some = await measure(p, ORDERS);
     assert.ok(some.w > rest.w + 100 && some.h > rest.h + 80, `dragging the grip didn't grow the figure (${JSON.stringify(rest)} -> ${JSON.stringify(some)})`);
     assert.ok(some.drawW > rest.drawW + 60 && some.drawH > rest.drawH + 15, `the drawing didn't grow with its figure (${JSON.stringify(rest)} -> ${JSON.stringify(some)})`);
-    await p.screenshot({ path: `${output}/page-2-figure-resized.png` });
-    await dragGrip(p, 2000, 2000);
-    const most = await measure(p);
+    await p.screenshot({ path: `${output}/page-1-orders-resized.png` });
+    await dragGrip(p, 2000, 2000, ORDERS);
+    const most = await measure(p, ORDERS);
     assert.ok(most.right <= most.boardRight - 10, `a resized figure ran off the board (${most.right} > ${most.boardRight})`);
     assert.ok(most.h <= Math.round(1000 * 0.85) + 2, `a resized figure grew past the tallest (${most.h})`);
     assert.ok(most.page <= most.inner, `resizing made the page scroll sideways (${most.page} > ${most.inner})`);
     // Never smaller than at rest.
     {
       // Up and left past its top left corner (kept inside the window, where the pointer's moves are seen).
-      await p.evaluate(() => scrollBy(0, document.querySelector(".doc-figure").getBoundingClientRect().top - 60));
-      const g = await p.locator(".doc-figure .fig-grip").first().boundingBox();
-      await dragGrip(p, 20 - g.x, 30 - g.y);
+      await p.evaluate((figure) => scrollBy(0, document.querySelector(figure).getBoundingClientRect().top - 60), ORDERS);
+      const g = await p.locator(`${ORDERS} .fig-grip`).boundingBox();
+      await dragGrip(p, 20 - g.x, 30 - g.y, ORDERS);
     }
-    const least = await measure(p);
+    const least = await measure(p, ORDERS);
     assert.ok(Math.abs(least.w - rest.w) <= 1 && Math.abs(least.h - rest.h) <= 2, `a figure shrank below its rest size (${JSON.stringify(rest)} -> ${JSON.stringify(least)})`);
     // A resize whose release never reaches the page ends on the next move with no button held.
     {
-      const g = await p.locator(".doc-figure .fig-grip").first().boundingBox();
+      const g = await p.locator(`${ORDERS} .fig-grip`).boundingBox();
       const cdp = await p.context().newCDPSession(p);
       await p.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
       await p.mouse.down();
       await p.mouse.move(g.x + 80, g.y + 60, { steps: 4 });
-      const held = await measure(p);
+      const held = await measure(p, ORDERS);
       for (const [dx, dy] of [[140, 120], [220, 200], [260, 240]])
         await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: Math.round(g.x + dx), y: Math.round(g.y + dy), button: "none", buttons: 0 });
       await p.waitForTimeout(150);
-      const after = await measure(p);
+      const after = await measure(p, ORDERS);
       assert.deepEqual([after.w, after.h], [held.w, held.h], "a resize kept following a pointer with no button held");
       assert.equal(await p.locator(".doc-figure.resizing").count(), 0, "the figure still looks mid-resize");
       await cdp.detach();
       await p.mouse.up();
     }
     // Double-click puts it back.
-    await p.locator(".doc-figure .fig-grip").first().dblclick();
+    await p.locator(`${ORDERS} .fig-grip`).dblclick();
     await p.waitForTimeout(250);
-    const back = await measure(p);
+    const back = await measure(p, ORDERS);
     assert.ok(Math.abs(back.w - rest.w) <= 1 && Math.abs(back.h - rest.h) <= 2, `double-click didn't put the figure back (${JSON.stringify(rest)} -> ${JSON.stringify(back)})`);
     // Arrow keys step it.
-    await p.locator(".doc-figure .fig-grip").first().focus();
+    await p.locator(`${ORDERS} .fig-grip`).focus();
     await p.keyboard.press("ArrowRight");
     await p.keyboard.press("ArrowDown");
-    const keyed = await measure(p);
+    const keyed = await measure(p, ORDERS);
     assert.ok(keyed.w > rest.w && keyed.h > rest.h, `arrow keys didn't resize the figure (${JSON.stringify(rest)} -> ${JSON.stringify(keyed)})`);
     await p.close();
 
@@ -880,6 +836,149 @@ try {
     await p.close();
   }
 
+  // Page 1's made-up orders move on their own: a move every second or two changes the counts on the drawing and a
+  // row's chip at once, lights the arrow it took and flashes the row. Pause stops it, play moves at once, and it
+  // waits while it's off screen or the tab is hidden. Nothing on the page moves as it runs. One static label, no live region.
+  {
+    const p = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "no-preference" });
+    p.on("pageerror", (error) => errors.push(error.message));
+    await p.goto(base);
+    const fig = p.locator(ORDERS);
+    await fig.scrollIntoViewIfNeeded();
+    await p.waitForTimeout(300);
+    assert.match(await fig.getAttribute("aria-label"), /made-up tea orders/i, "the orders figure needs a static label");
+    assert.equal(await fig.locator("[aria-live], [role='status'], [role='log']").count(), 0, "the orders figure shouldn't announce its moves");
+    assert.match(await fig.locator(".chalk-pointer").textContent(), /Made-up orders, moving on their own/, "the orders figure should say its orders are made up");
+    assert.match(await fig.locator("a.doc-figure-link[href='/playground']").textContent(), /Try it on a live deployment/, "the orders figure should link to the live playground");
+    const changed = (was) => (now) => now.counts !== was.counts && now.rows !== was.rows;
+    const waitFor = async (test, ms, what) => {
+      const until = Date.now() + ms;
+      for (;;) {
+        const now = await ordersNow(p);
+        if (test(now)) return now;
+        assert.ok(Date.now() < until, `${what} (${JSON.stringify(now)})`);
+        await p.waitForTimeout(100);
+      }
+    };
+    // It runs, and nothing around it moves while it does.
+    const geometry = () =>
+      fig.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return [r.top, r.height, r.width, el.querySelector(".orders-list").getBoundingClientRect().height, el.nextElementSibling.getBoundingClientRect().top, document.documentElement.scrollHeight].map(Math.round).join(",");
+      });
+    const rest = await geometry();
+    let at = await ordersNow(p);
+    let moves = 0;
+    const started = Date.now();
+    while (moves < 4) {
+      at = await waitFor(changed(at), 4000, "page 1's orders didn't move within 4s");
+      assert.ok(at.lit, "a move didn't light the arrow it took");
+      assert.equal(at.flashed, 1, "a move didn't flash its row");
+      assert.equal(await geometry(), rest, "the page moved as the orders figure ran");
+      // The rows are packed, top down, with no hole where one left (read once any slide has settled).
+      await p.waitForTimeout(350);
+      const gaps = await fig.evaluate((el) => {
+        const rows = [...el.querySelectorAll(".orders-row")];
+        const top = el.querySelector(".orders-list ul").getBoundingClientRect().top;
+        return rows.map((row, i) => Math.round(row.getBoundingClientRect().top - top - i * row.offsetHeight)).filter((off) => Math.abs(off) > 1);
+      });
+      assert.deepEqual(gaps, [], "page 1's orders list has a hole in it");
+      if (moves === 1) await fig.screenshot({ path: `${output}/page-1-orders-moving.png` });
+      moves++;
+    }
+    const each = (Date.now() - started) / moves;
+    assert.ok(each > 700 && each < 2600, `page 1's orders should move every 1 to 2 seconds (every ${Math.round(each)}ms)`);
+    // Pause stops it; play moves at once.
+    await fig.getByRole("button", { name: "Pause the orders" }).click();
+    await p.waitForTimeout(200);
+    const paused = await ordersNow(p);
+    await p.waitForTimeout(3500);
+    assert.equal((await ordersNow(p)).rows, paused.rows, "page 1's orders moved while paused");
+    await fig.getByRole("button", { name: "Play the orders" }).click();
+    await waitFor(changed(paused), 400, "playing page 1's orders again didn't move them at once");
+    // Off screen, it waits.
+    await p.evaluate(() => scrollTo(0, 0));
+    await p.waitForTimeout(400);
+    const away = await ordersNow(p);
+    await p.waitForTimeout(3500);
+    assert.equal((await ordersNow(p)).rows, away.rows, "page 1's orders moved while off screen");
+    await fig.scrollIntoViewIfNeeded();
+    await waitFor(changed(away), 4000, "page 1's orders didn't start again back on screen");
+    // In a hidden tab, it waits.
+    const hide = (state) => p.evaluate((state) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, state);
+    await hide("hidden");
+    await p.waitForTimeout(200);
+    const hidden = await ordersNow(p);
+    await p.waitForTimeout(3500);
+    assert.equal((await ordersNow(p)).rows, hidden.rows, "page 1's orders moved in a hidden tab");
+    await hide("visible");
+    await waitFor(changed(hidden), 4000, "page 1's orders didn't start again in a shown tab");
+    await p.close();
+  }
+
+  // With reduced motion, page 1's orders don't move on their own: a settled crowd across several states, and the
+  // button makes one move a click, shown at once on the drawing and in the list.
+  {
+    const p = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
+    p.on("pageerror", (error) => errors.push(error.message));
+    await p.goto(base);
+    const fig = p.locator(ORDERS);
+    await fig.scrollIntoViewIfNeeded();
+    await p.waitForTimeout(300);
+    const still = await ordersNow(p);
+    assert.ok(Object.values(JSON.parse(still.counts)).filter((count) => count !== "0").length >= 3, `page 1's orders should start spread across several states (${still.counts})`);
+    await p.waitForTimeout(3500);
+    assert.equal((await ordersNow(p)).rows, still.rows, "page 1's orders moved on their own with reduced motion");
+    const step = fig.getByRole("button", { name: "Next move" });
+    let was = still;
+    for (let i = 0; i < 3; i++) {
+      await step.click();
+      await p.waitForTimeout(150);
+      const now = await ordersNow(p);
+      assert.ok(now.counts !== was.counts && now.rows !== was.rows && now.lit && now.flashed === 1, `Next move didn't show a move at once (${JSON.stringify(now)})`);
+      assert.equal(now.lit.split(",").length, 1, "Next move made more than one move");
+      if (i === 0) await fig.screenshot({ path: `${output}/page-1-orders-step.png` });
+      was = now;
+    }
+    await p.close();
+  }
+
+  // Page 2's video asks nothing of YouTube until it's played: a local poster and a real button, its title a link to
+  // the video's page. Played, the player comes in at once from youtube-nocookie.com.
+  for (const width of [1440, 390]) {
+    const p = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+    p.on("pageerror", (error) => errors.push(error.message));
+    const asked = [];
+    p.on("request", (request) => /(^|\.)(youtube\.com|youtube-nocookie\.com|ytimg\.com|googlevideo\.com|ggpht\.com|youtu\.be)$/.test(new URL(request.url()).hostname) && asked.push(request.url()));
+    await p.goto(`${base}/guide/states`);
+    const play = p.getByRole("button", { name: "Play video: The secret to migrations" });
+    await play.scrollIntoViewIfNeeded();
+    await p.waitForTimeout(600);
+    const poster = await p.locator(".doc-video img").evaluate((img) => ({ src: img.currentSrc, w: img.naturalWidth, h: img.naturalHeight }));
+    assert.ok(poster.w >= 640 && new URL(poster.src).origin === new URL(base).origin, `the video's poster should be the site's own image (${JSON.stringify(poster)})`);
+    const link = p.locator(".doc-video figcaption a");
+    assert.equal(await link.getAttribute("href"), "https://www.youtube.com/watch?v=nXIgTQuhydA");
+    assert.equal(await link.getAttribute("target"), "_blank");
+    assert.equal(await link.textContent(), "The secret to migrations");
+    assert.ok((await p.evaluate(() => document.documentElement.scrollWidth)) <= width, `the video made page 2 scroll sideways at ${width}px`);
+    assert.deepEqual(asked, [], `page 2 asked YouTube for something before the video was played at ${width}px`);
+    await p.locator(".doc-video").screenshot({ path: `${output}/page-2-video-${width}.png` });
+    if (width === 1440) {
+      await play.click();
+      const frame = p.locator(".doc-video iframe");
+      await frame.waitFor({ timeout: 500 });
+      assert.equal(await frame.getAttribute("src"), "https://www.youtube-nocookie.com/embed/nXIgTQuhydA?autoplay=1");
+      assert.equal(await frame.getAttribute("title"), "The secret to migrations");
+      assert.equal(await frame.getAttribute("allow"), "autoplay; encrypted-media; picture-in-picture");
+      assert.notEqual(await frame.getAttribute("allowfullscreen"), null, "the player should be allowed full screen");
+      assert.equal(await p.evaluate(() => document.activeElement?.tagName), "IFRAME", "focus should go to the player");
+    }
+    await p.close();
+  }
+
   // Zooming a diagram (wheel, pinch, touch, WebKit) and page 1's figure starting bigger: the checks above `only`.
   for (const check of Object.values(fresh)) await check();
 
@@ -896,7 +995,7 @@ try {
 
   assert.deepEqual(errors, []);
   // Figures carry no caption strip and never show scroll bars of their own (the diagram fits its width).
-for (const path of ["/", "/guide/states", "/guide/rules"]) {
+for (const path of ["/", "/guide/viewer"]) {
   await page.goto(`${base}${path}`);
   await page.waitForSelector(".doc-figure-body");
   assert.equal(await page.locator(".doc-figure figcaption").count(), 0, `figure caption came back on ${path}`);
@@ -925,17 +1024,31 @@ for (const width of [390, 1440]) {
     lit: document.querySelectorAll(".chalk-lines").length,
     unlit: [...document.querySelectorAll(".chalk-lines:not(.in), .chalk-brace:not(.in)")].length,
     outside: [...document.querySelectorAll(".chalk-brace-label b")].map((b) => b.getBoundingClientRect()).filter((r) => r.right > innerWidth || r.left < 0).length,
+    means: (() => {
+      const brace = [...document.querySelectorAll(".chalk-brace")].find((el) => el.textContent.includes("what it means, for humans"));
+      if (!brace) return null;
+      const label = brace.querySelector(".chalk-brace-label").getBoundingClientRect();
+      const top = brace.getBoundingClientRect().top;
+      const line = [...document.querySelectorAll(".chalk-notes code .line")].find((each) => Math.abs(each.getBoundingClientRect().top - top) < 4);
+      const block = document.querySelector(".chalk-notes .code-block").getBoundingClientRect();
+      const others = [...document.querySelectorAll(".chalk-brace-label")].filter((el) => !brace.contains(el)).map((el) => el.getBoundingClientRect());
+      const hit = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      return { in: brace.classList.contains("in"), line: line?.textContent ?? "", inside: label.right <= block.right, overlaps: others.some((other) => hit(label, other)) };
+    })(),
   }));
-  assert.equal(notes.key, 6, `chalk note key at ${width}px`);
-  assert.equal(notes.braces, 6, `chalk notes drawn at ${width}px`);
-  assert.equal(notes.lit, 6, `chalk note highlights at ${width}px`);
+  assert.equal(notes.key, 7, `chalk note key at ${width}px`);
+  assert.equal(notes.braces, 7, `chalk notes drawn at ${width}px`);
+  assert.equal(notes.lit, 7, `chalk note highlights at ${width}px`);
+  // The note on the waiting state's description is drawn, from the end of its line, and lights that line.
+  assert.ok(notes.means?.in && /description: "Paid for, and in the queue to be made\."/.test(notes.means.line), `the descriptions note isn't drawn on the waiting state's description at ${width}px (${JSON.stringify(notes.means)})`);
+  if (width === 1440) assert.ok(notes.means.inside && !notes.means.overlaps, `the descriptions note runs out of the code or into another note at 1440px (${JSON.stringify(notes.means)})`);
   assert.equal(notes.unlit, 0, `chalk notes never drew in at ${width}px`);
   assert.equal(notes.outside, 0, `a chalk note number is off screen at ${width}px`);
   assert.deepEqual(pageErrors, []);
   await moving.close();
 }
 
-console.log("PASS: 7 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects, unified Reference layout, the playable tea-order board on page 5 (guard, refusals, skip ahead, the real 2:00 timer), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), page 1's figure starting wider at 1440px with its hint showing (column width at 390px), diagram zoom (wheel when armed, page scroll when not, ctrl+wheel and two-finger touch pinch, one finger scrolls, 0.5x to 3x limits, drag distance when zoomed, Back to the middle, no reflow, WebKit wheel and synthetic Safari gestures), Playground, and chalkboard-theme isolation.");
+console.log("PASS: 6 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects (the diagrams page to the viewer's), unified Reference layout, page 1's made-up orders (moves every 1 to 2s on the drawing and in the list, lit arrow and row flash, pause and play, waits off screen and in a hidden tab, no layout shift, steps one move a click under reduced motion, fits 320/390px, static label, no live region), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), page 2's video (nothing from YouTube before the click, local poster, title link, the nocookie player at once after it), page 3's chalk notes with the descriptions note, diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), opening a state widens a figure into the margin, the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), page 1's figure starting wider at 1440px with its hint showing (column width at 390px), diagram zoom (wheel when armed, page scroll when not, ctrl+wheel and two-finger touch pinch, one finger scrolls, 0.5x to 3x limits, drag distance when zoomed, Back to the middle, no reflow, WebKit wheel and synthetic Safari gestures), copy that says when it failed, Playground, and chalkboard-theme isolation.");
 } finally {
   await browser.close();
 }

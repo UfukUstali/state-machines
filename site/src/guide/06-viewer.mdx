@@ -1,0 +1,54 @@
+# <span className="step-n">6</span> The live viewer
+
+As mentioned in step 1 of this guide, state machines are a great way to get a
+higher level understanding of the states your application can be in.
+
+The Convex state machine library comes with a number of React components that
+let you visualise your state machines in the abstract.
+
+But they also let you see what your data is doing <Mark color="green">right
+now</Mark>, in your own admin page.
+
+<Figure kind="viewer" />
+
+Check out the [Playground](/playground), it runs the viewer on a live copy of the
+tea shop with made-up orders.
+
+Play with some of the buttons and see how the orders move between the states and
+time out. This is a live running example.
+
+## Adding it to an admin page
+
+Expose the viewer's queries behind your own admin check:
+
+```ts
+// convex/viewer.ts
+const viewer = machines.viewer({ read: async (ctx) => await isAdmin(ctx) });
+
+export const overview = query({
+  args: viewerArgs.overview,
+  handler: viewer.overview,
+});
+export const counts = query({
+  args: viewerArgs.counts,
+  handler: viewer.counts,
+});
+export const rows = query({ args: viewerArgs.rows, handler: viewer.rows });
+export const row = query({ args: viewerArgs.row, handler: viewer.row });
+```
+
+Then drop the component on the page:
+
+```tsx
+import { MachinesViewer } from "@convex-dev/state-machines/viewer";
+import "@convex-dev/state-machines/viewer.css";
+
+export function MachinesAdminPage() {
+  return <MachinesViewer functions={api.viewer} />;
+}
+```
+
+## All done
+
+That's the guide. The **Reference** in the sidebar has all the details for when
+you (or your agent) need them.

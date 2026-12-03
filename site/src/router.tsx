@@ -6,8 +6,8 @@ const STEP_PATHS: Record<string, string> = {
   "2": "/guide/rules",
   "3": "/guide/wiring",
   "4": "/guide/calling",
-  "5": "/guide/diagrams",
-  "6": "/guide/diagrams",
+  "5": "/guide/viewer",
+  "6": "/guide/viewer",
   "7": "/guide/viewer",
 };
 
@@ -21,6 +21,8 @@ const CHAPTER_PATHS: Record<string, string> = {
 
 /** Map old tour/chapter URLs onto the multi-page guide so existing links keep working. */
 export function legacyRedirect(pathname: string, hash: string): string | null {
+  // The diagrams page's subject lives on the viewer's page.
+  if (pathname === "/guide/diagrams") return "/guide/viewer";
   if (pathname === "/example") {
     const exampleStep = hash.match(/^#example-([1-7])$/)?.[1];
     return exampleStep ? STEP_PATHS[exampleStep] : "/guide/states";

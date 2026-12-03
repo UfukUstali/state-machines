@@ -19,7 +19,7 @@ export const addSugar = mutation({
 });
 ```
 
-Everything in a step happens in that one mutation. If anything throws, <Mark>nothing is saved</Mark>.
+Everything in a step happens in that one mutation. If anything throws, <Mark>nothing is saved</Mark> including timers.
 
 ## What can I do next?
 
@@ -32,9 +32,9 @@ export const nextSteps = query({
 });
 ```
 
-## When it says no
+This is super useful for human-friendly UIs.
 
-If a move isn't allowed, `send` doesn't throw. It tells you why, and the row stays as it was:
+If a state transition isn't allowed, `send` doesn't throw. It tells you why, and the row stays as it was:
 
 ```ts
 {
@@ -44,8 +44,4 @@ If a move isn't allowed, `send` doesn't throw. It tells you why, and the row sta
 }
 ```
 
-<Note>Keep tapping Add sugar on the board below.</Note>
-
-So a double click or an event that turns up late just gets a polite no.
-
-<Figure kind="calling" />
+Again useful for humans and diagrams... speaking of which..

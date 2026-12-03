@@ -1,15 +1,16 @@
 # <span className="step-n">3</span> The rules, guards and timers
 
-On page 1 we saw the rules on their own. A real machine has a second part too: the code that does the work when a transition happens.
+Okay now we have our states and strong guardrails for agents enforced by Convex, we need strong rules that govern <Mark>how</Mark> we transition between those states:
 
 <ChalkNotes
   notes={[
     { lines: [7, 8], label: "what it's called" },
     { lines: [9, 12], label: "what it can be told" },
     { lines: [13, 15], label: "why it'd say no" },
-    { lines: [20, 20], label: "2 min to start", inline: true },
-    { lines: [16, 37], label: "where it can go from each state" },
-    { lines: [39, 49], label: "the code behind the names" },
+    { lines: [19, 19], label: "what it means, for humans", inline: true },
+    { lines: [22, 22], label: "2 min to start", inline: true },
+    { lines: [16, 44], label: "where it can go from each state" },
+    { lines: [46, 56], label: "the code behind the names" },
   ]}
 >
 
@@ -32,13 +33,20 @@ export const order = defineMachine(
     states: {
       start: { on: { PLACE: { to: "waiting", effect: "place" } } },
       waiting: {
+        description: "Paid for, and in the queue to be made.",
         timers: {
-          NOBODY_STARTED: { at: "startBy", after: 2 * 60_000 },
+          NOBODY_STARTED: {
+            at: "startBy", after: 2 * 60_000,
+            description: "Nobody started it within two minutes of paying.",
+          },
         },
         on: {
           NOBODY_STARTED: { to: "refunded", effect: "refundUnstarted" },
           ADD_SUGAR: { guard: "underFourSugars", effect: "addSugar" },
-          START: { to: "steeping", effect: "startSteeping" },
+          START: {
+            to: "steeping", effect: "startSteeping",
+            description: "Someone behind the counter pours the water on.",
+          },
           CANCEL: { to: "refunded", effect: "cancel" },
         },
       },
@@ -68,12 +76,10 @@ export const order = defineMachine(
 
 </ChalkNotes>
 
-The first part is the rules. You can read it (or the diagram) and see every move the app can make without digging into the code.
-
-The second part is the code behind the names:
-
-- **Guards** decide if a move is allowed. Each one comes with a sentence saying why not, which is what the caller gets back if it says no.
-- **Effects** do the work and return the next state. TypeScript makes sure it matches that state in your schema.
+- **Events** define the things that can happen to our states.
+- **Guards** decide if a move is allowed. Each one comes with a sentence saying why not, which is what the caller gets back if it says no. Also very useful for diagrams.
+- **Effects** do the work and return the next state.
+- **Descriptions** are optional. You can put a plain sentence on the machine, each state, each transition and each timer, and they show up on the diagrams and in the viewer for the humans reading them.
 - **Timers** belong to a state. Go into `waiting` and the library sets `startBy` to 2 minutes from now. Leave it and the deadline goes with it, so there's <Mark color="pink">nothing to cancel</Mark>.
 
-<Figure kind="rules" />
+And the TypeScript compiler does a lot of work ensuring that everything is set that needs to be set and lines up correctly with our states in our schema.

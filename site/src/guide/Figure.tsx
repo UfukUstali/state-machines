@@ -1,6 +1,5 @@
 // Inline figures for the step-by-step guide: the real viewer drawing the real
-// rules of the tea example's order machine, plus its generated Mermaid output.
-import { stateDiagram } from "@lib/mermaid";
+// rules of the tea example's order machine.
 import { Diagram } from "@viewer/Diagram";
 import { Mini } from "@viewer/Mini";
 import { WithSettings, type Settings } from "@viewer/settings";
@@ -9,6 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { ChalkFrame, MarginPointer } from "../Chalk";
 import { machine } from "../data";
 import { Link } from "../router";
+import { LiveOrders } from "./LiveOrders";
 import { PlayBoard } from "./PlayBoard";
 
 const order = machine("order");
@@ -64,7 +64,7 @@ function Drawn({ manifest, all, open = [], onOpenChange, sized, column, grow = 1
   return <Diagram manifest={manifest} all={all} pinned={pins} onPin={setPins} maxGrow={sized ? Math.max(SIZED_GROW, REST_GROW * grow) : REST_GROW * grow} room={sized?.room} wordsFor={column} onOpenChange={onOpenChange} />;
 }
 
-export type FigureKind = "overview" | "states" | "rules" | "calling" | "mermaid" | "descriptions" | "viewer";
+export type FigureKind = "overview" | "orders" | "states" | "rules" | "calling" | "descriptions" | "viewer";
 
 type Scene = {
   title: string;
@@ -86,6 +86,15 @@ function sceneFor(kind: FigureKind, narrow: boolean, onOpenChange: (count: numbe
         resizable: true,
         body: <Drawn key="overview" sized={sized} {...bigger} manifest={order} all={all} onOpenChange={onOpenChange} />,
         settings: { direction: "horizontal" },
+      };
+    case "orders":
+      return {
+        title: "Made-up tea orders moving through the order's states on their own",
+        hint: "Made-up orders, moving on their own",
+        resizable: true,
+        steady: true,
+        body: <LiveOrders manifest={order} all={all} maxGrow={sized ? SIZED_GROW : REST_GROW} room={sized?.room} onOpenChange={onOpenChange} />,
+        settings: { direction: "vertical" },
       };
     case "states":
       return {
@@ -117,11 +126,6 @@ function sceneFor(kind: FigureKind, narrow: boolean, onOpenChange: (count: numbe
             </div>
           </>
         ),
-      };
-    case "mermaid":
-      return {
-        title: "stateDiagram(order)",
-        body: <pre className="doc-figure-code">{stateDiagram(order as never, all as never)}</pre>,
       };
     case "descriptions":
       return {
@@ -195,6 +199,7 @@ export function Figure({ kind }: { kind: FigureKind }) {
     <figure
       ref={figRef}
       className={`doc-figure mv-panel chalk-boxed ${widen ? "expanded-x" : ""} ${sized ? "sized" : ""} ${resizing ? "resizing" : ""}`}
+      data-figure={kind}
       style={style}
       aria-label={title}
     >

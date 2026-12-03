@@ -1,6 +1,8 @@
 # <span className="step-n">4</span> Putting it together
 
-All your machines go in one catalog. It checks they all fit together when your app loads, and gives you back the `mutation` builders your app uses from now on. With timers, you also hand it the two functions the component's loop calls to find and deliver the orders that are due:
+All your machines go in one catalog. It checks they all fit together when your app loads, and gives you back the `mutation` builders your app uses from now on.
+
+With timers, you also hand it the two functions the component's loop calls to find and deliver the orders that are due:
 
 ```ts
 // convex/machines.ts
@@ -21,13 +23,11 @@ export const timerRun = machines.internalMutation({ args: timerRunArgs, returns:
 // and failingTimers, retryTimers and wakeTimers, for an operator
 ```
 
+These exports are optional but it's recommended:
+
 ```ts
 // convex/functions.ts: import these instead of ./_generated/server
 export const { mutation, internalMutation, internalQuery } = machines;
 ```
 
-## Keeping agents inside the rules
-
-Those builders give you a `ctx.db` that <Mark>won't let you write a machine's state directly</Mark>. Try it and you get a type error, and an error at runtime too. The only way to move a row is to send it an event.
-
-There are also [lint rules](/testing#lint-rules) that catch the usual shortcuts an agent reaches for, like adding optional fields next to the state.
+These builders give you a `ctx.db` that <Mark>won't let you write a machine's state directly</Mark>. This is another layer of guardrails that prevent your agent from making mistakes.

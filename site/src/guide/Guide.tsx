@@ -6,6 +6,7 @@ import { DocsLayout } from "./DocsLayout";
 import { ChalkNotes } from "./ChalkNotes";
 import { Figure } from "./Figure";
 import { OrderStory } from "./OrderStory";
+import { Video } from "./Video";
 import { guideByPath, guidePages } from "./pages";
 
 export function Guide({ path }: { path: string }) {
@@ -44,7 +45,7 @@ export function Guide({ path }: { path: string }) {
 
   return (
     <DocsLayout path={page.path} pager={pager}>
-      <Page components={{ ...mdxComponents, Figure, ChalkNotes, OrderStory }} />
+      <Page components={{ ...mdxComponents, Figure, ChalkNotes, OrderStory, Video }} />
     </DocsLayout>
   );
 }

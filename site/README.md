@@ -1,18 +1,23 @@
 # The docs site
 
 Traditional step-by-step documentation for `@convex-dev/state-machines`, styled
-as a chalkboard, with inline statecharts drawn by the real viewer, a playable
-statechart on page 5, reference pages, and a live playground. Early and unlisted:
+as a chalkboard, with inline statecharts drawn by the real viewer (page 1's with
+made-up orders moving through it), reference pages, and a live playground. Early and unlisted:
 https://convex-state-machines-docs.mikeysee.workers.dev
 
-- `src/guide/`: seven numbered guide pages (`01-overview.mdx` through `07-viewer.mdx`),
+- `src/guide/`: six numbered guide pages (`01-overview.mdx` through `06-viewer.mdx`),
   shared `DocsLayout.tsx`, `Guide.tsx`, and inline `Figure.tsx` components drawn by
-  the real viewer and `stateDiagram`.
+  the real viewer: the `overview` and `orders` figures on page 1 (`orders` is
+  `LiveOrders.tsx`, its made-up crowd `orderCrowd.ts`), the `viewer` figure on page 6.
+  Page 2 has `OrderStory.tsx` and the migrations `Video.tsx` (its poster is
+  `migrations-poster.jpg`; nothing loads from YouTube until it's played), page 3
+  `ChalkNotes.tsx`. The `states`, `rules`, `descriptions` and `calling` figure kinds
+  and `PlayBoard.tsx` are on no page.
 - `src/reference/*.mdx`: written from the root README by `node site/scripts/reference.mjs`.
   Edit the README, then run it.
 - `src/data/tea.json`, `src/data/tea-limits.json`: the tea example's order
   machine and its sugar limit, from `npx tsx site/scripts/manifests.ts`. Rerun when the
-  machine changes. Every figure and the page 5 board draw from these.
+  machine changes. Every figure, and the made-up orders' moves, draw from these.
 - `src/Playground.tsx`: the viewer on the tea example (`examples/tea`), deployed to
   its own Convex project (`mikec:state-machines-playground`, dev deployment
   `disciplined-falcon-742`). It has `MACHINES_VIEWER`, `MACHINES_VIEWER_SEND`,
@@ -35,8 +40,11 @@ taskpolicy -b npm run build --prefix site
 PLAYWRIGHT_FROM=/folder/with/playwright taskpolicy -c utility node site/scripts/docs-check.mjs
 ```
 
-The browser check verifies all seven guide pages, visible step numbers at every
+The browser check verifies all six guide pages, visible step numbers at every
 width (320/390/1280/1440/2400px), Previous/Next navigation, legacy URL redirects,
-reference pages, page 2's tea-order sketch, panning and the resize grip on diagram figures, the playable tea-order board on page 5 (the guard's refusal, a refusal once
-it's steeping, skip ahead, and the real 2:00 timer through a sleeping tab), the playground, and chalkboard-theme
-isolation against light system/saved preferences. `DOCS_URL` and `DOCS_SHOTS` override the URL and screenshot folder.
+reference pages, page 1's made-up orders (they move, pause, wait off screen and in a
+hidden tab, step one move a click with reduced motion, and never shift the page), page
+2's tea-order sketch and video (nothing from YouTube before it's played), page 3's chalk
+notes, panning, zooming, opening states and the resize grip on diagram figures, the
+playground, and chalkboard-theme isolation against light system/saved preferences.
+`DOCS_URL` and `DOCS_SHOTS` override the URL and screenshot folder.

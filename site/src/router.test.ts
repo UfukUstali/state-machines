@@ -7,8 +7,8 @@ describe("legacy docs links", () => {
     expect(legacyRedirect("/", "#step-2")).toBe("/guide/rules");
     expect(legacyRedirect("/", "#step-3")).toBe("/guide/wiring");
     expect(legacyRedirect("/", "#step-4")).toBe("/guide/calling");
-    expect(legacyRedirect("/", "#step-5")).toBe("/guide/diagrams");
-    expect(legacyRedirect("/", "#step-6")).toBe("/guide/diagrams");
+    expect(legacyRedirect("/", "#step-5")).toBe("/guide/viewer");
+    expect(legacyRedirect("/", "#step-6")).toBe("/guide/viewer");
     expect(legacyRedirect("/", "#step-7")).toBe("/guide/viewer");
   });
 
@@ -18,6 +18,7 @@ describe("legacy docs links", () => {
     expect(legacyRedirect("/", "#chapter-5")).toBe("/guide/calling");
     expect(legacyRedirect("/example", "")).toBe("/guide/states");
     expect(legacyRedirect("/example", "#example-4")).toBe("/guide/calling");
+    expect(legacyRedirect("/guide/diagrams", "")).toBe("/guide/viewer");
   });
 
   it("leaves current guide and reference paths alone", () => {

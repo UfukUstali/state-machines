@@ -4,7 +4,7 @@ Mike reverted from the dark Convex Explained chapter reader (C) back to traditio
 step-by-step docs on 30 November 2026, then picked a chalkboard look for them the same
 day (over whiteboard, a light editorial notebook and blueprint).
 
-- Keep the traditional two-column docs layout (`Guide` 1..7 + `Reference` in the left
+- Keep the traditional two-column docs layout (`Guide` 1..6 + `Reference` in the left
   sidebar, focused single page on the right, Previous/Next links at the bottom).
 - The look is a classic classroom green chalkboard (`src/site.css`, `src/Chalk.tsx`,
   `src/chalk/*.{svg,jpg}`), picked on 1 Dec 2026 over lecture-hall black slate and a
@@ -49,7 +49,7 @@ day (over whiteboard, a light editorial notebook and blueprint).
   waits in chalk yellow on their arrows. Names, the shape of the journey and the waits come from the order
   machine's manifest; only the drawings are picked by state name. Under 560px it restacks top to bottom.
   Screen readers get it as one image with a sentence. The owner's words go above it in the .mdx.
-- Diagram figures (`overview`, `states`, `rules`, `descriptions`) have a chalk resize grip in their bottom
+- Diagram figures (`overview`, `orders`, and the unused `states`, `rules`, `descriptions`) have a chalk resize grip in their bottom
   right corner (3 Dec 2026): drag it (mouse, pen or touch) or use the arrow keys to make the figure wider,
   into the open board to the right of the prose column (up to the board's edge less 28px), and taller (up to
   85% of the window), and the drawing grows with it (`room` and a larger `maxGrow` on the `Diagram`). Never
@@ -73,14 +73,42 @@ day (over whiteboard, a light editorial notebook and blueprint).
   at most about 40px), the wheel swallowed at a limit. The drawing is redrawn at each zoom, so it's sharp, inside a
   box that keeps its fitted size: nothing on the page moves, and the board clips it as it does a pan. Back to the
   middle puts the zoom back too.
-- Page 5's figure is `PlayBoard.tsx`: the tea order's moves out of `waiting` (Add sugar,
+- The `calling` figure is `PlayBoard.tsx` (on no page, see below): the tea order's moves out of `waiting` (Add sugar,
   Start, Cancel, and the 2 minute NOBODY_STARTED timer, both of whose arrows end in
   `refunded`), built from the real manifest (events, guard reason, timer and its duration,
   refusal messages), that you can poke. The sugar limit is the example's own `MAX_SUGARS`,
   which `scripts/manifests.ts` writes to `src/data/tea-limits.json`. The timer counts the
   real 2 minutes down as m:ss, and a chalk "skip ahead" control (or the timer's own label)
   fires it at once. Keep it reading the manifest rather than hard-coding the rules.
-- Step numbers (`1`..`7`) must stay visible beside guide titles at every viewport width
+- The guide is six pages (3 Dec 2026, Mike's own rewrite of the prose): Why state machines, The states, The rules,
+  Putting it together, Calling it, The live viewer. The guide shows no Mermaid, and the old `/guide/diagrams`
+  link redirects to the viewer's page. The pages use the
+  `overview` and `orders` figures (page 1), the `OrderStory` sketch and a `Video` (page 2), `ChalkNotes` (page 3)
+  and the `viewer` figure (page 6). The `states`, `rules`, `descriptions` and `calling` figure kinds (and
+  `PlayBoard.tsx`) are on no page: kept in the code until Mike decides whether they go. The prose in the `.mdx` is
+  Mike's: don't reword it.
+- Page 1's second figure, `orders` (`LiveOrders.tsx`, 3 Dec 2026), is a small picture of what the live viewer shows,
+  with made-up orders moving on their own: the order machine drawn top to bottom with a count on each state, and the
+  orders' list beside it (a made-up first name and a state chip each, the viewer's own `mv-kind` chips; under the
+  drawing where the figure is under 560px). Its crowd runs in the browser (`orderCrowd.ts`, unit-tested): every move
+  is one the manifest allows (start transitions, events, timers with their own durations, the long ones cut to 6
+  minutes on its clock), one move every 1.1 to 1.9 seconds, 3 to 6 orders, finished ones leaving 3 moves later (one
+  a move at most). The list is packed, in the order the orders were placed: a new one joins the bottom, and the rows
+  under one that leaves slide up into its place (at once with reduced motion), in a box as tall as 6 rows, so the
+  page never moves. A move shows on the drawing itself: the count badges change and the arrow
+  it took lights up in chalk yellow with a dot running along it (the `Diagram`'s `taken` prop), as its row's chip
+  changes with a yellow flash. A Pause / Play button in its bar (play moves at once); it waits while off screen or in
+  a hidden tab. With reduced motion it starts settled across five states and the button is "Next move", one move a
+  click. Its hint says "Made-up orders, moving on their own", its bar links to the playground, and it has one static
+  label and no live region. It starts at the column's width, keeps the resize grip, and opens states like the others.
+- Page 2's migrations video (`Video.tsx`, 3 Dec 2026): nothing loads from YouTube until it's played. A local poster
+  (`src/guide/migrations-poster.jpg`, the video's own thumbnail) with a chalk play button in a chalk frame, swapped on
+  the click for the `youtube-nocookie.com` player (autoplay, focus moves to it), and the title under it as a plain link
+  to the video's YouTube page in a new tab. The site sets no Content-Security-Policy.
+- Page 3's code sample carries `description`s (3 Dec 2026), the example's own sentences: on the `waiting` state, its
+  `NOBODY_STARTED` timer and its `START` transition (the machine's own is too long a line for the code block), with a chalk note "what it means, for humans" from the end
+  of the waiting state's line. An inline chalk note's words wrap to stay inside the code block, clear of the braces.
+- Step numbers (`1`..`6`) must stay visible beside guide titles at every viewport width
   (laptop, wide screen, and mobile menu).
 - Frame the library from a late-2026 agent-first developer's perspective:
   - Coding agents write most of the app code now.
@@ -92,6 +120,6 @@ day (over whiteboard, a light editorial notebook and blueprint).
 - Diagrams in the guide use the real viewer (`@viewer/Diagram`, `@viewer/Mini`) and
   `stateDiagram` on the tea example's real manifest (`examples/tea`, the order machine), isolated from saved
   viewer settings (`persist={false}`), switching to vertical on narrow screens.
-- Preserve legacy `/#step-1..7`, `/#chapter-1..5`, and `/example` links via redirects.
+- Preserve legacy `/#step-1..7`, `/#chapter-1..5`, `/example` and `/guide/diagrams` links via redirects.
 - See `README.md` for narrow checks. Keep builds background-priority and Chromium at
   utility QoS.
