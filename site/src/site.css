@@ -450,6 +450,38 @@ body {
 .site .doc-figure :is(.mv-edges, .mv-state-box, .mv-state-inner, .mv-start) { filter: url(#chalk); }
 .site .doc-figure .mv-edge-line, .site .doc-figure .mv-edge-head { stroke-width: 2; }
 .site .doc-figure .mv-state-box { stroke-width: 1.8; }
+/* A figure sized by hand: the box fills the height it's given, and the drawing sits in the middle of it. */
+.site .doc-figure.sized > .mv, .site .doc-figure.sized .doc-figure-body { flex: 1 1 auto; display: flex; flex-direction: column; }
+.site .doc-figure.sized .mv-diagram { flex: 1 1 auto; display: flex; flex-direction: column; }
+.site .doc-figure.sized .mv-drawing { margin-block: auto; }
+.site .doc-figure.resizing { transition: none; }
+/* The page holds still under the pointer as a figure is resized, rather than scrolling to keep what's below in place. */
+html:has(.doc-figure.resizing) { overflow-anchor: none; }
+.site .doc-figure.resizing, .site .doc-figure.resizing * { cursor: nwse-resize !important; user-select: none; }
+/* The resize grip: three chalk strokes in the bottom right corner, on a hit area a finger can find. */
+.site .fig-grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: end;
+  padding: 0 5px 5px 0;
+  border: none;
+  border-radius: 0 0 4px 0;
+  background: none;
+  color: var(--c-chalk);
+  opacity: 0.42;
+  cursor: nwse-resize;
+  touch-action: none;
+  transition: opacity 0.15s, color 0.15s;
+}
+.site .fig-grip svg { display: block; overflow: visible; }
+.site .fig-grip path { fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; }
+.site .fig-grip:hover, .site .fig-grip:focus-visible, .site .doc-figure.resizing .fig-grip { opacity: 1; color: var(--c-yellow); }
+.site .fig-grip:focus-visible { outline: 2px dashed var(--c-yellow); outline-offset: -3px; }
 .site .prose .mv-card p, .site .prose .mv-state-body p { margin: 0; }
 .site .prose .mv-card .mv-tip-hint { margin-top: 5px; }
 .site .prose .mv-card .mv-tip-hint:first-child { margin-top: 0; }
@@ -660,7 +692,7 @@ body {
   .site .playground { --mv-top: 76px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .site .chalk-mark path, .site .chalk-note path, .site .doc-figure, .site .chalk-pointer { transition: none; }
+  .site .chalk-mark path, .site .chalk-note path, .site .doc-figure, .site .chalk-pointer, .site .fig-grip { transition: none; }
   .site .chalk-mark path, .site .chalk-note path { stroke-dashoffset: 0; }
   .site .board-ring { animation: none; }
   .site .board-refused { animation-duration: 1.5s; animation-name: board-fade; }
@@ -717,4 +749,24 @@ body {
 @media (max-width: 560px) {
   .site .board-foot { flex-wrap: wrap; }
   .site .board-actions { width: 100%; justify-content: flex-start; }
+}
+
+/* Page 2's sketch of the example (OrderStory.tsx): a tea order's journey chalked straight onto the board. */
+.site .order-story { margin: 8px 0 30px; padding: 0; }
+.site .order-story svg { display: block; width: 100%; height: auto; overflow: visible; }
+.site .order-story .story-narrow { display: none; max-width: 360px; margin: 0 auto; }
+.site .order-story path { fill: none; stroke: var(--c-chalk); stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; opacity: 0.92; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 0.55s ease calc(var(--i, 0) * 0.14s); }
+.site .order-story .accent path { stroke: var(--c-blue); stroke-width: 1.9; }
+.site .order-story .accent.refunded path { stroke: var(--c-green); }
+.site .order-story .story-link path { stroke: var(--c-muted); stroke-width: 2; }
+.site .order-story.in path { stroke-dashoffset: 0; }
+
+.site .order-story .story-name { font: 600 19px var(--c-display); fill: var(--c-chalk); text-anchor: middle; }
+.site .order-story .story-wait { font: 600 23px var(--c-hand); fill: var(--c-yellow); }
+@media (max-width: 560px) {
+  .site .order-story .story-wide { display: none; }
+  .site .order-story .story-narrow { display: block; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .site .order-story path { transition: none; stroke-dashoffset: 0; }
 }

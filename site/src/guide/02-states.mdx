@@ -1,5 +1,9 @@
 # <span className="step-n">2</span> The states, in your schema
 
+For this guide we're going to use a tea shop as the example. A customer orders a cup of tea, and that order can go through a few different states:
+
+<OrderStory />
+
 The states live right in your schema. Each state is one member of a union, tagged with `kind`, and it only holds the data that makes sense for that state.
 
 ```ts

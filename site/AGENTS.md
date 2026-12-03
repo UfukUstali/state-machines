@@ -42,6 +42,22 @@ day (over whiteboard, a light editorial notebook and blueprint).
   that right margin (fading out `MarginPointer` while expanded) so opened and multi-pinned
   states fit without clipping (Mike picked A on 1 Dec 2026; B always-wide and C fixed-width
   auto-pan were passed over). The sidebar sits directly on the chalkboard with no extra patch, wash, or box behind it (1 Dec 2026).
+- Page 2 opens with a chalk sketch of the example (`OrderStory.tsx`, added 3 Dec 2026): the tea order's
+  journey drawn straight on the board with no box, title or caption, a small line drawing per state (a ticket
+  in a queue, a teapot, a cup on the counter, a cup carried off, a coin going back, a cup with no steam) with
+  its name under it, the main line left to right and refunded and cold branching off below, and the three
+  waits in chalk yellow on their arrows. Names, the shape of the journey and the waits come from the order
+  machine's manifest; only the drawings are picked by state name. Under 560px it restacks top to bottom.
+  Screen readers get it as one image with a sentence. The owner's words go above it in the .mdx.
+- Diagram figures (`overview`, `states`, `rules`, `descriptions`) have a chalk resize grip in their bottom
+  right corner (3 Dec 2026): drag it (mouse, pen or touch) or use the arrow keys to make the figure wider,
+  into the open board to the right of the prose column (up to the board's edge less 28px), and taller (up to
+  85% of the window), and the drawing grows with it (`room` and a larger `maxGrow` on the `Diagram`). Never
+  smaller than at rest; a double-click (or Home/Escape) puts it back; kept only while the page is open. The
+  auto-expand on opening a state still works, and the margin note hides while the figure covers it. Most
+  diagrams are wide and short, so the drawing grows only as far as the extra width allows; extra height
+  beyond that is empty board around the centred drawing. Any drag on a figure, a pan or a resize, ends
+  wherever the button comes up, including outside the window.
 - Page 5's figure is `PlayBoard.tsx`: the tea order's moves out of `waiting` (Add sugar,
   Start, Cancel, and the 2 minute NOBODY_STARTED timer, both of whose arrows end in
   `refunded`), built from the real manifest (events, guard reason, timer and its duration,

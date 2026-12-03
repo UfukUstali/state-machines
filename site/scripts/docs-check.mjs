@@ -299,6 +299,229 @@ try {
   const backW = Math.round((await page.locator(".doc-figure").boundingBox()).width);
   assert.equal(backW, restW, `expected figure to return to ${restW}px, got ${backW}px`);
 
+  // Panning page 1's figure ends wherever the button comes up: below it, beside it, after a drag whose very first
+  // move leaves the figure, outside the window (a move arrives with no button held, and no release), and when the
+  // window loses focus. Afterwards the drawing stays put as the pointer comes back over it with no button held.
+  {
+    const pans = (p) => p.evaluate(() => {
+      const d = document.querySelector(".doc-figure .mv-diagram");
+      return { x: d.style.getPropertyValue("--pan-x"), y: d.style.getPropertyValue("--pan-y"), panning: d.classList.contains("panning") };
+    });
+    const backgroundSpot = (p) => p.locator(".doc-figure").first().evaluate((fig) => {
+      const r = fig.getBoundingClientRect();
+      for (let fy = 0.1; fy < 0.95; fy += 0.05)
+        for (let fx = 0.05; fx < 0.95; fx += 0.05) {
+          const [x, y] = [r.x + r.width * fx, r.y + r.height * fy];
+          const el = document.elementFromPoint(x, y);
+          if (el?.closest(".mv-diagram") && !el.closest(".mv-state, .mv-edge, .mv-label-pill, .mv-door, .mv-float, .mv-recentre")) return { x, y };
+        }
+      return null;
+    });
+    const ways = {
+      "released below it": async (p, box, at) => {
+        await p.mouse.move(at.x + 20, at.y + 20, { steps: 4 });
+        await p.mouse.move(at.x + 20, box.y + box.height + 80, { steps: 8 });
+        await p.mouse.up();
+      },
+      "released beside it": async (p, box, at) => {
+        await p.mouse.move(at.x + 20, at.y, { steps: 4 });
+        await p.mouse.move(box.x + box.width + 60, at.y, { steps: 8 });
+        await p.mouse.up();
+      },
+      "first move already outside it": async (p, box) => {
+        await p.mouse.move(box.x + box.width + 150, box.y + box.height + 150, { steps: 1 });
+        await p.mouse.up();
+      },
+      "released outside the window": async (p, box, at, cdp) => {
+        await p.mouse.move(at.x + 20, at.y + 20, { steps: 4 });
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: Math.round(at.x + 60), y: Math.round(at.y + 30), button: "none", buttons: 0 });
+        return true;
+      },
+      "window lost focus": async (p, box, at) => {
+        await p.mouse.move(at.x + 20, at.y + 20, { steps: 4 });
+        await p.evaluate(() => dispatchEvent(new Event("blur")));
+        return true;
+      },
+    };
+    for (const [way, act] of Object.entries(ways)) {
+      const p = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
+      p.on("pageerror", (error) => errors.push(error.message));
+      await p.goto(base);
+      await p.locator(".doc-figure").first().scrollIntoViewIfNeeded();
+      await p.waitForTimeout(300);
+      const box = await p.locator(".doc-figure").first().boundingBox();
+      const at = await backgroundSpot(p);
+      assert.ok(at, "no background spot to drag page 1's figure by");
+      const cdp = await p.context().newCDPSession(p);
+      await p.mouse.move(at.x, at.y);
+      await p.mouse.down();
+      // Where the release never reached the page, Playwright's mouse still has the button down: move by CDP.
+      const noRelease = await act(p, box, at, cdp);
+      const hover = async (x, y) => {
+        if (!noRelease) return p.mouse.move(x, y, { steps: 5 });
+        for (let i = 1; i <= 5; i++) await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: Math.round(x - 10 + 2 * i), y: Math.round(y), button: "none", buttons: 0 });
+      };
+      const ended = await pans(p);
+      await hover(at.x + 30, at.y + 20);
+      await hover(at.x - 40, at.y - 10);
+      const after = await pans(p);
+      assert.equal(ended.panning, false, `page 1's figure still panning after the drag was ${way}`);
+      assert.deepEqual(after, ended, `page 1's figure followed a pointer with no button held after the drag was ${way}`);
+      await p.close();
+    }
+    // A press that doesn't move is still a click that lets the pinned states go; the click that ends a drag isn't.
+    const p = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
+    await p.goto(base);
+    await p.locator(".doc-figure").first().scrollIntoViewIfNeeded();
+    await p.waitForTimeout(300);
+    await p.locator(".doc-figure .mv-state[data-kind='steeping']").click();
+    await p.waitForSelector(".doc-figure .mv-state.picked");
+    await p.waitForTimeout(400);
+    const at = await backgroundSpot(p);
+    await p.mouse.move(at.x, at.y);
+    await p.mouse.down();
+    await p.mouse.move(at.x + 40, at.y + 10, { steps: 5 });
+    await p.mouse.up();
+    assert.equal(await p.locator(".doc-figure .mv-state.picked").count(), 1, "the click that ends a drag let the pinned state go");
+    const still = await backgroundSpot(p);
+    await p.mouse.click(still.x, still.y);
+    await p.waitForFunction(() => !document.querySelector(".doc-figure .mv-state.picked"));
+    await p.close();
+  }
+
+  // The resize grip in the corner of every figure that holds a diagram: dragging it makes the figure and its
+  // drawing bigger, never past the board's right edge; it ends wherever the button comes up; arrow keys step it;
+  // a double-click puts it back; and on a phone only the height grows, with no sideways overflow.
+  {
+    for (const target of ["/", "/guide/states", "/guide/rules", "/guide/diagrams"]) {
+      await page.goto(`${base}${target}`);
+      await page.waitForSelector(".doc-figure-body");
+      const grips = await page.locator(".doc-figure:has(.mv-diagram) .fig-grip[aria-label='Resize diagram']").count();
+      const diagrams = await page.locator(".doc-figure:has(.mv-diagram)").count();
+      assert.ok(diagrams >= 1 && grips === diagrams, `expected a resize grip on each diagram figure on ${target} (${grips}/${diagrams})`);
+    }
+    assert.equal(await page.locator(".doc-figure:has(.board) .fig-grip").count(), 0, "the playable board shouldn't have a resize grip");
+
+    const measure = (p) => p.locator(".doc-figure").first().evaluate((fig) => {
+      const r = fig.getBoundingClientRect();
+      const d = fig.querySelector(".mv-drawing").getBoundingClientRect();
+      const b = fig.closest(".board-surface").getBoundingClientRect();
+      return { w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right), drawW: Math.round(d.width), drawH: Math.round(d.height), boardRight: Math.round(b.right), page: document.documentElement.scrollWidth, inner: innerWidth };
+    });
+    const dragGrip = async (p, dx, dy) => {
+      await p.locator(".doc-figure .fig-grip").first().scrollIntoViewIfNeeded();
+      const g = await p.locator(".doc-figure .fig-grip").first().boundingBox();
+      const [x, y] = [g.x + g.width / 2, g.y + g.height / 2];
+      await p.mouse.move(x, y);
+      await p.mouse.down();
+      await p.mouse.move(x + dx, y + dy, { steps: 8 });
+      await p.mouse.up();
+      await p.waitForTimeout(250);
+    };
+
+    const p = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
+    p.on("pageerror", (error) => errors.push(error.message));
+    await p.goto(base);
+    await p.locator(".doc-figure").first().scrollIntoViewIfNeeded();
+    await p.waitForTimeout(300);
+    const rest = await measure(p);
+    await dragGrip(p, 160, 120);
+    const some = await measure(p);
+    assert.ok(some.w > rest.w + 100 && some.h > rest.h + 80, `dragging the grip didn't grow the figure (${JSON.stringify(rest)} -> ${JSON.stringify(some)})`);
+    assert.ok(some.drawW > rest.drawW + 60 && some.drawH > rest.drawH + 15, `the drawing didn't grow with its figure (${JSON.stringify(rest)} -> ${JSON.stringify(some)})`);
+    await p.screenshot({ path: `${output}/page-1-figure-resized.png` });
+    await dragGrip(p, 2000, 2000);
+    const most = await measure(p);
+    assert.ok(most.right <= most.boardRight - 10, `a resized figure ran off the board (${most.right} > ${most.boardRight})`);
+    assert.ok(most.h <= Math.round(1000 * 0.85) + 2, `a resized figure grew past the tallest (${most.h})`);
+    assert.ok(most.page <= most.inner, `resizing made the page scroll sideways (${most.page} > ${most.inner})`);
+    // Never smaller than at rest.
+    {
+      // Up and left past its top left corner (kept inside the window, where the pointer's moves are seen).
+      await p.evaluate(() => scrollBy(0, document.querySelector(".doc-figure").getBoundingClientRect().top - 60));
+      const g = await p.locator(".doc-figure .fig-grip").first().boundingBox();
+      await dragGrip(p, 20 - g.x, 30 - g.y);
+    }
+    const least = await measure(p);
+    assert.ok(Math.abs(least.w - rest.w) <= 1 && Math.abs(least.h - rest.h) <= 2, `a figure shrank below its rest size (${JSON.stringify(rest)} -> ${JSON.stringify(least)})`);
+    // A resize whose release never reaches the page ends on the next move with no button held.
+    {
+      const g = await p.locator(".doc-figure .fig-grip").first().boundingBox();
+      const cdp = await p.context().newCDPSession(p);
+      await p.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+      await p.mouse.down();
+      await p.mouse.move(g.x + 80, g.y + 60, { steps: 4 });
+      const held = await measure(p);
+      for (const [dx, dy] of [[140, 120], [220, 200], [260, 240]])
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: Math.round(g.x + dx), y: Math.round(g.y + dy), button: "none", buttons: 0 });
+      await p.waitForTimeout(150);
+      const after = await measure(p);
+      assert.deepEqual([after.w, after.h], [held.w, held.h], "a resize kept following a pointer with no button held");
+      assert.equal(await p.locator(".doc-figure.resizing").count(), 0, "the figure still looks mid-resize");
+      await cdp.detach();
+      await p.mouse.up();
+    }
+    // Double-click puts it back.
+    await p.locator(".doc-figure .fig-grip").first().dblclick();
+    await p.waitForTimeout(250);
+    const back = await measure(p);
+    assert.ok(Math.abs(back.w - rest.w) <= 1 && Math.abs(back.h - rest.h) <= 2, `double-click didn't put the figure back (${JSON.stringify(rest)} -> ${JSON.stringify(back)})`);
+    // Arrow keys step it.
+    await p.locator(".doc-figure .fig-grip").first().focus();
+    await p.keyboard.press("ArrowRight");
+    await p.keyboard.press("ArrowDown");
+    const keyed = await measure(p);
+    assert.ok(keyed.w > rest.w && keyed.h > rest.h, `arrow keys didn't resize the figure (${JSON.stringify(rest)} -> ${JSON.stringify(keyed)})`);
+    await p.close();
+
+    // A phone: no room to the right, so only the height grows, and the page never scrolls sideways.
+    const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce", hasTouch: false });
+    phone.on("pageerror", (error) => errors.push(error.message));
+    await phone.goto(base);
+    await phone.locator(".doc-figure").first().scrollIntoViewIfNeeded();
+    await phone.waitForTimeout(300);
+    const small = await measure(phone);
+    await dragGrip(phone, 200, 200);
+    const tall = await measure(phone);
+    assert.equal(tall.w, small.w, `a figure on a phone grew sideways (${small.w} -> ${tall.w})`);
+    assert.ok(tall.h > small.h + 100, `a figure on a phone didn't grow taller (${small.h} -> ${tall.h})`);
+    assert.ok(tall.page <= tall.inner, `resizing on a phone made the page scroll sideways (${tall.page} > ${tall.inner})`);
+    await phone.close();
+  }
+
+  // Page 2 opens with a chalk sketch of the tea order's journey: one image to a screen reader, all six states named
+  // and the three waits marked, and on a phone it restacks rather than running off the side or shrinking.
+  for (const width of [1440, 390, 320]) {
+    const p = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+    p.on("pageerror", (error) => errors.push(error.message));
+    await p.goto(`${base}/guide/states`);
+    const story = p.locator(".prose .order-story[role='img']");
+    await story.waitFor();
+    await p.evaluate(() => document.fonts.ready);
+    assert.match(await story.getAttribute("aria-label"), /waiting.*steeping.*ready.*collected.*refunded.*cold/s, "the sketch needs a sentence for screen readers");
+    const seen = await story.evaluate((el) => {
+      const shown = [...el.querySelectorAll("svg")].find((svg) => getComputedStyle(svg).display !== "none");
+      const text = (selector) => [...shown.querySelectorAll(selector)].map((t) => t.textContent);
+      const rects = [...shown.querySelectorAll("text")].map((t) => t.getBoundingClientRect());
+      return {
+        names: text(".story-name").sort(),
+        waits: text(".story-wait").sort(),
+        hidden: shown.getAttribute("aria-hidden"),
+        outside: rects.filter((r) => r.left < 0 || r.right > innerWidth).length,
+        smallest: Math.min(...[...shown.querySelectorAll(".story-name")].map((t) => t.getBoundingClientRect().height)),
+        page: document.documentElement.scrollWidth,
+      };
+    });
+    assert.deepEqual(seen.names, ["cold", "collected", "ready", "refunded", "steeping", "waiting"], `the sketch's state names at ${width}px`);
+    assert.deepEqual(seen.waits, ["15 min", "2 min", "3 min"], `the sketch's waits at ${width}px`);
+    assert.equal(seen.hidden, "true", "the sketch's strokes should be hidden from screen readers");
+    assert.equal(seen.outside, 0, `a name in the sketch is off screen at ${width}px`);
+    assert.ok(seen.smallest >= 14, `the sketch's names are too small at ${width}px (${seen.smallest}px)`);
+    assert.ok(seen.page <= width, `the sketch made page 2 scroll sideways at ${width}px`);
+    await story.screenshot({ path: `${output}/page-2-story-${width}.png` });
+    await p.close();
+  }
+
   // Saved localStorage preference was never clobbered by docs pages.
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("machines-viewer:settings:v1")).theme), "light");
 
@@ -351,7 +574,7 @@ for (const width of [390, 1440]) {
   await moving.close();
 }
 
-console.log("PASS: 7 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects, unified Reference layout, the playable tea-order board on page 5 (guard, refusals, skip ahead, the real 2:00 timer), Playground, and chalkboard-theme isolation.");
+console.log("PASS: 7 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects, unified Reference layout, the playable tea-order board on page 5 (guard, refusals, skip ahead, the real 2:00 timer), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), Playground, and chalkboard-theme isolation.");
 } finally {
   await browser.close();
 }

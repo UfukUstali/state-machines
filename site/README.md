@@ -37,6 +37,6 @@ PLAYWRIGHT_FROM=/folder/with/playwright taskpolicy -c utility node site/scripts/
 
 The browser check verifies all seven guide pages, visible step numbers at every
 width (320/390/1280/1440/2400px), Previous/Next navigation, legacy URL redirects,
-reference pages, the playable tea-order board on page 5 (the guard's refusal, a refusal once
+reference pages, page 2's tea-order sketch, panning and the resize grip on diagram figures, the playable tea-order board on page 5 (the guard's refusal, a refusal once
 it's steeping, skip ahead, and the real 2:00 timer through a sleeping tab), the playground, and chalkboard-theme
 isolation against light system/saved preferences. `DOCS_URL` and `DOCS_SHOTS` override the URL and screenshot folder.

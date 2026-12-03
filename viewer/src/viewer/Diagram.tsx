@@ -54,6 +54,8 @@ export type DiagramProps = {
   manifest: Manifest;
   /** Embedded examples can keep their text at its natural size. */
   maxGrow?: number;
+  /** The height the drawing may grow into, in place of the window's height below it: a box sized by hand. */
+  room?: number;
   /** Called when the count of opened (hovered or pinned) states changes. */
   onOpenChange?: (openCount: number) => void;
   all: Manifest[];
@@ -255,7 +257,7 @@ function detailOf(state: Manifest["states"][number], kk: number, inner: number) 
   return { about: about.lines, cut: about.cut, timer, lines, count: about.lines.length + lines.length + (timer ? 1 : 0) };
 }
 
-export function Diagram({ manifest, all, details, path, counts, pinned, onPin, row, maxGrow = MAX_GROW, onOpenChange }: DiagramProps) {
+export function Diagram({ manifest, all, details, path, counts, pinned, onPin, row, maxGrow = MAX_GROW, room: roomGiven, onOpenChange }: DiagramProps) {
   const { settings } = useSettings();
   const detailed = settings.detail === "detailed";
   const dir = settings.direction;
@@ -267,7 +269,8 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   // isn't what scrolls (an inner pane), or the box doesn't narrow by just the bar (a centred column, a share of a
   // grid), a bar coming or going still moves the width, and resizing with it looped (a cross-lab review, 23 Nov).
   const sameWidth = (other: number) => Math.abs(other - width) <= bar + 2;
-  const room = useRoomBelow(frame);
+  const roomBelow = useRoomBelow(frame);
+  const room = roomGiven ?? roomBelow;
   /** How much a drawing is shrunk to fit: across, to the width it has; down, to the window, but by no more than FIT_DOWN. */
   const fitOf = (drawing: { width: number; height: number }) => Math.min(1, width / drawing.width, Math.max(FIT_DOWN, room / drawing.height));
   const [hover, setHoverNow] = useState<Hover>(null);
@@ -770,16 +773,56 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
     if (Math.abs(dx) > 1) panTo(moved.x + dx, moved.y);
   });
   const onBackground = (target: EventTarget) => !(target as Element).closest(".mv-state, .mv-edge, .mv-label-pill, .mv-door, .mv-float, .mv-recentre");
+  // A drag ends wherever the button comes up: over the drawing, anywhere else on the page, or outside the window.
+  // The pointer is captured from the press, so its moves and its release come here even when the first move
+  // already leaves the drawing; the window's own release, a lost capture, the window losing focus, and a move
+  // with no button held (the release happened where the page couldn't see it) all end it too.
+  const unlisten = useRef<() => void>(undefined);
+  /** Ends the drag. `released`: by the button coming up, so the click that follows doesn't let the pins go. */
+  const endDrag = (released: boolean) => {
+    const now = drag.current;
+    if (!now) return;
+    drag.current = null;
+    dragged.current = released && now.on;
+    unlisten.current?.();
+    unlisten.current = undefined;
+    const el = frame.current;
+    if (el?.hasPointerCapture?.(now.id)) el.releasePointerCapture(now.id);
+    setPanning(false);
+  };
+  useEffect(() => () => unlisten.current?.(), []);
   const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
     dragged.current = false;
     if (event.button !== 0 || event.pointerType === "touch" || !onBackground(event.target)) return;
     // No text selection as it drags.
     event.preventDefault();
+    endDrag(false);
     drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, from: moved, on: false };
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // A pointer that's already gone can't be captured; the window's listeners still end the drag.
+    }
+    const id = event.pointerId;
+    const up = (e: globalThis.PointerEvent) => e.pointerId === id && endDrag(true);
+    const lost = () => endDrag(false);
+    addEventListener("pointerup", up, true);
+    addEventListener("pointercancel", lost, true);
+    addEventListener("blur", lost);
+    unlisten.current = () => {
+      removeEventListener("pointerup", up, true);
+      removeEventListener("pointercancel", lost, true);
+      removeEventListener("blur", lost);
+    };
   };
   const dragMove = (event: PointerEvent<HTMLDivElement>) => {
     const now = drag.current;
     if (!now || now.id !== event.pointerId) return false;
+    // No button held: it came up somewhere the page didn't hear it. This move is a hover, not a drag.
+    if (event.buttons === 0) {
+      endDrag(false);
+      return false;
+    }
     const [dx, dy] = [event.clientX - now.x, event.clientY - now.y];
     if (!now.on) {
       if (Math.hypot(dx, dy) < DRAG_FROM) return true;
@@ -789,16 +832,13 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
       clearTimeout(settle.current);
       setHoverNow(null);
       hoverOn.leave();
-      frame.current?.setPointerCapture(event.pointerId);
     }
     panTo(now.from.x + dx, now.from.y + dy);
     return true;
   };
   const pointerUp = (event: PointerEvent<HTMLDivElement>) => {
     if (drag.current?.id !== event.pointerId) return;
-    dragged.current = drag.current.on;
-    drag.current = null;
-    setPanning(false);
+    endDrag(event.type === "pointerup");
   };
   // A click on the drawing's background lets every pinned state go.
   const background = (event: MouseEvent) => {
@@ -929,6 +969,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
       onPointerMove={pointerMove}
       onPointerUp={pointerUp}
       onPointerCancel={pointerUp}
+      onLostPointerCapture={(event) => drag.current?.id === event.pointerId && endDrag(false)}
       onPointerLeave={() => drag.current?.on || (hoverOn.leave(), setHover(null))}
     >
       {/* Back to the middle once dragged: kept in view under the panel's name as a tall drawing scrolls. */}

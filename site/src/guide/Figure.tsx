@@ -5,7 +5,7 @@ import { Diagram } from "@viewer/Diagram";
 import { Mini } from "@viewer/Mini";
 import { WithSettings, type Settings } from "@viewer/settings";
 import type { Manifest } from "@viewer/types";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { ChalkFrame, MarginPointer } from "../Chalk";
 import { machine } from "../data";
 import { Link } from "../router";
@@ -33,9 +33,21 @@ function useNarrow() {
   return narrow;
 }
 
-function Drawn({ manifest, all, open = [], onOpenChange }: { manifest: Manifest; all: Manifest[]; open?: string[]; onOpenChange?: (count: number) => void }) {
+/** How far a drawing grows at rest, and in a figure sized by hand: its words at about 14px, and at most about 24px. */
+const REST_GROW = 1.15;
+const SIZED_GROW = 1.9;
+/** The tallest a figure is sized by hand, as a share of the window's height. */
+const TALLEST = 0.85;
+/** One arrow key's step, and with Shift. */
+const STEP = 24;
+const BIG_STEP = 96;
+
+/** A figure sized by hand: its extra width beyond the prose column, its height, and the height the drawing gets. */
+type Sized = { w: number; h: number; room: number };
+
+function Drawn({ manifest, all, open = [], onOpenChange, sized }: { manifest: Manifest; all: Manifest[]; open?: string[]; onOpenChange?: (count: number) => void; sized: Sized | null }) {
   const [pins, setPins] = useState(open);
-  return <Diagram manifest={manifest} all={all} pinned={pins} onPin={setPins} maxGrow={1.15} onOpenChange={onOpenChange} />;
+  return <Diagram manifest={manifest} all={all} pinned={pins} onPin={setPins} maxGrow={sized ? SIZED_GROW : REST_GROW} room={sized?.room} onOpenChange={onOpenChange} />;
 }
 
 export type FigureKind = "overview" | "states" | "rules" | "calling" | "mermaid" | "descriptions" | "viewer";
@@ -47,28 +59,33 @@ type Scene = {
   settings?: Partial<Settings>;
   /** Keeps its state when the screen crosses the narrow breakpoint, instead of redrawing for it. */
   steady?: boolean;
+  /** Holds a drawing that a grip in its corner makes bigger. */
+  resizable?: boolean;
 };
 
-function sceneFor(kind: FigureKind, narrow: boolean, onOpenChange: (count: number) => void): Scene {
+function sceneFor(kind: FigureKind, narrow: boolean, onOpenChange: (count: number) => void, sized: Sized | null): Scene {
   switch (kind) {
     case "overview":
       return {
         title: "Tea order statechart",
         hint: "Hover or click any state",
-        body: <Drawn key="overview" manifest={order} all={all} onOpenChange={onOpenChange} />,
+        resizable: true,
+        body: <Drawn key="overview" sized={sized} manifest={order} all={all} onOpenChange={onOpenChange} />,
         settings: { direction: "horizontal" },
       };
     case "states":
       return {
         title: "Tea order states",
-        body: <Drawn key="states" manifest={statesOnly} all={[statesOnly]} onOpenChange={onOpenChange} />,
+        resizable: true,
+        body: <Drawn key="states" sized={sized} manifest={statesOnly} all={[statesOnly]} onOpenChange={onOpenChange} />,
         settings: { detail: "detailed", direction: narrow ? "vertical" : "horizontal" },
       };
     case "rules":
       return {
         title: "Tea order rules",
         hint: "Hover or click a state or arrow",
-        body: <Drawn key="rules" manifest={order} all={all} open={["waiting"]} onOpenChange={onOpenChange} />,
+        resizable: true,
+        body: <Drawn key="rules" sized={sized} manifest={order} all={all} open={["waiting"]} onOpenChange={onOpenChange} />,
         settings: { direction: "horizontal" },
       };
     case "calling":
@@ -96,7 +113,8 @@ function sceneFor(kind: FigureKind, narrow: boolean, onOpenChange: (count: numbe
       return {
         title: "Tea order with descriptions open",
         hint: "Click any state to pin or unpin",
-        body: <Drawn key="descriptions" manifest={order} all={all} open={["waiting", "cold"]} onOpenChange={onOpenChange} />,
+        resizable: true,
+        body: <Drawn key="descriptions" sized={sized} manifest={order} all={all} open={["waiting", "cold"]} onOpenChange={onOpenChange} />,
         settings: { direction: "horizontal" },
       };
     case "viewer":
@@ -125,8 +143,13 @@ export function Figure({ kind }: { kind: FigureKind }) {
   const narrow = useNarrow();
   const figRef = useRef<HTMLElement>(null);
   const [openCount, setOpenCount] = useState(0);
-  const [extra, setExtra] = useState(0);
-  const { title, hint, body, settings, steady } = sceneFor(kind, narrow, setOpenCount);
+  // Open chalkboard to the right of the prose column: all of it for a figure sized by hand, some for one that
+  // widens on its own as a state opens.
+  const [right, setRight] = useState(0);
+  const extra = Math.min(240, right);
+  const [sized, setSized] = useState<Sized | null>(null);
+  const [resizing, setResizing] = useState(false);
+  const { title, hint, body, settings, steady, resizable } = sceneFor(kind, narrow, setOpenCount, sized);
 
   // Measure open chalkboard room to the right of the prose column (never the figure's own
   // width, so widening the figure can never feed back into the measurement).
@@ -135,28 +158,158 @@ export function Figure({ kind }: { kind: FigureKind }) {
       const fig = figRef.current;
       const prose = fig?.parentElement;
       const board = fig?.closest(".board-surface");
-      if (!prose || !board) return setExtra(0);
-      const room = Math.floor(board.getBoundingClientRect().right - prose.getBoundingClientRect().right - 28);
-      setExtra(Math.max(0, Math.min(240, room)));
+      if (!prose || !board) return setRight(0);
+      setRight(Math.max(0, Math.floor(board.getBoundingClientRect().right - prose.getBoundingClientRect().right - 28)));
     };
     measure();
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
   }, []);
 
-  const expanded = openCount > 0 && extra > 0;
+  const wider = Math.min(sized?.w ?? 0, right);
+  const expanded = openCount > 0 && extra > wider;
+  const widen = Math.max(wider, expanded ? extra : 0);
+  const style = { ...(widen ? { "--fig-extra": `${widen}px` } : {}), ...(sized ? { minHeight: `${sized.h}px` } : {}) } as CSSProperties;
   return (
     <figure
       ref={figRef}
-      className={`doc-figure mv-panel chalk-boxed ${expanded ? "expanded-x" : ""}`}
-      style={expanded ? ({ "--fig-extra": `${extra}px` } as CSSProperties) : undefined}
+      className={`doc-figure mv-panel chalk-boxed ${widen ? "expanded-x" : ""} ${sized ? "sized" : ""} ${resizing ? "resizing" : ""}`}
+      style={style}
       aria-label={title}
     >
       <ChalkFrame />
-      {hint && <MarginPointer hidden={expanded}>{hint}</MarginPointer>}
+      {hint && <MarginPointer hidden={widen > 0}>{hint}</MarginPointer>}
       <WithSettings key={steady ? kind : `${kind}-${narrow ? "narrow" : "wide"}`} defaults={{ theme: "dark", direction: "horizontal", ...settings }} persist={false}>
         <div className="doc-figure-body">{body}</div>
       </WithSettings>
+      {resizable && <ResizeGrip figure={figRef} sized={sized} right={right} onSize={setSized} onResizing={setResizing} />}
     </figure>
+  );
+}
+
+/**
+ * The chalk grip in a figure's bottom right corner: dragged (mouse, pen or touch) or moved with the arrow keys,
+ * it makes the figure wider, into the open board to the right of the prose column, and taller, and its drawing
+ * grows with it. Never smaller than the figure at rest; a double-click puts it back. Kept only while the page is open.
+ */
+function ResizeGrip({ figure, sized, right, onSize, onResizing }: { figure: { current: HTMLElement | null }; sized: Sized | null; right: number; onSize: (sized: Sized | null) => void; onResizing: (on: boolean) => void }) {
+  // The figure at rest: its height, and how much of it isn't the drawing (padding, the dotted board's margins).
+  const rest = useRef<{ h: number; chrome: number } | null>(null);
+  // Where the pointer holds the grip, from the figure's bottom right corner. Sizes follow the pointer from the
+  // figure's own top left, so the page scrolling as the figure grows or shrinks doesn't throw the size off.
+  const drag = useRef<{ id: number; dx: number; dy: number } | null>(null);
+  const unlisten = useRef<() => void>(undefined);
+  useEffect(() => () => unlisten.current?.(), []);
+
+  /** Measured as a resize starts from rest, so a figure sized by hand never counts as its rest size. */
+  const learnRest = () => {
+    const fig = figure.current;
+    if (!fig || (sized && rest.current)) return;
+    const drawing = fig.querySelector<HTMLElement>(".mv-drawing");
+    rest.current = { h: fig.offsetHeight, chrome: fig.offsetHeight - (drawing?.offsetHeight ?? 0) };
+  };
+  const sizeTo = (w: number, h: number) => {
+    const at = rest.current;
+    if (!at) return;
+    const tallest = Math.max(at.h, Math.round(innerHeight * TALLEST));
+    const next = { w: Math.round(Math.max(0, Math.min(right, w))), h: Math.round(Math.max(at.h, Math.min(tallest, h))) };
+    if (next.w === 0 && next.h === at.h) return onSize(null);
+    onSize({ ...next, room: next.h - at.chrome });
+  };
+  /** The size that puts the grip under the pointer. */
+  const follow = (event: { clientX: number; clientY: number }) => {
+    const fig = figure.current;
+    const now = drag.current;
+    const prose = fig?.parentElement;
+    if (!fig || !now || !prose) return;
+    const box = fig.getBoundingClientRect();
+    const css = getComputedStyle(prose);
+    const column = prose.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+    sizeTo(event.clientX + now.dx - box.left - column, event.clientY + now.dy - box.top);
+  };
+  const current = () => ({ w: Math.min(sized?.w ?? 0, right), h: figure.current?.offsetHeight ?? 0 });
+
+  const end = () => {
+    const now = drag.current;
+    if (!now) return;
+    drag.current = null;
+    unlisten.current?.();
+    unlisten.current = undefined;
+    onResizing(false);
+  };
+  const down = (event: PointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    end();
+    learnRest();
+    const box = figure.current?.getBoundingClientRect();
+    drag.current = { id: event.pointerId, dx: (box?.right ?? 0) - event.clientX, dy: (box?.bottom ?? 0) - event.clientY };
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Not capturable: the window's listeners below still end the drag.
+    }
+    onResizing(true);
+    const id = event.pointerId;
+    const up = (e: globalThis.PointerEvent) => e.pointerId === id && end();
+    addEventListener("pointerup", up, true);
+    addEventListener("pointercancel", up, true);
+    addEventListener("blur", end);
+    unlisten.current = () => {
+      removeEventListener("pointerup", up, true);
+      removeEventListener("pointercancel", up, true);
+      removeEventListener("blur", end);
+    };
+  };
+  const move = (event: PointerEvent<HTMLButtonElement>) => {
+    const now = drag.current;
+    if (!now || now.id !== event.pointerId) return;
+    // No button held: it came up where the page didn't hear it.
+    if (event.buttons === 0) return end();
+    follow(event);
+  };
+  const key = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const step = event.shiftKey ? BIG_STEP : STEP;
+    const [dx, dy] = { ArrowRight: [step, 0], ArrowLeft: [-step, 0], ArrowDown: [0, step], ArrowUp: [0, -step] }[event.key] ?? [0, 0];
+    if (event.key === "Home" || event.key === "Escape") {
+      if (!sized) return;
+      event.preventDefault();
+      return onSize(null);
+    }
+    if (!dx && !dy) return;
+    event.preventDefault();
+    learnRest();
+    const now = current();
+    sizeTo(now.w + dx, now.h + dy);
+  };
+
+  return (
+    <button
+      type="button"
+      className="fig-grip"
+      aria-label="Resize diagram"
+      title="Drag to make it bigger, double-click to put it back"
+      onPointerDown={down}
+      onPointerMove={move}
+      onPointerUp={(event) => {
+        const now = drag.current;
+        if (event.pointerId !== now?.id) return;
+        // Where it's let go is where it ends, even if the last move before it was merged away.
+        follow(event);
+        end();
+      }}
+      onPointerCancel={(event) => event.pointerId === drag.current?.id && end()}
+      onLostPointerCapture={(event) => event.pointerId === drag.current?.id && end()}
+      onDoubleClick={() => onSize(null)}
+      onKeyDown={key}
+    >
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+        <g filter="url(#chalk)">
+          <path d="M18.2 6.4 L6.6 18.1" />
+          <path d="M18.4 11.3 L11.5 18.3" />
+          <path d="M18.1 15.6 L15.4 18.2" />
+        </g>
+      </svg>
+    </button>
   );
 }
