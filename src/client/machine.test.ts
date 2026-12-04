@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { color, guest, HEARTBEAT_MS, job, kit, KIT_MS, machines, MAX_RUN_MS, part, ping, poll, power, probe, room, tester, TICK_MS } from "./fixtures/machines.fixture.js";
 import * as fixture from "./fixtures/machines.fixture.js";
 import schema from "./fixtures/schema.fixture.js";
-import { defineMachine, defineMachines, deliveryArgs, missingDescriptions, type AppCtx } from "./machine.js";
-import { duration, explainTransitions, linkedDiagram, stateDiagram } from "./mermaid.js";
-import { advance, asInternal, components, historyOf, initFixtureTest, modules } from "./setup.test.js";
+import { defineMachine, defineMachines, deliverEventArgs, listMissingDescriptions, type AppCtx } from "./machine.js";
+import { drawLinkedDiagram, drawStateDiagram, explainTransitions, formatDuration } from "./mermaid.js";
+import { advanceTime, getInternalCtx, components, listHistoryOf, initFixtureTest, modules } from "./setup.test.js";
 
 // The library's features, on the fixture machines (fixtures/machines.fixture.ts).
 
@@ -44,18 +44,18 @@ const kindOf = (fn: unknown) => {
 type T = ReturnType<typeof initFixtureTest>;
 type Ctx = Parameters<Parameters<T["run"]>[0]>[0];
 type Loosely = (...args: unknown[]) => Promise<unknown>;
-const internal = (ctx: Ctx) => asInternal(machines, ctx);
+const internal = (ctx: Ctx) => getInternalCtx(machines, ctx);
 const MIA = { subject: "mia" };
 const jobState = (t: T, id: GenericId<"jobs">) => t.run(async (ctx) => (await ctx.db.get("jobs", id))!.state);
-const history = (t: T, machine: string, subject: string) => historyOf(t, machine, subject);
+const history = (t: T, machine: string, subject: string) => listHistoryOf(t, machine, subject);
 // A row's pending timers: the deadlines in its state, as survey reports them. None once the row is gone.
 const timers = (t: T, machine: { survey(ctx: never, id: never): Promise<{ timers: { event: string; dueAt: number }[] } | null> }, subject: string) =>
   t.run(async (ctx) => (await machine.survey((await internal(ctx)) as never, subject as never))?.timers ?? []);
 // The app's own scheduled functions: a timer schedules none.
 const appJobs = (t: T) => t.run(async (ctx) => await ctx.db.system.query("_scheduled_functions").collect());
 type Failure = { machine: string; subject: string; state: string; event: string; dueAt: number; error: string; attempts: number; retryAt: number };
-const failing = (t: T) => t.query(makeFunctionReference<"query", Record<string, never>, Failure[]>("fixtures/machines.fixture:failingTimers"), {});
-const retryTimers = makeFunctionReference<"mutation", { machine?: string; state?: string; event?: string }, number>("fixtures/machines.fixture:retryTimers");
+const failing = (t: T) => t.query(makeFunctionReference<"query", Record<string, never>, Failure[]>("fixtures/machines.fixture:listFailingTimers"), {});
+const retryFailingTimers = makeFunctionReference<"mutation", { machine?: string; state?: string; event?: string }, number>("fixtures/machines.fixture:retryFailingTimers");
 const ledger = (t: T) => t.run(async (ctx) => (await ctx.db.query("ledger").collect()).map((row) => row.note));
 async function created<R>(result: Promise<R>) {
   const done = (await result) as { status: string; id?: unknown };
@@ -96,9 +96,9 @@ describe("a row is born by an event", () => {
     const now = await created(asMia.run((ctx) => job.create(ctx, { owner: "mia" }, { type: "SUBMIT" })));
     expect(await jobState(t, later)).toEqual({ kind: "waiting", attempt: 0, retryAt });
     expect(await jobState(t, now)).toEqual({ kind: "queued" });
-    await advance(t, 4_900);
+    await advanceTime(t, 4_900);
     expect((await jobState(t, later)).kind).toBe("waiting");
-    await advance(t, 200);
+    await advanceTime(t, 200);
     expect(await jobState(t, later)).toMatchObject({ kind: "running", attempt: 1 });
     expect((await history(t, "job", later)).map(({ kind, event, from, to, by }) => [kind, event, from, to, by])).toEqual([
       ["step", "SUBMIT", "start", "waiting", "owner"],
@@ -156,11 +156,11 @@ describe("timers", () => {
     const t = initFixtureTest();
     const id = await startJob(t);
     for (let beat = 0; beat < 3; beat++) {
-      await advance(t, HEARTBEAT_MS - 2_000);
+      await advanceTime(t, HEARTBEAT_MS - 2_000);
       await t.run(async (ctx) => job.send(await internal(ctx), id, { type: "HEARTBEAT", note: `beat ${beat}` }));
     }
     expect((await jobState(t, id)).kind).toBe("running");
-    await advance(t, HEARTBEAT_MS + 100);
+    await advanceTime(t, HEARTBEAT_MS + 100);
     // STALLED fired, and its guarded choice backed off: attempt 1 waits 4 seconds.
     expect(await jobState(t, id)).toMatchObject({ kind: "waiting", attempt: 1 });
   });
@@ -170,7 +170,7 @@ describe("timers", () => {
     const id = await startJob(t);
     for (let elapsed = 0; elapsed < MAX_RUN_MS; elapsed += 5_000) {
       await t.run(async (ctx) => job.send(await internal(ctx), id, { type: "HEARTBEAT", note: "busy" }));
-      await advance(t, 5_000);
+      await advanceTime(t, 5_000);
     }
     expect(await jobState(t, id)).toEqual({ kind: "failed", attempt: 1, reason: "TOO_LONG" });
     // Leaving `running` left STALLED's deadline with it: nothing is pending, and the app has scheduled nothing.
@@ -181,7 +181,7 @@ describe("timers", () => {
   test("a timer chooses through guards, and the backoff grows from the data", async () => {
     const t = initFixtureTest();
     const id = await startJob(t);
-    for (let hop = 0; hop < 7 && (await jobState(t, id)).kind !== "failed"; hop++) await advance(t, 20_000);
+    for (let hop = 0; hop < 7 && (await jobState(t, id)).kind !== "failed"; hop++) await advanceTime(t, 20_000);
     // Stalled, waits 4 s; runs again, stalls, waits 16 s; third stall fails: no retries left.
     expect(await jobState(t, id)).toEqual({ kind: "failed", attempt: 3, reason: "STALLED" });
   });
@@ -192,10 +192,10 @@ describe("timers", () => {
     const id = await created(t.run((ctx) => poll.create(ctx, {}, { type: "WATCH", stopAt: 3 })));
     const state = () => t.run(async (ctx) => (await ctx.db.get("polls", id))!.state);
     expect(await state()).toEqual({ kind: "watching", ticks: 0, stopAt: 3, tickAt: watchedAt + TICK_MS });
-    await advance(t, TICK_MS * 2 + 100);
+    await advanceTime(t, TICK_MS * 2 + 100);
     expect(await state()).toEqual({ kind: "watching", ticks: 2, stopAt: 3, tickAt: watchedAt + 3 * TICK_MS });
     expect(await timers(t, poll, id)).toEqual([{ event: "TICK", dueAt: watchedAt + 3 * TICK_MS }]);
-    await advance(t, TICK_MS * 3);
+    await advanceTime(t, TICK_MS * 3);
     // The third tick, then the fourth: its guard said no, so it went on to stopped.
     expect(await state()).toEqual({ kind: "stopped" });
     expect(await timers(t, poll, id)).toEqual([]);
@@ -242,7 +242,7 @@ describe("timers", () => {
     expect(await t.withIdentity({ subject: "sam" }).run((ctx) => job.inspect(ctx, id))).toBeNull();
   });
 
-  test("a timer whose step throws is recorded in the component, its writes undone, and retryTimers delivers it", async () => {
+  test("a timer whose step throws is recorded in the component, its writes undone, and retryFailingTimers delivers it", async () => {
     const t = initFixtureTest();
     const [id] = await makeTesters(t, 1);
     const { dueAt } = (await testerState(t, id)) as { dueAt: number };
@@ -250,47 +250,47 @@ describe("timers", () => {
       await (ctx as Ctx).db.insert("ledger", { note: "half done" });
       throw new Error("payments service unavailable");
     });
-    await advance(t, 61_000);
+    await advanceTime(t, 61_000);
     expect(spy).toHaveBeenCalledTimes(1);
     expect(await testerState(t, id)).toMatchObject({ n: 0, dueAt });
     expect(await ledger(t)).toEqual([]);
     expect(await t.run((ctx) => tester.inspect(ctx, id))).toMatchObject({ timers: [{ event: "DUE", dueAt }] });
     // An operator finds it without knowing the row, and once it's fixed, retries it.
     expect(await failing(t)).toEqual([{ machine: "tester", subject: id, state: "idle", event: "DUE", dueAt, error: "payments service unavailable", attempts: 1, retryAt: dueAt + 60_000 }]);
-    expect(await t.mutation(retryTimers, { machine: "tester" })).toBe(1);
-    await advance(t, 100);
+    expect(await t.mutation(retryFailingTimers, { machine: "tester" })).toBe(1);
+    await advanceTime(t, 100);
     expect(await testerState(t, id)).toMatchObject({ n: 1, dueAt: Date.now() - 100 + 60_000 });
     expect(await failing(t)).toEqual([]);
   });
 
-  test("failingTimers runs from the app's internalQuery too, so a page can watch it live", async () => {
+  test("listFailingTimers runs from the app's internalQuery too, so a page can watch it live", async () => {
     const t = initFixtureTest();
     const [id] = await makeTesters(t, 1);
     expect(await failing(t)).toEqual([]);
     vi.spyOn(probe, "due").mockRejectedValueOnce(new Error("payments service unavailable"));
-    await advance(t, 61_000);
+    await advanceTime(t, 61_000);
     expect(await failing(t)).toEqual([expect.objectContaining({ machine: "tester", subject: id, event: "DUE" })]);
     // A query built with Convex's own builder has no brand.
-    expect(await codeOf(t.run((ctx) => machines.failingTimers(ctx as never)))).toBe("INTERNAL_ONLY");
+    expect(await codeOf(t.run((ctx) => machines.listFailingTimers(ctx as never)))).toBe("INTERNAL_ONLY");
   });
 
   test("a failing timer goes with its state: the row can still move on another way, and the loop forgets the failure", async () => {
     const t = initFixtureTest();
     const [id] = await makeTesters(t, 1);
     vi.spyOn(probe, "due").mockRejectedValue(new Error("payments are down"));
-    await advance(t, 61_000);
+    await advanceTime(t, 61_000);
     expect(await failing(t)).toHaveLength(1);
     expect(await t.run((ctx) => tester.send(ctx, id, { type: "STOP" }))).toMatchObject({ status: "done", to: "done" });
     expect(await timers(t, tester, id)).toEqual([]);
     // The failure's retry wakes the loop, which finds the deadline gone.
-    await advance(t, 60_000);
+    await advanceTime(t, 60_000);
     expect(await failing(t)).toEqual([]);
   });
 
-  test("a timer's step whose create is refused fails its delivery too, which failingTimers lists", async () => {
+  test("a timer's step whose create is refused fails its delivery too, which listFailingTimers lists", async () => {
     const t = initFixtureTest();
     const kitId = await created(t.run((ctx) => kit.create(ctx, { name: "empty" }, { type: "OPEN" })));
-    await advance(t, KIT_MS + 1_000);
+    await advanceTime(t, KIT_MS + 1_000);
     expect(await t.run(async (ctx) => (await ctx.db.get("kits", kitId))!.state)).toMatchObject({ kind: "open" });
     expect(await failing(t)).toEqual([expect.objectContaining({ machine: "kit", subject: kitId, state: "open", event: "LAPSED", error: expect.stringContaining("its start refused MADE") })]);
   });
@@ -299,33 +299,33 @@ describe("timers", () => {
     const t = initFixtureTest();
     const [id, other] = await makeTesters(t, 2);
     const { dueAt } = (await testerState(t, id)) as { dueAt: number };
-    const deliver = (args: Partial<ObjectType<typeof deliveryArgs>>) => t.run(async (ctx) => (await machines.deliver(await internal(ctx), { machine: "tester", id, event: "DUE", ...args })).status);
+    const deliverEvent = (args: Partial<ObjectType<typeof deliverEventArgs>>) => t.run(async (ctx) => (await machines.deliverEvent(await internal(ctx), { machine: "tester", id, event: "DUE", ...args })).status);
     // Another deadline, another state, or no deadline at all: nothing happens.
-    expect(await deliver({ dueAt: dueAt - 1 })).toBe("skipped");
-    expect(await deliver({ dueAt, state: "done" })).toBe("skipped");
-    expect(await deliver({})).toBe("skipped");
+    expect(await deliverEvent({ dueAt: dueAt - 1 })).toBe("skipped");
+    expect(await deliverEvent({ dueAt, state: "done" })).toBe("skipped");
+    expect(await deliverEvent({})).toBe("skipped");
     // The deadline it holds, before its time: a timer never fires early.
     vi.setSystemTime(dueAt - 1);
-    expect(await deliver({ dueAt })).toBe("skipped");
+    expect(await deliverEvent({ dueAt })).toBe("skipped");
     // At its time, with no state, as a job scheduled with a timer's due time carries it: delivered once, as the deadline moves on.
     vi.setSystemTime(dueAt);
-    expect(await deliver({ dueAt })).toBe("done");
-    expect(await deliver({ dueAt })).toBe("skipped");
+    expect(await deliverEvent({ dueAt })).toBe("done");
+    expect(await deliverEvent({ dueAt })).toBe("skipped");
     expect(await testerState(t, id)).toMatchObject({ n: 1, dueAt: dueAt + 60_000 });
     // A row that left the state, or is gone.
     await t.run((ctx) => tester.send(ctx, other, { type: "STOP" }));
-    expect(await deliver({ id: other, dueAt })).toBe("skipped");
+    expect(await deliverEvent({ id: other, dueAt })).toBe("skipped");
     await t.run(async (ctx) => tester.purge(await internal(ctx), other));
-    expect(await deliver({ id: other, dueAt })).toBe("skipped");
+    expect(await deliverEvent({ id: other, dueAt })).toBe("skipped");
   });
 
   test("a job scheduled for a timer's due time, which carries no state, and the loop deliver it once between them", async () => {
     const t = initFixtureTest();
     const [id] = await makeTesters(t, 1);
     const { dueAt } = (await testerState(t, id)) as { dueAt: number };
-    const deliverRef = makeFunctionReference<"mutation", ObjectType<typeof deliveryArgs>>("fixtures/machines.fixture:deliver");
+    const deliverRef = makeFunctionReference<"mutation", ObjectType<typeof deliverEventArgs>>("fixtures/machines.fixture:deliverEvent");
     await t.run((ctx) => ctx.scheduler.runAt(dueAt, deliverRef, { machine: "tester", id, event: "DUE", dueAt }));
-    await advance(t, 60_000);
+    await advanceTime(t, 60_000);
     expect(await testerState(t, id)).toMatchObject({ n: 1, dueAt: dueAt + 60_000 });
     expect((await history(t, "tester", id)).map(({ event, by }) => [event, by])).toEqual([["MAKE", "anyone"], ["DUE", "timer"]]); // prettier-ignore
     expect(await failing(t)).toEqual([]);
@@ -703,15 +703,15 @@ describe("links", () => {
 
   test("a delivery holds a link's depth and budget to the limits as it arrives, so no caller can lift them", async () => {
     const t = initFixtureTest();
-    const deliver = (args: ObjectType<typeof deliveryArgs>) => t.run(async (ctx) => machines.deliver(await internal(ctx), args));
+    const deliverEvent = (args: ObjectType<typeof deliverEventArgs>) => t.run(async (ctx) => machines.deliverEvent(await internal(ctx), args));
     // From depth -100 the TAP cycle would run its ten hops; from 0, its fifth is too deep.
     const id = await created(t.run((ctx) => ping.create(ctx, {}, { type: "CREATE", stopAt: 10 })));
-    expect(await codeOf(deliver({ machine: "ping", id, event: "TAP", link: { machine: "ping", id, depth: -100, budget: 100 } }))).toBe("LINK_DEPTH");
+    expect(await codeOf(deliverEvent({ machine: "ping", id, event: "TAP", link: { machine: "ping", id, depth: -100, budget: 100 } }))).toBe("LINK_DEPTH");
     // A budget above 100 is 100, and NaN is 0: an echo's 101 onward links are too many for either.
     const [a, ...others] = await makeTesters(t, 102);
     vi.spyOn(probe, "targets").mockImplementation(({ id }) => (id === a ? others : []));
     for (const budget of [1e9, NaN])
-      expect(await codeOf(deliver({ machine: "tester", id: a, event: "ECHO", link: { machine: "tester", id: a, depth: 0, budget } })), `budget ${budget}`).toBe("LINK_BUDGET");
+      expect(await codeOf(deliverEvent({ machine: "tester", id: a, event: "ECHO", link: { machine: "tester", id: a, depth: 0, budget } })), `budget ${budget}`).toBe("LINK_BUDGET");
   });
 
   test("a rollback link's receiver steps inline: when it throws or refuses, the whole mutation fails, both steps or neither", async () => {
@@ -836,7 +836,7 @@ describe("purge and the operator's functions", () => {
     await t.run(async (ctx) => job.purge(await internal(ctx), id, { force: true }));
     expect(await t.run((ctx) => ctx.db.get("jobs", id))).toBeNull();
     expect((await history(t, "job", id)).at(-1)).toMatchObject({ kind: "purged", event: "", from: "running", to: "", by: "server", reasons: ["forced"] });
-    await advance(t, MAX_RUN_MS + 1_000);
+    await advanceTime(t, MAX_RUN_MS + 1_000);
     expect(await history(t, "job", id)).toHaveLength(3);
     expect(await appJobs(t)).toEqual([]);
   });
@@ -845,11 +845,11 @@ describe("purge and the operator's functions", () => {
     const t = initFixtureTest();
     const [id] = await makeTesters(t, 1);
     vi.spyOn(probe, "due").mockRejectedValue(new Error("payments are down"));
-    await advance(t, 61_000);
+    await advanceTime(t, 61_000);
     expect(await failing(t)).toHaveLength(1);
     await t.run(async (ctx) => tester.purge(await internal(ctx), id, { force: true }));
     expect(await failing(t)).toHaveLength(1);
-    await advance(t, 60_000);
+    await advanceTime(t, 60_000);
     expect(await failing(t)).toEqual([]);
   });
 
@@ -872,31 +872,31 @@ describe("purge and the operator's functions", () => {
     const [id] = await makeTesters(t, 1);
     // A type error without the casts (types.check.ts), and INTERNAL_ONLY with them.
     const calls: ((ctx: Ctx) => Promise<unknown>)[] = [
-      (ctx: Ctx) => machines.deliver(ctx as never, { machine: "tester", id, event: "DUE", dueAt: Date.now() + 60_000 }),
-      (ctx: Ctx) => machines.timerWork(ctx as never, {} as never),
-      (ctx: Ctx) => machines.timerRun(ctx as never, { items: [], stale: [] } as never),
-      (ctx: Ctx) => machines.failingTimers(ctx as never),
-      (ctx: Ctx) => machines.retryTimers(ctx as never, {}),
-      (ctx: Ctx) => machines.wakeTimers(ctx as never),
+      (ctx: Ctx) => machines.deliverEvent(ctx as never, { machine: "tester", id, event: "DUE", dueAt: Date.now() + 60_000 }),
+      (ctx: Ctx) => machines.findDueTimers(ctx as never, {} as never),
+      (ctx: Ctx) => machines.deliverDueTimers(ctx as never, { items: [], stale: [] } as never),
+      (ctx: Ctx) => machines.listFailingTimers(ctx as never),
+      (ctx: Ctx) => machines.retryFailingTimers(ctx as never, {}),
+      (ctx: Ctx) => machines.wakeTimerLoop(ctx as never),
       (ctx: Ctx) => machines.pruneHistory(ctx as never, { before: Date.now() }),
     ];
     for (const call of calls) expect(await codeOf(t.run((ctx) => call(ctx)))).toBe("INTERNAL_ONLY");
-    expect(await codeOf(t.run(async (ctx) => machines.deliver(await internal(ctx), { machine: "nope", id, event: "DUE" })))).toContain(`No machine "nope" in the catalog.`);
+    expect(await codeOf(t.run(async (ctx) => machines.deliverEvent(await internal(ctx), { machine: "nope", id, event: "DUE" })))).toContain(`No machine "nope" in the catalog.`);
   });
 
-  test("functions() registers the catalog's seven, all internal, and an operator runs them as they are", async () => {
-    const names = ["deliver", "timerWork", "timerRun", "failingTimers", "retryTimers", "wakeTimers", "pruneHistory"] as const;
+  test("defineFunctions() registers the catalog's seven, all internal, and an operator runs them as they are", async () => {
+    const names = ["deliverEvent", "findDueTimers", "deliverDueTimers", "listFailingTimers", "retryFailingTimers", "wakeTimerLoop", "pruneHistory"] as const;
     expect(Object.fromEntries(names.map((name) => [name, kindOf(fixture[name])]))).toEqual({
-      ...{ deliver: "internal mutation", timerWork: "internal query", timerRun: "internal mutation", failingTimers: "internal query" },
-      ...{ retryTimers: "internal mutation", wakeTimers: "internal mutation", pruneHistory: "internal mutation" },
+      ...{ deliverEvent: "internal mutation", findDueTimers: "internal query", deliverDueTimers: "internal mutation", listFailingTimers: "internal query" },
+      ...{ retryFailingTimers: "internal mutation", wakeTimerLoop: "internal mutation", pruneHistory: "internal mutation" },
     });
     const t = initFixtureTest();
     const [id] = await makeTesters(t, 1);
     vi.spyOn(probe, "due").mockRejectedValueOnce(new Error("payments service unavailable"));
-    await advance(t, 61_000);
+    await advanceTime(t, 61_000);
     expect(await failing(t)).toEqual([expect.objectContaining({ machine: "tester", subject: id, event: "DUE" })]);
-    expect(await t.mutation(retryTimers, { machine: "tester" })).toBe(1);
-    expect(await t.mutation(makeFunctionReference<"mutation", Record<string, never>, null>("fixtures/machines.fixture:wakeTimers"), {})).toBeNull();
+    expect(await t.mutation(retryFailingTimers, { machine: "tester" })).toBe(1);
+    expect(await t.mutation(makeFunctionReference<"mutation", Record<string, never>, null>("fixtures/machines.fixture:wakeTimerLoop"), {})).toBeNull();
     const prune = makeFunctionReference<"mutation", { before: number }, { deleted: number; more: boolean }>("fixtures/machines.fixture:pruneHistory");
     expect(await t.mutation(prune, { before: 0 })).toEqual({ deleted: 0, more: false });
   });
@@ -964,42 +964,42 @@ describe("an operator's survey, and the viewer's functions", () => {
     const t = initFixtureTest();
     const id = await startJob(t);
     let [read, send] = [false, true];
-    const viewer = machines.viewer({ read: () => read, send: () => send });
-    const answers = (ctx: Ctx) => Promise.all([viewer.overview(ctx), viewer.counts(ctx, { machine: "job" }), viewer.rows(ctx, { table: "jobs" }), viewer.row(ctx, { table: "jobs", id })]);
+    const viewer = machines.defineViewer({ read: () => read, send: () => send });
+    const answers = (ctx: Ctx) => Promise.all([viewer.getOverview(ctx), viewer.countRowsByState(ctx, { machine: "job" }), viewer.listRows(ctx, { table: "jobs" }), viewer.findRow(ctx, { table: "jobs", id })]);
     expect(await t.run(answers)).toEqual([null, null, null, null]);
     // Reading is off, so sending is too, whatever its own check says.
-    expect(await codeOf(t.run((ctx) => viewer.send(ctx, { machine: "job", id, event: { type: "FINISH" } })))).toBe("VIEWER_SEND_OFF");
+    expect(await codeOf(t.run((ctx) => viewer.sendEvent(ctx, { machine: "job", id, event: { type: "FINISH" } })))).toBe("VIEWER_SEND_OFF");
     [read, send] = [true, false];
     expect((await t.run(answers)).every((answer) => answer !== null)).toBe(true);
-    expect((await t.run((ctx) => viewer.overview(ctx)))!.send).toBe(false);
-    expect(await codeOf(t.run((ctx) => viewer.send(ctx, { machine: "job", id, event: { type: "FINISH" } })))).toBe("VIEWER_SEND_OFF");
-    expect(await codeOf(t.run((ctx) => viewer.create(ctx, { machine: "job", fields: { owner: "mia" }, event: { type: "SUBMIT" } })))).toBe("VIEWER_SEND_OFF");
+    expect((await t.run((ctx) => viewer.getOverview(ctx)))!.send).toBe(false);
+    expect(await codeOf(t.run((ctx) => viewer.sendEvent(ctx, { machine: "job", id, event: { type: "FINISH" } })))).toBe("VIEWER_SEND_OFF");
+    expect(await codeOf(t.run((ctx) => viewer.createRow(ctx, { machine: "job", fields: { owner: "mia" }, event: { type: "SUBMIT" } })))).toBe("VIEWER_SEND_OFF");
     // With no send check at all, nobody can.
-    const readOnly = machines.viewer({ read: () => true });
-    expect((await t.run((ctx) => readOnly.overview(ctx)))!.send).toBe(false);
-    expect(await codeOf(t.run((ctx) => readOnly.send(ctx, { machine: "job", id, event: { type: "FINISH" } })))).toBe("VIEWER_SEND_OFF");
+    const readOnly = machines.defineViewer({ read: () => true });
+    expect((await t.run((ctx) => readOnly.getOverview(ctx)))!.send).toBe(false);
+    expect(await codeOf(t.run((ctx) => readOnly.sendEvent(ctx, { machine: "job", id, event: { type: "FINISH" } })))).toBe("VIEWER_SEND_OFF");
     expect((await jobState(t, id)).kind).toBe("running");
   });
 
   test("the viewer's send goes past the role's check, runs the step as ever, and history says an operator did it", async () => {
     const t = initFixtureTest();
-    const viewer = machines.viewer({ read: () => true, send: () => true });
-    expect((await t.run((ctx) => viewer.overview(ctx)))!.send).toBe(true);
+    const viewer = machines.defineViewer({ read: () => true, send: () => true });
+    expect((await t.run((ctx) => viewer.getOverview(ctx)))!.send).toBe(true);
     // Nobody is signed in, so `create` and `send` refuse the owner's events. The operator's go through, as the owner's would.
     expect(await t.run((ctx) => job.create(ctx, { owner: "mia" }, { type: "SUBMIT" }))).toMatchObject({ status: "rejected", code: "NOT_ALLOWED" });
-    const made = t.run((ctx) => viewer.create(ctx, { machine: "job", fields: { owner: "mia" }, event: { type: "SUBMIT" } }));
+    const made = t.run((ctx) => viewer.createRow(ctx, { machine: "job", fields: { owner: "mia" }, event: { type: "SUBMIT" } }));
     expect(await made).toMatchObject({ status: "done", from: "start", to: "queued" });
     const id = (await created(made)) as GenericId<"jobs">;
     // A server event, without the internal ctx: its deadlines are set as ever.
-    expect(await t.run((ctx) => viewer.send(ctx, { machine: "job", id, event: { type: "START" } }))).toEqual({ status: "done", from: "queued", to: "running", created: {} });
+    expect(await t.run((ctx) => viewer.sendEvent(ctx, { machine: "job", id, event: { type: "START" } }))).toEqual({ status: "done", from: "queued", to: "running", created: {} });
     expect(await timers(t, job, id)).toHaveLength(2);
     // What the state refuses, it refuses an operator too, and a payload is checked.
-    expect(await t.run((ctx) => viewer.send(ctx, { machine: "job", id, event: { type: "CANCEL" } }))).toMatchObject({ status: "rejected", code: "NOT_ACCEPTED" });
-    expect(await codeOf(t.run((ctx) => viewer.send(ctx, { machine: "job", id, event: { type: "HEARTBEAT" } })))).toBe("INVALID_EVENT");
+    expect(await t.run((ctx) => viewer.sendEvent(ctx, { machine: "job", id, event: { type: "CANCEL" } }))).toMatchObject({ status: "rejected", code: "NOT_ACCEPTED" });
+    expect(await codeOf(t.run((ctx) => viewer.sendEvent(ctx, { machine: "job", id, event: { type: "HEARTBEAT" } })))).toBe("INVALID_EVENT");
     // A timer's event and another machine's aren't an operator's to send: the clock and the link send those.
-    expect(await codeOf(t.run((ctx) => viewer.send(ctx, { machine: "job", id, event: { type: "TOO_LONG" } })))).toBe("INVALID_EVENT");
+    expect(await codeOf(t.run((ctx) => viewer.sendEvent(ctx, { machine: "job", id, event: { type: "TOO_LONG" } })))).toBe("INVALID_EVENT");
     const roomId = await created(t.run((ctx) => room.create(ctx, { name: "Lobby" }, { type: "OPEN", inside: 1 })));
-    expect(await codeOf(t.run((ctx) => viewer.send(ctx, { machine: "room", id: roomId, event: { type: "GUEST_LEFT" } })))).toBe("INVALID_EVENT");
+    expect(await codeOf(t.run((ctx) => viewer.sendEvent(ctx, { machine: "room", id: roomId, event: { type: "GUEST_LEFT" } })))).toBe("INVALID_EVENT");
     expect((await history(t, "job", id)).map(({ kind, event, from, to, by }) => [kind, event, from, to, by])).toEqual([
       ["step", "SUBMIT", "start", "queued", "operator as owner"],
       ["step", "START", "queued", "running", "operator as server"],
@@ -1008,12 +1008,12 @@ describe("an operator's survey, and the viewer's functions", () => {
 
   test("the overview relates the tables, counts and rows go by state, and a row comes with its survey, history, parent and children", async () => {
     const t = initFixtureTest();
-    const viewer = machines.viewer({ read: () => true });
+    const viewer = machines.defineViewer({ read: () => true });
     const roomId = await created(t.run((ctx) => room.create(ctx, { name: "Lobby" }, { type: "OPEN", inside: 3 })));
     const guests: GenericId<"guests">[] = [];
     for (const name of ["Mia", "Sam", "Ali"]) guests.push(await created(t.run((ctx) => guest.create(ctx, { roomId, name }, { type: "ARRIVE" }))));
     await t.run((ctx) => guest.send(ctx, guests[0], { type: "LEAVE" }));
-    const overview = (await t.run((ctx) => viewer.overview(ctx)))!;
+    const overview = (await t.run((ctx) => viewer.getOverview(ctx)))!;
     expect(overview.machines).toEqual(machines.manifests);
     const table = (name: string) => overview.tables.find((item) => item.table === name)!;
     // A guest's roomId names the rooms table; a kit creates its parts, and their kitId says which.
@@ -1024,24 +1024,24 @@ describe("an operator's survey, and the viewer's functions", () => {
     expect(overview.details.guest.indexed).toBe(true);
     expect(overview.details.room).toEqual({ indexed: false, payloads: { OPEN: [{ name: "inside", type: "number", optional: false }], CLOSE: [], GUEST_LEFT: [] }, ids: { open: {}, closed: {} } });
     // Counted through the index on `state.kind`, each state up to the limit, and without one by a scan that says where it stopped.
-    expect(await t.run((ctx) => viewer.counts(ctx, { machine: "guest" }))).toEqual({ counts: { inside: 2, left: 1, sentHome: 0 }, capped: false, limit: 500, indexed: true });
-    expect(await t.run((ctx) => viewer.counts(ctx, { machine: "guest", limit: 1 }))).toEqual({ counts: { inside: 1, left: 1, sentHome: 0 }, capped: true, limit: 1, indexed: true });
+    expect(await t.run((ctx) => viewer.countRowsByState(ctx, { machine: "guest" }))).toEqual({ counts: { inside: 2, left: 1, sentHome: 0 }, capped: false, limit: 500, indexed: true });
+    expect(await t.run((ctx) => viewer.countRowsByState(ctx, { machine: "guest", limit: 1 }))).toEqual({ counts: { inside: 1, left: 1, sentHome: 0 }, capped: true, limit: 1, indexed: true });
     await startJob(t);
     await startJob(t);
     // A timer's index begins with `state.kind` too.
-    expect(await t.run((ctx) => viewer.counts(ctx, { machine: "job" }))).toMatchObject({ counts: { queued: 0, running: 2 }, capped: false, indexed: true });
+    expect(await t.run((ctx) => viewer.countRowsByState(ctx, { machine: "job" }))).toMatchObject({ counts: { queued: 0, running: 2 }, capped: false, indexed: true });
     for (let index = 0; index < 2; index++) await t.run((ctx) => ping.create(ctx, {}, { type: "CREATE", stopAt: 1 }));
-    expect(await t.run((ctx) => viewer.counts(ctx, { machine: "ping" }))).toMatchObject({ counts: { counting: 2, stopped: 0 }, capped: false, indexed: false });
-    expect(await t.run((ctx) => viewer.counts(ctx, { machine: "ping", limit: 1 }))).toMatchObject({ counts: { counting: 1 }, capped: true, limit: 1 });
+    expect(await t.run((ctx) => viewer.countRowsByState(ctx, { machine: "ping" }))).toMatchObject({ counts: { counting: 2, stopped: 0 }, capped: false, indexed: false });
+    expect(await t.run((ctx) => viewer.countRowsByState(ctx, { machine: "ping", limit: 1 }))).toMatchObject({ counts: { counting: 1 }, capped: true, limit: 1 });
     // A state's rows, newest first: the row's own fields, its state, and when it entered it.
-    const inside = (await t.run((ctx) => viewer.rows(ctx, { table: "guests", machine: "guest", kind: "inside" })))!;
+    const inside = (await t.run((ctx) => viewer.listRows(ctx, { table: "guests", machine: "guest", kind: "inside" })))!;
     expect(inside).toMatchObject({ more: false, capped: false, rows: [{ id: guests[2], fields: { name: "Ali" }, states: { guest: { kind: "inside", timers: [], since: expect.any(Number) } } }, { id: guests[1] }] });
-    expect(await t.run((ctx) => viewer.rows(ctx, { table: "guests", machine: "guest", kind: "inside", limit: 1 }))).toMatchObject({ more: true, rows: [{ id: guests[2] }] });
-    const running = (await t.run((ctx) => viewer.rows(ctx, { table: "jobs", machine: "job", kind: "running" })))!;
+    expect(await t.run((ctx) => viewer.listRows(ctx, { table: "guests", machine: "guest", kind: "inside", limit: 1 }))).toMatchObject({ more: true, rows: [{ id: guests[2] }] });
+    const running = (await t.run((ctx) => viewer.listRows(ctx, { table: "jobs", machine: "job", kind: "running" })))!;
     expect(running.rows.map((row) => [row.fields, row.states.job.kind, row.states.job.timers.map((timer) => timer.event).sort()])).toEqual(Array(2).fill([{ owner: "mia" }, "running", ["STALLED", "TOO_LONG"]]));
-    expect(await codeOf(t.run((ctx) => viewer.rows(ctx, { table: "ledger" })))).toBe("NOT_FOUND");
+    expect(await codeOf(t.run((ctx) => viewer.listRows(ctx, { table: "ledger" })))).toBe("NOT_FOUND");
     // One row: the doc, its survey (the guests are its senders), its history newest first, and its children through their index.
-    const row = (await t.run((ctx) => viewer.row(ctx, { table: "rooms", id: roomId })))!;
+    const row = (await t.run((ctx) => viewer.findRow(ctx, { table: "rooms", id: roomId })))!;
     expect(row.doc).toMatchObject({ _id: roomId, name: "Lobby", state: { kind: "open", inside: 2, lastLeft: guests[0] } });
     expect(row.machines).toMatchObject([{ machine: "room", survey: { kind: "open", events: [{ event: "CLOSE" }, { event: "GUEST_LEFT", allowed: true }] }, historyMore: false }]);
     expect(row.machines[0].history.map(({ event, by }) => [event, by])).toEqual([["GUEST_LEFT", `guest:${guests[0]}`], ["OPEN", "anyone"]]); // prettier-ignore
@@ -1051,7 +1051,7 @@ describe("an operator's survey, and the viewer's functions", () => {
     // As a page asks: a public query, which only reads.
     const child = (await t.query(makeFunctionReference<"query", { table: string; id: string }, typeof row | null>("fixtures/machines.fixture:viewerRow"), { table: "guests", id: guests[1] }))!;
     expect(child.parent).toMatchObject({ table: "rooms", id: roomId, fields: { name: "Lobby" }, states: { room: { kind: "open" } } });
-    expect(await t.run((ctx) => viewer.row(ctx, { table: "guests", id: roomId }))).toBeNull();
+    expect(await t.run((ctx) => viewer.findRow(ctx, { table: "guests", id: roomId }))).toBeNull();
   });
 });
 
@@ -1060,7 +1060,7 @@ describe("the viewer's functions, registered", () => {
   const mutation = (name: string) => makeFunctionReference<"mutation", Record<string, unknown>, unknown>(`fixtures/machines.fixture:${name}`);
   afterEach(() => Object.assign(fixture.viewerChecks, { read: true, send: true }));
 
-  test("viewer.functions() registers the reads as public queries, and send and create as public mutations, behind the app's checks", async () => {
+  test("viewer.defineFunctions() registers the reads as public queries, and sendEvent and createRow as public mutations, behind the app's checks", async () => {
     const names = ["viewerOverview", "viewerCounts", "viewerRows", "viewerRow", "viewerSend", "viewerCreate"] as const;
     expect(names.map((name) => kindOf(fixture[name]))).toEqual([...Array(4).fill("public query"), "public mutation", "public mutation"]);
     const t = initFixtureTest();
@@ -1431,14 +1431,14 @@ describe("descriptions", () => {
     ]);
   });
 
-  test("missingDescriptions lists every machine, state, timer and transition with none, and a blank one counts as none", () => {
-    expect(missingDescriptions([light.manifest])).toEqual(["light: off on SWITCH (1 of 2)", "light: on on SWITCH"]);
-    expect(missingDescriptions([poll.manifest, light.manifest])).toEqual([
+  test("listMissingDescriptions lists every machine, state, timer and transition with none, and a blank one counts as none", () => {
+    expect(listMissingDescriptions([light.manifest])).toEqual(["light: off on SWITCH (1 of 2)", "light: on on SWITCH"]);
+    expect(listMissingDescriptions([poll.manifest, light.manifest])).toEqual([
       ...["poll: the machine", "poll: state watching", "poll: watching's timer TICK", "poll: state stopped"],
       ...["poll: start on WATCH", "poll: watching on TICK (1 of 2)", "poll: watching on TICK (2 of 2)", "poll: watching on STOP"],
       ...["light: off on SWITCH (1 of 2)", "light: on on SWITCH"],
     ]);
-    expect(missingDescriptions([])).toEqual([]);
+    expect(listMissingDescriptions([])).toEqual([]);
   });
 
   test("start isn't a state, so it has none, and a description is a string", () => {
@@ -1458,12 +1458,12 @@ describe("descriptions", () => {
   });
 
   test("a state's description is a note beside it, and the transitions' are in words under the diagram", () => {
-    const diagram = stateDiagram(light.manifest);
+    const diagram = drawStateDiagram(light.manifest);
     // A block note keeps the `;` that a one-line note or a label would cut at.
     expect(diagram).toContain(["  note right of on", "Lit; it goes off by itself after an", "hour.", "  end note"].join("\n"));
     expect(diagram).toContain("  on --> off : DIM after 1 hour\n");
     expect(diagram).not.toContain("Nobody needed it");
-    expect(stateDiagram(room.manifest)).not.toContain("note");
+    expect(drawStateDiagram(room.manifest)).not.toContain("note");
     expect(explainTransitions(light.manifest).split("\n")).toEqual([
       "How a row is born:",
       "",
@@ -1485,9 +1485,9 @@ describe("descriptions", () => {
 
 describe("diagrams", () => {
   test("a state diagram draws how a row is born, who sends each event with its payload's fields, each link with its policy, and a list in its order", () => {
-    expect(stateDiagram(room.manifest)).toContain("open --> closed : CLOSE (anyone) / close, sends ROOM_CLOSED to guest (ignore)");
-    expect(stateDiagram(room.manifest)).toContain("open --> open : GUEST_LEFT from guest / countOut");
-    const jobs = stateDiagram(job.manifest);
+    expect(drawStateDiagram(room.manifest)).toContain("open --> closed : CLOSE (anyone) / close, sends ROOM_CLOSED to guest (ignore)");
+    expect(drawStateDiagram(room.manifest)).toContain("open --> open : GUEST_LEFT from guest / countOut");
+    const jobs = drawStateDiagram(job.manifest);
     expect(jobs).toContain("[*] --> waiting : SUBMIT(retryAt?) (owner) [1. later] / wait");
     expect(jobs).toContain("[*] --> queued : SUBMIT(retryAt?) (owner) [else]");
     expect(jobs).toContain("running --> waiting : STALLED at deadline [1. retriesLeft] / backOff");
@@ -1497,19 +1497,19 @@ describe("diagrams", () => {
     expect(jobs).toContain("queued --> failed : CANCEL (owner) / cancel");
     expect(jobs).toContain("waiting --> failed : CANCEL (owner) / cancel");
     // An effect may create several rows, and a stay-put timer fires again.
-    expect(stateDiagram(kit.manifest)).toContain("open --> built : BUILD(count, retry) (anyone) / build, creates 1+ part by MADE");
-    expect(stateDiagram(poll.manifest)).toContain("watching --> watching : TICK after 1 second [1. more] / tick");
-    expect(stateDiagram(poll.manifest)).toContain("watching --> stopped : TICK after 1 second [else]");
+    expect(drawStateDiagram(kit.manifest)).toContain("open --> built : BUILD(count, retry) (anyone) / build, creates 1+ part by MADE");
+    expect(drawStateDiagram(poll.manifest)).toContain("watching --> watching : TICK after 1 second [1. more] / tick");
+    expect(drawStateDiagram(poll.manifest)).toContain("watching --> stopped : TICK after 1 second [else]");
   });
 
   test("optional state data draws with `?`, and machines on one row are drawn born together", () => {
-    expect(stateDiagram(room.manifest)).toContain("open : inside, lastLeft?");
-    expect(stateDiagram(power.manifest, machines.manifests)).toContain("[*] --> off : INSTALL (anyone), born with color");
-    expect(stateDiagram(color.manifest, machines.manifests)).toContain("[*] --> white : INSTALL (anyone), born with power");
+    expect(drawStateDiagram(room.manifest)).toContain("open : inside, lastLeft?");
+    expect(drawStateDiagram(power.manifest, machines.manifests)).toContain("[*] --> off : INSTALL (anyone), born with color");
+    expect(drawStateDiagram(color.manifest, machines.manifests)).toContain("[*] --> white : INSTALL (anyone), born with power");
   });
 
   test("the linked diagram is an overview: every machine as a box, with its links and creates", () => {
-    expect(linkedDiagram([room.manifest, guest.manifest, kit.manifest, part.manifest]).split("\n")).toEqual([
+    expect(drawLinkedDiagram([room.manifest, guest.manifest, kit.manifest, part.manifest]).split("\n")).toEqual([
       "flowchart LR",
       `  room["room<br/>rooms.state"]`,
       `  guest["guest<br/>guests.state"]`,
@@ -1523,6 +1523,6 @@ describe("diagrams", () => {
   });
 
   test("durations read as people say them", () => {
-    expect([20_000, 1_209_600_000, 90_000, 3_600_000, 1_500].map(duration)).toEqual(["20 seconds", "14 days", "90 seconds", "1 hour", "1500 ms"]);
+    expect([20_000, 1_209_600_000, 90_000, 3_600_000, 1_500].map(formatDuration)).toEqual(["20 seconds", "14 days", "90 seconds", "1 hour", "1500 ms"]);
   });
 });

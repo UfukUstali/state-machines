@@ -75,7 +75,7 @@ export default {
     ],
     messages: {
       patch:
-        "This patch {{verb}} `{{key}}`{{via}}, which belongs to a machine on {{table}}. Only its machine changes it: send it an event, `<machine>.send(ctx, id, event)`. If no event does what you need, add a transition to the machine. A migration that writes a deadline itself calls `machines.wakeTimers(ctx)` after, or the timers' loop may sleep past it.",
+        "This patch {{verb}} `{{key}}`{{via}}, which belongs to a machine on {{table}}. Only its machine changes it: send it an event, `<machine>.send(ctx, id, event)`. If no event does what you need, add a transition to the machine. A migration that writes a deadline itself calls `machines.wakeTimerLoop(ctx)` after, or the timers' loop may sleep past it.",
       insert:
         "{{table}} rows hold a machine's state ({{owned}}), so they're born by an event: `<machine>.create(ctx, fields, event)` runs its start transition and sets its deadlines. Don't insert them directly.",
       replace:

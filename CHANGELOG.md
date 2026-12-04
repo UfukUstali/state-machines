@@ -8,8 +8,8 @@
   and the catalog says which line to add when one is missing.
 - One loop delivers them, on a Batch Worker the `stateMachines` component
   carries as its own child (`stateMachines/batchWorker`), so the component is
-  still the one thing an app installs. It calls the app's `timerWork` and
-  `timerRun`. A timer fires at or after its deadline, never before, and once. With nothing due the loop sleeps until the next deadline,
+  still the one thing an app installs. It calls the app's `findDueTimers` and
+  `deliverDueTimers`. A timer fires at or after its deadline, never before, and once. With nothing due the loop sleeps until the next deadline,
   and with no deadline anywhere nothing is scheduled.
 - The component takes an optional `TIMERS_LOG_LEVEL` env var, passed to the
   loop's Batch Worker as its `LOG_LEVEL`:
@@ -17,35 +17,46 @@
 - A timer whose step throws is recorded with its error and retried after 1
   minute, then 5, 25 and 125, then every 6 hours, without holding up other
   rows. 50 failing rows on one timer in one state pause it until
-  `retryTimers`. `failingTimers` lists them.
-- `wakeTimers`: for code that writes deadlines itself (a migration, an
+  `retryFailingTimers`. `listFailingTimers` lists them.
+- `wakeTimerLoop`: for code that writes deadlines itself (a migration, an
   import, a seed), so the loop sees them.
-- `machines.functions()` registers the catalog's functions, for
-  convex/machines.ts to export in one line: `deliver`, `timerWork`,
-  `timerRun`, `failingTimers`, `retryTimers`, `wakeTimers` and
-  `pruneHistory`. The catalog takes their references as
-  `functions: internal.machines`. `deliveryArgs` is exported for an app
-  that wraps `deliver`.
-- `machines.viewer(checks).functions()` registers the viewer's six
-  functions: `overview`, `counts`, `rows`, `row`, `send` and `create`.
+- `machines.defineFunctions()` registers the catalog's functions, for
+  convex/machines.ts to export in one line: `deliverEvent`, `findDueTimers`,
+  `deliverDueTimers`, `listFailingTimers`, `retryFailingTimers`,
+  `wakeTimerLoop` and `pruneHistory`. The catalog takes their references as
+  `functions: internal.machines`. `deliverEventArgs` is exported for an app
+  that wraps `deliverEvent`.
+- `machines.defineViewer(checks).defineFunctions()` registers the viewer's
+  six functions: `getOverview`, `countRowsByState`, `listRows`, `findRow`,
+  `sendEvent` and `createRow`.
 - The catalog's `mutation`, `internalMutation` and `internalQuery` options
   default to Convex's generic builders. An app passes its own only when it has
   wrapped them.
 - `machineTimers`, the `stateTimers` field, `armTimers`, `rearmTimer` and
-  `failedTimers` are gone. `failingTimers` and `retryTimers` take the
-  operator's place, and a migration writes the deadline and calls
-  `wakeTimers`.
+  `failedTimers` are gone. `listFailingTimers` and `retryFailingTimers` take
+  the operator's place, and a migration writes the deadline and calls
+  `wakeTimerLoop`.
 - The test entry point's `register` also registers the component's Batch
-  Worker, and it adds `leap`, `oneRun` and `workerJobs`.
+  Worker, and it adds `leapTime`, `runLoopOnce` and `listWorkerJobs`.
 - `examples/tea` is the walkthrough: a tea order with three timers.
+
+Upgrading any app, these names from the previous version change:
+`machine.history` is `listHistory`, `stateDiagram` is `drawStateDiagram`,
+`linkedDiagram` is `drawLinkedDiagram`, `duration` is `formatDuration`,
+`deliveryArgs` is `deliverEventArgs`, and the catalog's `deliver` handler is
+`deliverEvent`. In the test entry point, `historyOf` is `listHistoryOf`,
+`advance` is `advanceTime`, `throughInternal` is `runAsInternal` and
+`asInternal` is `getInternalCtx`.
 
 Upgrading an app with timers:
 
 1. Wire the loop: the catalog's `functions: internal.machines` and
-   `component`, and the one line that exports `machines.functions()` (the
-   README's step 3). The `stateMachines` component in `convex.config.ts`
-   brings the loop's Batch Worker with it: nothing else to install. Keep
-   `deliver` registered under the same name: jobs already scheduled call it.
+   `component`, and the one line that exports `machines.defineFunctions()`
+   (the README's step 3). The `stateMachines` component in
+   `convex.config.ts` brings the loop's Batch Worker with it: nothing else to
+   install. Jobs already scheduled call `machines:deliver`, so keep that name
+   registered too until they have run, on a line of its own:
+   `export const { deliverEvent: deliver } = machines.defineFunctions();`
 2. While still on the previous version, add each timer's deadline field to
    its state as optional, with its index, and backfill it. Use a raw
    `internalMutation` from `_generated/server`: for each row in a timed state,
@@ -55,12 +66,12 @@ Upgrading an app with timers:
    required. Convex refuses the deploy if a row lacks one, so run the
    backfill again just before. A row in a timed state without its deadline
    fails on any step, and the loop never finds it.
-4. After that deploy, run `npx convex run machines:wakeTimers` once.
+4. After that deploy, run `npx convex run machines:wakeTimerLoop` once.
 5. `stateTimers` is an ordinary field from then on: unset it in a
    migration, then drop it from the schema.
 
 Jobs scheduled before the upgrade still run `deliver({ machine, id, event,
-dueAt })`. Each delivers if the row's state has that timer and holds that
+dueAt })`, which step 1 keeps registered. Each delivers if the row's state has that timer and holds that
 exact deadline, and is skipped otherwise. With the loop running too, exactly
 one of the two delivers.
 

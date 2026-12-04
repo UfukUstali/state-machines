@@ -6,7 +6,7 @@ import type { DataModel } from "../_generated/dataModel";
 import { mutation, mutation as internalMutationAlias } from "../functions";
 import { machines } from "../machines";
 import { project as projectMachine } from "../project";
-import { throughInternal } from "../test.setup";
+import { runAsInternal } from "../test.setup";
 import { version } from "../version";
 
 // Writes and calls app code shouldn't make, through the app's builders
@@ -163,11 +163,11 @@ const failing = customMutation(internalMutationGeneric as MutationBuilder<DataMo
 // A project's event, sent as its owner would, and a version's report, each with one write failing.
 export const sendFailing = failing({
   args: { projectId: v.id("projects"), event: projectMachine.events.owner },
-  handler: (ctx, { projectId, event }) => throughInternal(machines, ctx, (inner) => projectMachine.send(inner, projectId, event)),
+  handler: (ctx, { projectId, event }) => runAsInternal(machines, ctx, (inner) => projectMachine.send(inner, projectId, event)),
 });
 export const reportFailing = failing({
   args: { versionId: v.id("versions"), event: version.events.server },
-  handler: (ctx, { versionId, event }) => throughInternal(machines, ctx, (inner) => version.send(inner, versionId, event)),
+  handler: (ctx, { versionId, event }) => runAsInternal(machines, ctx, (inner) => version.send(inner, versionId, event)),
 });
 // Internal code that catches a machine step's error and carries on, as if
 // the step had never happened. The step's writes before it threw would
@@ -175,7 +175,7 @@ export const reportFailing = failing({
 export const catchesLate = failing({
   args: { versionId: v.id("versions") },
   handler: (ctx, { versionId }) =>
-    throughInternal(machines, ctx, async (inner) => {
+    runAsInternal(machines, ctx, async (inner) => {
       try {
         return await version.send(inner, versionId, { type: "FAILED", error: "The model gave up" });
       } catch {

@@ -15,11 +15,11 @@
 //   survey(ctx, id)              internal code: every event its state takes, whoever sends it, decided the same way
 //   purge(ctx, id)               internal code: delete a row in a final state
 //
-// And the catalog's functions, which `functions()` registers for the app to
-// export: `deliver` (the loop's deliveries and `ignore` links), `timerWork`
-// and `timerRun` (the loop), `failingTimers`, `retryTimers` and
-// `pruneHistory` (an operator's), and `wakeTimers` (for code that writes
-// deadlines itself).
+// And the catalog's functions, which `defineFunctions()` registers for the
+// app to export: `deliverEvent` (the loop's deliveries and `ignore` links),
+// `findDueTimers` and `deliverDueTimers` (the loop), `listFailingTimers`,
+// `retryFailingTimers` and `pruneHistory` (an operator's), and
+// `wakeTimerLoop` (for code that writes deadlines itself).
 //
 // `decide` is the one code path send and inspect share, so inspect predicts
 // the role check and the transition send would take (LBI #635). It can't
@@ -39,7 +39,7 @@ import { makeViewer, viewerArgs, type ViewerChecks } from "./viewer.js";
 
 // ------------------------------------------------------------- History
 
-/** One fact from a row's history, as `history()` returns it. */
+/** One fact from a row's history, as `listHistory()` returns it. */
 export const historyEntry = entry;
 export type HistoryEntry = Infer<typeof entry>;
 
@@ -83,7 +83,7 @@ type TimerRule = { at: string; after?: number } & Described;
  * What a machine, a state, a transition or a timer means, in a plain
  * sentence for someone learning the system, not its code: the diagrams and
  * the viewer show it, so they explain the app as well as draw it. Optional,
- * and `missingDescriptions` lists what has none. Events have none: their
+ * and `listMissingDescriptions` lists what has none. Events have none: their
  * objects are payloads, where `description` would be a field.
  */
 type Described = { description?: string };
@@ -448,7 +448,7 @@ export type Machine<DM extends DM0, C> = {
   /** Internal code only: deletes a row whose machines are all in final states (or any, with `force`), and records it. A deadline goes with its row. */
   purge(ctx: StepCtx<DM> & InternalCtx, id: GenericId<TableOf<C>>, options?: { force?: boolean }): Promise<void>;
   /** The row's history, oldest first unless `order` is "desc". Empty for a machine with `history: false`. */
-  history(ctx: HistoryCtx, id: GenericId<TableOf<C>>, options: { paginationOpts: PaginationOptions; order?: "asc" | "desc" }): Promise<PaginationResult<HistoryEntry>>;
+  listHistory(ctx: HistoryCtx, id: GenericId<TableOf<C>>, options: { paginationOpts: PaginationOptions; order?: "asc" | "desc" }): Promise<PaginationResult<HistoryEntry>>;
   readonly "~types": { rules: C; table: TableOf<C>; fields: FieldsOf<DM, C>; state: StateOf<DM, C>; kind: KindOf<DM, C> };
 };
 
@@ -496,8 +496,8 @@ type AnyValidator = Validator<unknown, "required" | "optional", string> & { fiel
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any schema, as convex/server types it
 type AnySchema = SchemaDefinition<any, boolean>;
 type Item0 = Manifest["transitions"][number];
-// Convex nests calls 8 deep. The deepest here is the 7th: under the loop's delivery (loop, timerRun, deliver), the 4th
-// hop's deliver records its history. Nothing under the loop pings. A caller's 4th hop pings at the 6th.
+// Convex nests calls 8 deep. The deepest here is the 7th: under the loop's delivery (loop, deliverDueTimers, deliverEvent), the 4th
+// hop's deliverEvent records its history. Nothing under the loop pings. A caller's 4th hop pings at the 6th.
 const MAX_LINK_DEPTH = 4;
 const LINK_BUDGET = 100;
 
@@ -608,14 +608,14 @@ function guardDb(db: Db, owned: Map<string, string[]>): Db {
 }
 
 /** The args of the app's one delivery mutation: a timer's event at its deadline, from the loop, or an `ignore` link's in a sub-transaction. */
-export const deliveryArgs = {
+export const deliverEventArgs = {
   ...{ machine: v.string(), id: v.string(), event: v.string() },
   dueAt: v.optional(v.number()), // a timer's: the deadline it's delivered for
   state: v.optional(v.string()), // a timer's: the state it's due in
   // A link's sender, and its step's limits. `loop`: the sender is under the loop's delivery, so this branch never pings.
   link: v.optional(v.object({ machine: v.string(), id: v.string(), depth: v.number(), budget: v.number(), loop: v.optional(v.boolean()) })),
 };
-type DeliveryArgs = ObjectType<typeof deliveryArgs>;
+type DeliveryArgs = ObjectType<typeof deliverEventArgs>;
 type Delivered = { status: "done" | "rejected" | "skipped"; reasons: string[]; budget: number };
 type DeliveryRef = FunctionReference<"mutation", "internal", DeliveryArgs, Delivered>;
 
@@ -634,7 +634,7 @@ export { TIMER_WORKER };
 const MAX_SLEEP_MS = 7 * 24 * 3_600_000;
 // Rows one loop run delivers: each is a sub-transaction of the run, which shares its limits.
 const BATCH = 25;
-// Rows failing on one timer in one state before the loop stops scanning it, until `retryTimers`.
+// Rows failing on one timer in one state before the loop stops scanning it, until `retryFailingTimers`.
 const FAILING_CAP = 50;
 /** How the deadline loop paces itself, for an app's tests and dashboards. */
 export const timerLimits = { batch: BATCH, failingCap: FAILING_CAP, maxSleepMs: MAX_SLEEP_MS } as const;
@@ -644,26 +644,26 @@ const timerItem = v.object({ machine: v.string(), id: v.string(), state: v.strin
 const timerKey = v.object({ machine: v.string(), subject: v.string(), state: v.string(), event: v.string() });
 // `stale`: failures whose row has left that deadline, which the run clears.
 const timerValidators = defineBatchWorkerValidators({ batch: { items: v.array(timerItem), stale: v.array(timerKey) } });
-// The loop's two functions, as `functions()` registers them.
-const timerWorkArgs = timerValidators.vQueryArgs;
-const timerWorkReturns = timerValidators.vQueryReturns;
-const timerRunArgs = timerValidators.vMutationArgs;
-const timerRunReturns = timerValidators.vMutationReturns;
-type TimerWork = Infer<typeof timerWorkReturns>;
-type TimerBatch = Infer<typeof timerRunArgs>;
+// The loop's two functions, as `defineFunctions()` registers them.
+const findDueTimersArgs = timerValidators.vQueryArgs;
+const findDueTimersReturns = timerValidators.vQueryReturns;
+const deliverDueTimersArgs = timerValidators.vMutationArgs;
+const deliverDueTimersReturns = timerValidators.vMutationReturns;
+type TimerWork = Infer<typeof findDueTimersReturns>;
+type TimerBatch = Infer<typeof deliverDueTimersArgs>;
 /** The app's two functions that run the loop, which read its tables. */
 type TimerRefs = {
-  work: FunctionReference<"query", "internal", Infer<typeof timerWorkArgs>, TimerWork>; // internal.machines.timerWork
-  run: FunctionReference<"mutation", "internal", TimerBatch, Infer<typeof timerRunReturns>>; // internal.machines.timerRun
+  work: FunctionReference<"query", "internal", Infer<typeof findDueTimersArgs>, TimerWork>; // internal.machines.findDueTimers
+  run: FunctionReference<"mutation", "internal", TimerBatch, Infer<typeof deliverDueTimersReturns>>; // internal.machines.deliverDueTimers
 };
 /**
  * The catalog's `functions`: the three the library calls back in the app, as
- * `machines.functions()` registers them. `internal.machines`, from
+ * `machines.defineFunctions()` registers them. `internal.machines`, from
  * convex/machines.ts. All three are required, so an app that left one out of
  * its exports gets a type error: `internal.machines` is a proxy, so nothing
  * can tell at load.
  */
-type CatalogFunctions = { deliver: DeliveryRef; timerWork: TimerRefs["work"]; timerRun: TimerRefs["run"] };
+type CatalogFunctions = { deliverEvent: DeliveryRef; findDueTimers: TimerRefs["work"]; deliverDueTimers: TimerRefs["run"] };
 type ManifestState = Manifest["states"][number];
 /** A state's pending deadlines: each `at` timer's field, while it holds a time. */
 const deadlines = (state: ManifestState | undefined, data: Loose) =>
@@ -671,7 +671,7 @@ const deadlines = (state: ManifestState | undefined, data: Loose) =>
 
 // Per transaction: whether it has pinged the worker (once is enough), or runs under the loop's delivery: the timer's
 // own, or an `ignore` link's below it, marked by `link.loop`. Nothing there pings: the loop looks again after every
-// timerRun, and its work query sees its own worker's committed writes, so it finds a deadline set anywhere under it.
+// deliverDueTimers, and its work query sees its own worker's committed writes, so it finds a deadline set anywhere under it.
 const pinged = new WeakSet<object>();
 const delivering = new WeakSet<object>();
 // The app's two functions as handles, which the loop calls them by: made in the app's ctx, once per catalog in an isolate.
@@ -741,7 +741,7 @@ function runtimeOf(machine: unknown): Runtime {
   if (!run) throw new Error("That isn't a machine: pass what defineMachine returned.");
   return run;
 }
-type Catalog = { machines: Map<string, Runtime>; owned: Map<string, string[]>; deliver?: DeliveryRef; component?: ComponentApi; timers?: TimerRefs };
+type Catalog = { machines: Map<string, Runtime>; owned: Map<string, string[]>; deliverEvent?: DeliveryRef; component?: ComponentApi; timers?: TimerRefs };
 function catalogOf(run: Runtime): Catalog {
   if (!run.catalog)
     throw new Error(`${run.name} isn't in a catalog: add it to defineMachines, or import convex/machines (or convex/functions) in this file so the catalog loads.`);
@@ -962,7 +962,7 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
         const loop = delivering.has(db) ? { loop: true } : {};
         const args = { machine: send.machine, id: targetId, event: send.event, link: { machine: name, id, depth: link.depth, budget: step.run.budget, ...loop } };
         // A refusal below it comes back as LINK_REFUSED, with the budget its branch left.
-        const result = await ctx.runMutation(catalogOf(runtime).deliver!, args).catch((error: unknown) => {
+        const result = await ctx.runMutation(catalogOf(runtime).deliverEvent!, args).catch((error: unknown) => {
           if (!refused(error)) throw error;
           const { message, budget } = (error as ConvexError<{ message: string; budget: number }>).data;
           return { status: "rejected" as const, reasons: [message], budget };
@@ -1183,7 +1183,7 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
         await db.delete(normal as GenericId<string>);
       });
     },
-    async history(ctx: HistoryCtx, id: string, { paginationOpts, order }: { paginationOpts: PaginationOptions; order?: "asc" | "desc" }) {
+    async listHistory(ctx: HistoryCtx, id: string, { paginationOpts, order }: { paginationOpts: PaginationOptions; order?: "asc" | "desc" }) {
       const { component } = catalogOf(runtime);
       if (!manifest.history || !component) return { page: [], isDone: true, continueCursor: "" };
       return await ctx.runQuery(component.lib.list, { machine: name, subject: id, order, paginationOpts });
@@ -1196,7 +1196,7 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
 // -------------------------------------------------------------- The catalog
 
 // The one line that exports the catalog's functions, as the load-time errors name it.
-const FUNCTIONS_LINE = "export const { deliver, timerWork, timerRun, failingTimers, retryTimers, wakeTimers, pruneHistory } = machines.functions();";
+const FUNCTIONS_LINE = "export const { deliverEvent, findDueTimers, deliverDueTimers, listFailingTimers, retryFailingTimers, wakeTimerLoop, pruneHistory } = machines.defineFunctions();";
 
 /**
  * Every machine, in one list, and the app's builders, made from Convex's
@@ -1208,11 +1208,11 @@ const FUNCTIONS_LINE = "export const { deliver, timerWork, timerRun, failingTime
  *
  * `functions` names the three functions the library calls back in the app,
  * which timers and `ignore` links need: `internal.machines`, once
- * convex/machines.ts exports `machines.functions()`. `deliver` runs each
- * delivery, a timer's or a link's, in a sub-transaction of its own, and
- * `timerWork` and `timerRun` are what the component's one Batch Worker loop
- * calls to find the rows due and deliver them: a component can't read the
- * app's tables. An app with timers also passes `component`, and each timed
+ * convex/machines.ts exports `machines.defineFunctions()`. `deliverEvent`
+ * runs each delivery, a timer's or a link's, in a sub-transaction of its
+ * own, and `findDueTimers` and `deliverDueTimers` are what the component's
+ * one Batch Worker loop calls to find the rows due and deliver them: a
+ * component can't read the app's tables. An app with timers also passes `component`, and each timed
  * state's table has an index on its deadline. `component` is this package's
  * component, installed in convex.config.ts, which every machine that keeps
  * history needs, and timers, whose failures it records:
@@ -1270,12 +1270,12 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
   type Watch = { run: Runtime; kind: string; event: string; at: string; index: string };
   const watches: Watch[] = [];
   const timedRuns = runs.filter((run) => run.manifest.states.some((state) => state.timers.length));
-  // Timers and `ignore` links run through the app's functions: the loop's two, and `deliver`.
+  // Timers and `ignore` links run through the app's functions: the loop's two, and `deliverEvent`.
   const callsBack = runs.filter((run) => run.manifest.states.some((state) => state.timers.length) || run.manifest.transitions.some((item) => item.sends.some((send) => send.onRefused === "ignore")));
   if (callsBack.length && !options.functions)
     problems.push(
       `${callsBack.map((run) => run.name).join(", ")} ${callsBack.length > 1 ? "have" : "has"} timers or ignore links, which run through three of the app's functions: ` +
-        `the stateMachines component's loop calls timerWork and timerRun, and each delivery, a timer's or a link's, is a sub-transaction of deliver. ` +
+        `the stateMachines component's loop calls findDueTimers and deliverDueTimers, and each delivery, a timer's or a link's, is a sub-transaction of deliverEvent. ` +
         `Pass the catalog \`functions: internal.machines\`, and add to convex/machines.ts:\n  ${FUNCTIONS_LINE}`,
     );
   for (const run of timedRuns) {
@@ -1299,7 +1299,7 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
   }
   if (problems.length) throw new Error(`defineMachines:\n- ${[...new Set(problems)].join("\n- ")}`);
   const refs = options.functions;
-  const catalog: Catalog = { machines: byName, owned, deliver: refs?.deliver, component: options.component, timers: refs && { work: refs.timerWork, run: refs.timerRun } };
+  const catalog: Catalog = { machines: byName, owned, deliverEvent: refs?.deliverEvent, component: options.component, timers: refs && { work: refs.findDueTimers, run: refs.deliverDueTimers } };
   for (const run of runs) run.catalog = catalog;
   const machineOf = (name: string) => {
     const run = byName.get(name);
@@ -1351,7 +1351,7 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
   // The handlers behind the catalog's functions: on the catalog too, for a test or an app that wraps one.
   const handlers = {
     /**
-     * The handler of `deliver`, the delivery mutation.
+     * The handler of `deliverEvent`, the delivery mutation.
      * A timer's event at its deadline (`dueAt`), as the loop delivers it:
      * skipped unless the row still holds that deadline and it has passed, and a refusal, or a
      * step that leaves it due, throws for the loop to record. Or an `ignore`
@@ -1359,8 +1359,8 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
      * sub-transaction, whose refusal comes back as LINK_REFUSED with the
      * budget it left. Anything else is skipped.
      */
-    async deliver(ctx: StepCtx<DM> & InternalCtx, args: DeliveryArgs): Promise<Delivered> {
-      internalOnly(ctx, "machines.deliver");
+    async deliverEvent(ctx: StepCtx<DM> & InternalCtx, args: DeliveryArgs): Promise<Delivered> {
+      internalOnly(ctx, "machines.deliverEvent");
       const [run, c, link] = [machineOf(args.machine), ctx as unknown as AnyCtx, args.link];
       const db = raw(c);
       if (link?.loop) delivering.add(db);
@@ -1383,16 +1383,17 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
       );
     },
     /**
-     * The handler of `timerWork`, the deadline loop's work query.
+     * The handler of `findDueTimers`, the deadline loop's work query.
      * The rows whose deadline has passed, through each timer's index, oldest
      * first across all timers: up to 25 in all. A row whose delivery failed
      * waits for its retry, and a timer with 50 rows failing in one state isn't
-     * scanned until `retryTimers`. With nothing due, the loop sleeps until the
-     * next deadline or retry (at most 7 days at a time), and with neither, it
-     * sleeps until a step that sets a deadline, or `wakeTimers`, pings it.
+     * scanned until `retryFailingTimers`. With nothing due, the loop sleeps
+     * until the next deadline or retry (at most 7 days at a time), and with
+     * neither, it sleeps until a step that sets a deadline, or
+     * `wakeTimerLoop`, pings it.
      */
-    async timerWork(ctx: ReadCtx<DM> & InternalCtx, _args: Infer<typeof timerWorkArgs>): Promise<TimerWork> {
-      internalOnly(ctx, "machines.timerWork");
+    async findDueTimers(ctx: ReadCtx<DM> & InternalCtx, _args: Infer<typeof findDueTimersArgs>): Promise<TimerWork> {
+      internalOnly(ctx, "machines.findDueTimers");
       const db = raw(ctx);
       const now = Date.now();
       const failing = catalog.component ? await ctx.runQuery(catalog.component.lib.failingTimers, {}) : [];
@@ -1445,20 +1446,20 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
       return { kind: "idle", cooldownMs: 0, timeoutMs: Math.min(MAX_SLEEP_MS, Math.max(0, wakeAt - now)) };
     },
     /**
-     * The handler of `timerRun`, the deadline loop's worker mutation.
+     * The handler of `deliverDueTimers`, the deadline loop's worker mutation.
      * Each row's delivery is a sub-transaction of its own: one that throws is
      * undone and recorded, with its next try after a backoff, and the rest go
      * on. It never throws for a row, as that would stop every timer until the
      * worker's monitor restarts the loop.
      */
-    async timerRun(ctx: Omit<GenericMutationCtx<DM>, "db"> & { db: object } & InternalCtx, { items, stale }: TimerBatch): Promise<null> {
-      internalOnly(ctx, "machines.timerRun");
+    async deliverDueTimers(ctx: Omit<GenericMutationCtx<DM>, "db"> & { db: object } & InternalCtx, { items, stale }: TimerBatch): Promise<null> {
+      internalOnly(ctx, "machines.deliverDueTimers");
       const c = ctx as unknown as AnyCtx;
       const component = catalog.component!;
       for (const { failed, ...item } of items) {
         const key = { machine: item.machine, subject: item.id, state: item.state, event: item.event };
         try {
-          await c.runMutation(catalog.deliver!, item);
+          await c.runMutation(catalog.deliverEvent!, item);
         } catch (error) {
           await c.runMutation(component.lib.timerFailed, { ...key, dueAt: item.dueAt, error: errorText(error) });
           continue;
@@ -1469,8 +1470,8 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
       return null;
     },
     /** For an operator, a cron or a page: the deadline timers whose delivery is failing, with the state, the error and the next try. It only reads. */
-    async failingTimers(ctx: ReadCtx<DM> & InternalCtx) {
-      internalOnly(ctx, "machines.failingTimers");
+    async listFailingTimers(ctx: ReadCtx<DM> & InternalCtx) {
+      internalOnly(ctx, "machines.listFailingTimers");
       return catalog.component ? await ctx.runQuery(catalog.component.lib.failingTimers, {}) : [];
     },
     /**
@@ -1478,8 +1479,8 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
      * machine's timer in a state (or of a machine's state, a machine's, or
      * all), so the loop tries those rows now. Returns how many.
      */
-    async retryTimers(ctx: Omit<GenericMutationCtx<DM>, "db"> & { db: object } & InternalCtx, args: { machine?: string; state?: string; event?: string } = {}) {
-      internalOnly(ctx, "machines.retryTimers");
+    async retryFailingTimers(ctx: Omit<GenericMutationCtx<DM>, "db"> & { db: object } & InternalCtx, args: { machine?: string; state?: string; event?: string } = {}) {
+      internalOnly(ctx, "machines.retryFailingTimers");
       if (!catalog.component || !catalog.timers) return 0;
       const retried = await (ctx as unknown as AnyCtx).runMutation(catalog.component.lib.retryTimers, args);
       await pingWorker(ctx as unknown as AnyCtx, catalog.component, catalog.timers);
@@ -1493,8 +1494,8 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
      * learns of a deadline from the library's own steps, and may be asleep
      * until a later one, or with none, fully asleep.
      */
-    async wakeTimers(ctx: Omit<GenericMutationCtx<DM>, "db"> & { db: object } & InternalCtx) {
-      internalOnly(ctx, "machines.wakeTimers");
+    async wakeTimerLoop(ctx: Omit<GenericMutationCtx<DM>, "db"> & { db: object } & InternalCtx) {
+      internalOnly(ctx, "machines.wakeTimerLoop");
       if (catalog.timers && catalog.component) await pingWorker(ctx as unknown as AnyCtx, catalog.component, catalog.timers);
       return null;
     },
@@ -1512,27 +1513,28 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
     mutation,
     /** The app's `internalMutation`: the same, and the internal brand, which `server` events, purge and the functions below need. */
     internalMutation,
-    /** The app's `internalQuery`: the internal brand on a query's ctx, so a page can watch `failingTimers` live. A query can't write, so its db isn't guarded. */
+    /** The app's `internalQuery`: the internal brand on a query's ctx, so a page can watch `listFailingTimers` live. A query can't write, so its db isn't guarded. */
     internalQuery,
     ...handlers,
     /**
      * The catalog's functions, registered, for convex/machines.ts to export:
      *
-     *   export const { deliver, timerWork, timerRun, failingTimers, retryTimers, wakeTimers, pruneHistory } = machines.functions();
+     *   export const { deliverEvent, findDueTimers, deliverDueTimers, listFailingTimers, retryFailingTimers, wakeTimerLoop, pruneHistory } = machines.defineFunctions();
      *
-     * All are internal. `deliver` runs the loop's deliveries and `ignore`
-     * links, and `timerWork` and `timerRun` are the loop's own: the catalog
-     * finds these three by their names, through `functions: internal.machines`.
-     * The rest are an operator's: `npx convex run machines:failingTimers`.
+     * All are internal. `deliverEvent` runs the loop's deliveries and
+     * `ignore` links, and `findDueTimers` and `deliverDueTimers` are the
+     * loop's own: the catalog finds these three by their names, through
+     * `functions: internal.machines`. The rest are an operator's:
+     * `npx convex run machines:listFailingTimers`.
      */
-    functions() {
+    defineFunctions() {
       return {
-        deliver: internalMutation({ args: deliveryArgs, handler: handlers.deliver }),
-        timerWork: internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: handlers.timerWork }),
-        timerRun: internalMutation({ args: timerRunArgs, returns: timerRunReturns, handler: handlers.timerRun }),
-        failingTimers: internalQuery({ args: {}, handler: handlers.failingTimers }),
-        retryTimers: internalMutation({ args: { machine: v.optional(v.string()), state: v.optional(v.string()), event: v.optional(v.string()) }, handler: handlers.retryTimers }),
-        wakeTimers: internalMutation({ args: {}, handler: handlers.wakeTimers }),
+        deliverEvent: internalMutation({ args: deliverEventArgs, handler: handlers.deliverEvent }),
+        findDueTimers: internalQuery({ args: findDueTimersArgs, returns: findDueTimersReturns, handler: handlers.findDueTimers }),
+        deliverDueTimers: internalMutation({ args: deliverDueTimersArgs, returns: deliverDueTimersReturns, handler: handlers.deliverDueTimers }),
+        listFailingTimers: internalQuery({ args: {}, handler: handlers.listFailingTimers }),
+        retryFailingTimers: internalMutation({ args: { machine: v.optional(v.string()), state: v.optional(v.string()), event: v.optional(v.string()) }, handler: handlers.retryFailingTimers }),
+        wakeTimerLoop: internalMutation({ args: {}, handler: handlers.wakeTimerLoop }),
         pruneHistory: internalMutation({ args: { before: v.number() }, handler: handlers.pruneHistory }),
       };
     },
@@ -1540,13 +1542,13 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
      * For a page that draws the machines (viewer/): its reads, and an
      * operator's send and create. A page calls public functions, so these
      * don't take the internal brand: each runs the app's `read` check first,
-     * and answers null when it says no. `send` and `create` go past the
+     * and answers null when it says no. `sendEvent` and `createRow` go past the
      * roles' checks, so they also need the app's `send` check, and with none
-     * passed they always refuse. `functions()` registers all six, for
+     * passed they always refuse. `defineFunctions()` registers all six, for
      * convex/viewer.ts to export. The handlers are here too, for an app that
      * wraps one (their args are `viewerArgs`). See ./viewer.ts.
      */
-    viewer(checks: ViewerChecks<DM>) {
+    defineViewer(checks: ViewerChecks<DM>) {
       const history = async (run: Runtime, ctx: HistoryCtx, id: string, numItems: number) =>
         run.manifest.history && catalog.component
           ? await ctx.runQuery(catalog.component.lib.list, { machine: run.name, subject: id, order: "desc", paginationOpts: { numItems, cursor: null } })
@@ -1561,7 +1563,7 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
             // Its pending timers: the deadlines in its state.
             pending: (doc: Loose) => deadlines(run.manifest.states.find((state) => state.kind === (doc[run.field] as State)?.kind), (doc[run.field] ?? {}) as Loose),
             survey: (ctx, id, options) => run.survey(ctx as unknown as AnyCtx, id, options),
-            history: (ctx, id, numItems) => history(run, ctx, id, numItems),
+            listHistory: (ctx, id, numItems) => history(run, ctx, id, numItems),
             // Past the role's check, and recorded as the operator's. Everything else is `send`'s and `create`'s.
             send: (ctx, id, event) => exclusive(ctx, (shared) => run.apply(ctx as unknown as AnyCtx, id, event, run.operator(event), { id, depth: 0, run: shared })),
             create: (ctx, fields, event) => exclusive(ctx, (shared) => birth(ctx as unknown as AnyCtx, run, fields, event, run.operator(event), shared)),
@@ -1573,21 +1575,21 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
         ...viewer,
         /**
          * The viewer's six functions, registered: the reads as public
-         * queries, and `send` and `create` with the catalog's `mutation`.
+         * queries, and `sendEvent` and `createRow` with the catalog's `mutation`.
          * An app that wraps Convex's `query` or `mutation` (for its auth,
          * say) passes its own. A mutation it passes is guarded as the
          * catalog's is.
          */
-        functions(builders: { query?: QueryBuilder<DM, "public">; mutation?: MutationBuilder<DM, "public"> } = {}) {
+        defineFunctions(builders: { query?: QueryBuilder<DM, "public">; mutation?: MutationBuilder<DM, "public"> } = {}) {
           const query = builders.query ?? (queryGeneric as QueryBuilder<DM, "public">);
           const write = builders.mutation ? customMutation(builders.mutation, builder({})) : mutation;
           return {
-            overview: query({ args: viewerArgs.overview, handler: viewer.overview }),
-            counts: query({ args: viewerArgs.counts, handler: viewer.counts }),
-            rows: query({ args: viewerArgs.rows, handler: viewer.rows }),
-            row: query({ args: viewerArgs.row, handler: viewer.row }),
-            send: write({ args: viewerArgs.send, handler: viewer.send }),
-            create: write({ args: viewerArgs.create, handler: viewer.create }),
+            getOverview: query({ args: viewerArgs.getOverview, handler: viewer.getOverview }),
+            countRowsByState: query({ args: viewerArgs.countRowsByState, handler: viewer.countRowsByState }),
+            listRows: query({ args: viewerArgs.listRows, handler: viewer.listRows }),
+            findRow: query({ args: viewerArgs.findRow, handler: viewer.findRow }),
+            sendEvent: write({ args: viewerArgs.sendEvent, handler: viewer.sendEvent }),
+            createRow: write({ args: viewerArgs.createRow, handler: viewer.createRow }),
           };
         },
       };
@@ -1778,7 +1780,7 @@ function linkProblems(machines: Manifest[]): string[] {
  * building`. An app's diagrams check fails on any, so a rule and what it
  * means get written together. A blank description counts as none.
  */
-export function missingDescriptions(machines: readonly Manifest[]): string[] {
+export function listMissingDescriptions(machines: readonly Manifest[]): string[] {
   const missing = (rule: { description?: string }) => !rule.description?.trim();
   return machines.flatMap(({ name, ...machine }) => [
     ...(missing(machine) ? [`${name}: the machine`] : []),

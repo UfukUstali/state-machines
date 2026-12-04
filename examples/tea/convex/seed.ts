@@ -52,7 +52,7 @@ export const seed = rawInternalMutation({
     ] as const;
     // eslint-disable-next-line machines/no-direct-state-writes -- seed rows in states only a timer reaches; the loop is woken below
     for (const row of written) await ctx.db.insert("orders", row);
-    await ctx.scheduler.runAfter(0, internal.machines.wakeTimers, {});
+    await ctx.scheduler.runAfter(0, internal.machines.wakeTimerLoop, {});
     return null;
   },
 });

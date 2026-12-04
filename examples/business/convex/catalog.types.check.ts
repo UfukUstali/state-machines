@@ -8,20 +8,20 @@ import { internal } from "./_generated/api";
 
 declare const ctx: MutationCtx;
 export async function publicOperators() {
-  // @ts-expect-error failingTimers requires the internal brand
-  await machines.failingTimers(ctx);
-  // @ts-expect-error retryTimers requires the internal brand
-  await machines.retryTimers(ctx, { machine: "payment" });
-  // @ts-expect-error wakeTimers requires the internal brand
-  await machines.wakeTimers(ctx);
+  // @ts-expect-error listFailingTimers requires the internal brand
+  await machines.listFailingTimers(ctx);
+  // @ts-expect-error retryFailingTimers requires the internal brand
+  await machines.retryFailingTimers(ctx, { machine: "payment" });
+  // @ts-expect-error wakeTimerLoop requires the internal brand
+  await machines.wakeTimerLoop(ctx);
   // @ts-expect-error pruneHistory requires the internal brand
   await machines.pruneHistory(ctx, { before: 0 });
   // @ts-expect-error delivery requires the internal brand
-  await machines.deliver(ctx, { machine: "payment", id: "id", event: "NEVER_PAID", dueAt: 0 });
+  await machines.deliverEvent(ctx, { machine: "payment", id: "id", event: "NEVER_PAID", dueAt: 0 });
 }
 
 // @ts-expect-error a public mutation cannot be the delivery reference
-const publicDelivery: typeof internal.machines.deliver = {} as import("convex/server").FunctionReference<"mutation", "public">;
+const publicDelivery: typeof internal.machines.deliverEvent = {} as import("convex/server").FunctionReference<"mutation", "public">;
 void publicDelivery;
 
 // The same definition compiles once its missing refusal policy is supplied.
@@ -49,5 +49,5 @@ defineMachine(
 
 // A catalog's builders default to Convex's own. Its functions, when it names them, are all three.
 defineMachines(probeSchema, [counter], {});
-// @ts-expect-error `functions` without timerRun
-defineMachines(probeSchema, [counter], { functions: { deliver: internal.machines.deliver, timerWork: internal.machines.timerWork } });
+// @ts-expect-error `functions` without deliverDueTimers
+defineMachines(probeSchema, [counter], { functions: { deliverEvent: internal.machines.deliverEvent, findDueTimers: internal.machines.findDueTimers } });

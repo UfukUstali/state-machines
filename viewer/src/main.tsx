@@ -25,7 +25,7 @@ import { human } from "./viewer/words";
 import type { Manifest } from "./viewer/types";
 
 const client = new ConvexReactClient((import.meta.env.VITE_CONVEX_URL as string | undefined) ?? "http://127.0.0.1:3300");
-const { overview, counts, rows, row, send, create } = anyApi.viewer;
+const { getOverview, countRowsByState, listRows, findRow, sendEvent, createRow } = anyApi.viewer;
 
 function App() {
   const [hash, setHash] = useState(window.location.hash);
@@ -92,7 +92,7 @@ function App() {
     );
   }
   if (fixed) return <MachineRules manifests={(coordination as unknown as Manifest[]).filter((manifest) => !fixed[1] || manifest.name === fixed[1])} />;
-  return <MachinesViewer client={client} functions={{ overview, counts, rows, row, send, create }} />;
+  return <MachinesViewer client={client} functions={{ getOverview, countRowsByState, listRows, findRow, sendEvent, createRow }} />;
 }
 
 createRoot(document.getElementById("root")!).render(

@@ -7,5 +7,5 @@ import { machines } from "./machines";
 // The only way to move an order is to send it an event.
 //
 // The internal ones' ctx also carries the internal brand, which purge and the
-// operator's reads (failingTimers) need. Clients can't call internal functions.
+// operator's reads (listFailingTimers) need. Clients can't call internal functions.
 export const { mutation, internalMutation, internalQuery } = machines;

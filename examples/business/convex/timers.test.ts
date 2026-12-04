@@ -2,7 +2,7 @@ import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { probeSchema } from "./timerProbe.fixture";
-import { advance, historyOf, modules, withComponent } from "./test.setup";
+import { advanceTime, listHistoryOf, modules, withComponent } from "./test.setup";
 
 // Timers on a stay-put transition, with the counter machine in
 // timerProbe.fixture.ts: TICK stays running and counts, from a deadline the
@@ -21,10 +21,10 @@ const keep = makeFunctionReference<"mutation", { id: string }>("timerProbe.fixtu
 const stick = makeFunctionReference<"mutation", { id: string }>("timerProbe.fixture:stick");
 const finish = makeFunctionReference<"mutation", { id: string }>("timerProbe.fixture:finish");
 const purge = makeFunctionReference<"mutation", { id: string }>("timerProbe.fixture:purge");
-const failingTimers = makeFunctionReference<"query", Record<string, never>, { event: string; subject: string; error: string; attempts: number }[]>(
-  "timerProbe.fixture:failingTimers",
+const listFailingTimers = makeFunctionReference<"query", Record<string, never>, { event: string; subject: string; error: string; attempts: number }[]>(
+  "timerProbe.fixture:listFailingTimers",
 );
-const retryTimers = makeFunctionReference<"mutation", { machine?: string }, number>("timerProbe.fixture:retryTimers");
+const retryFailingTimers = makeFunctionReference<"mutation", { machine?: string }, number>("timerProbe.fixture:retryFailingTimers");
 const setup = () => {
   const t = withComponent(convexTest(probeSchema, modules));
   const counter = (id: string) => t.run(async (ctx) => (await ctx.db.get("counters", id as never)) as Counter | null);
@@ -35,9 +35,9 @@ test("a stay-put after timer repeats, each time from its own firing, with histor
   const { t, counter } = setup();
   const { id } = await t.mutation(create, {});
   expect((await counter(id))!.state).toEqual({ kind: "running", ticks: 0, tickAt: Date.now() + 1_000 });
-  await advance(t, 3_000);
+  await advanceTime(t, 3_000);
   expect((await counter(id))!.state).toEqual({ kind: "running", ticks: 3, tickAt: Date.now() + 1_000 });
-  expect(await historyOf(t, "counter", id)).toEqual([]);
+  expect(await listHistoryOf(t, "counter", id)).toEqual([]);
   await t.mutation(purge, { id });
 });
 
@@ -45,10 +45,10 @@ test("staying in the state keeps an after timer's deadline, though the effect le
   const { t, counter } = setup();
   const { id } = await t.mutation(create, {});
   const { tickAt } = (await counter(id))!.state;
-  await advance(t, 500);
+  await advanceTime(t, 500);
   await t.mutation(keep, { id });
   expect((await counter(id))!.state).toEqual({ kind: "running", ticks: 0, tickAt });
-  await advance(t, 500);
+  await advanceTime(t, 500);
   expect((await counter(id))!.state).toMatchObject({ ticks: 1, tickAt: tickAt! + 1_000 });
   await t.mutation(purge, { id });
 });
@@ -59,8 +59,8 @@ test("an at timer whose step stays put without a later deadline is STILL_DUE: re
   const { id: other } = await t.mutation(create, {});
   await t.mutation(stick, { id: stuck });
   const { lateAt } = (await counter(stuck))!.state;
-  await advance(t, 2_000);
-  expect(await t.query(failingTimers, {})).toEqual([
+  await advanceTime(t, 2_000);
+  expect(await t.query(listFailingTimers, {})).toEqual([
     {
       machine: "counter",
       subject: stuck,
@@ -77,8 +77,8 @@ test("an at timer whose step stays put without a later deadline is STILL_DUE: re
   expect((await counter(other))!.state).toMatchObject({ ticks: 2 });
   // Moved on by hand, its failure is forgotten.
   await t.mutation(finish, { id: stuck });
-  expect(await t.mutation(retryTimers, { machine: "counter" })).toBe(1);
-  await advance(t, 100);
-  expect(await t.query(failingTimers, {})).toEqual([]);
+  expect(await t.mutation(retryFailingTimers, { machine: "counter" })).toBe(1);
+  await advanceTime(t, 100);
+  expect(await t.query(listFailingTimers, {})).toEqual([]);
   await t.mutation(purge, { id: other });
 });

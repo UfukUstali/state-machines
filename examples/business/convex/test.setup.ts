@@ -7,8 +7,8 @@ import schema from "./schema";
 import type { MutationCtx } from "./functions";
 import { machines } from "./machines";
 import type { InternalCtx } from "@convex-dev/state-machines";
-import { register, throughInternal } from "@convex-dev/state-machines/test";
-export { asInternal, throughInternal, workerJobs } from "@convex-dev/state-machines/test";
+import { register, runAsInternal } from "@convex-dev/state-machines/test";
+export { getInternalCtx, runAsInternal, listWorkerJobs } from "@convex-dev/state-machines/test";
 
 // Multiple dots in the file name, so the Convex bundler skips this file.
 // Every test instance gets the package's component, with the Batch Worker
@@ -29,7 +29,7 @@ export type Test = ReturnType<typeof initConvexTest>;
 // each step runs until it settles. `step` is the grain: 50 ms for seconds,
 // more for days, when a timer is delivered at the first step past its
 // deadline.
-export async function advance(t: { finishInProgressScheduledFunctions(): Promise<void> }, ms: number, step = Math.max(50, Math.floor(ms / 400))) {
+export async function advanceTime(t: { finishInProgressScheduledFunctions(): Promise<void> }, ms: number, step = Math.max(50, Math.floor(ms / 400))) {
   const until = Date.now() + ms;
   for (;;) {
     for (let hop = 0; hop < 4; hop++) {
@@ -78,11 +78,11 @@ export const timersOf = (t: Test, machine: string, subject: string) =>
     return timers.flatMap(({ event, at }) => (at !== undefined ? [{ event, dueAt: state![at] as number }] : []));
   });
 /** A row's history, oldest first, as the component keeps it. */
-export async function historyOf(t: { run<R>(fn: (ctx: { runQuery: GenericQueryCtx<GenericDataModel>["runQuery"] }) => Promise<R>): Promise<R> }, machine: string, subject: string) {
+export async function listHistoryOf(t: { run<R>(fn: (ctx: { runQuery: GenericQueryCtx<GenericDataModel>["runQuery"] }) => Promise<R>): Promise<R> }, machine: string, subject: string) {
   const list = await t.run((ctx) => ctx.runQuery(components.stateMachines.lib.list, { machine, subject, paginationOpts: { numItems: 1000, cursor: null } }));
   return list.page;
 }
 
 /** Exercise the real internal builder, including its error rethrow. */
 export const internalRun = <R>(t: Pick<Test, "mutation">, handler: (ctx: MutationCtx & InternalCtx) => Promise<R>) =>
-  t.mutation((ctx) => throughInternal(machines, ctx, (inner) => handler(inner as unknown as MutationCtx & InternalCtx)));
+  t.mutation((ctx) => runAsInternal(machines, ctx, (inner) => handler(inner as unknown as MutationCtx & InternalCtx)));

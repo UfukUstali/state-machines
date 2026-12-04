@@ -127,7 +127,7 @@ A timer comes in two forms, and they differ in who sets the field:
 
 ### 3. Wiring it up
 
-Every machine goes in one catalog, which checks them together when the app loads and makes the app's builders. With timers or `ignore` links it takes `functions`: the app's three functions the library calls back, as only the app's own functions can read its tables. `machines.functions()` registers them, and an operator's four, for the file to export in one line.
+Every machine goes in one catalog, which checks them together when the app loads and makes the app's builders. With timers or `ignore` links it takes `functions`: the app's three functions the library calls back, as only the app's own functions can read its tables. `machines.defineFunctions()` registers them, and an operator's four, for the file to export in one line.
 
 ```ts
 // convex/machines.ts
@@ -135,11 +135,11 @@ import { defineMachines, type Machines } from "@convex-dev/state-machines";
 
 export const machines: Machines<typeof schema> = defineMachines(schema, [order], {
   component: components.stateMachines,
-  functions: internal.machines, // deliver, timerWork and timerRun, exported below
+  functions: internal.machines, // deliverEvent, findDueTimers and deliverDueTimers, exported below
 });
-// deliver (timers and `ignore` links), the timers' loop, and for an operator:
+// deliverEvent (timers and `ignore` links), the timers' loop, and for an operator:
 // the timers whose step is failing, trying them again, waking the loop, and pruning history.
-export const { deliver, timerWork, timerRun, failingTimers, retryTimers, wakeTimers, pruneHistory } = machines.functions();
+export const { deliverEvent, findDueTimers, deliverDueTimers, listFailingTimers, retryFailingTimers, wakeTimerLoop, pruneHistory } = machines.defineFunctions();
 
 // convex/functions.ts: what app code imports instead of ./_generated/server
 export const { mutation, internalMutation, internalQuery } = machines;
@@ -171,7 +171,7 @@ A fifth sugar doesn't throw. `send` returns the refusal, and the order stays as 
 
 ### 5. The diagram
 
-`stateDiagram(manifest)` draws one machine as Mermaid, and `linkedDiagram(manifests)` draws every machine and the links between them, from `machines.manifests`. The example's `npm run diagrams` writes them to [docs/diagrams.md](examples/tea/docs/diagrams.md), and its check fails if they're out of date. Here's the order:
+`drawStateDiagram(manifest)` draws one machine as Mermaid, and `drawLinkedDiagram(manifests)` draws every machine and the links between them, from `machines.manifests`. The example's `npm run diagrams` writes them to [docs/diagrams.md](examples/tea/docs/diagrams.md), and its check fails if they're out of date. Here's the order:
 
 ```mermaid
 stateDiagram-v2
@@ -245,19 +245,19 @@ export const order = defineMachine(schema, {
 }, { /* ... */ });
 ```
 
-They're optional, and the manifest carries them, so a page that draws the machines can show them. `stateDiagram` puts each state's beside it as a note, and `explainTransitions(manifest)` writes the transitions out in words, as Markdown for under the diagram. `missingDescriptions(machines.manifests)` lists whatever has none, and each example's `diagrams:check` fails on it, so a new rule arrives with its meaning. Events have none: their objects are payloads, where `description` would be a field. A guard's "why not" and a role's refusal stay as they are, as they answer a caller, not a reader.
+They're optional, and the manifest carries them, so a page that draws the machines can show them. `drawStateDiagram` puts each state's beside it as a note, and `explainTransitions(manifest)` writes the transitions out in words, as Markdown for under the diagram. `listMissingDescriptions(machines.manifests)` lists whatever has none, and each example's `diagrams:check` fails on it, so a new rule arrives with its meaning. Events have none: their objects are payloads, where `description` would be a field. A guard's "why not" and a role's refusal stay as they are, as they answer a caller, not a reader.
 
 ### 7. The viewer, in your own admin page
 
-The viewer draws every machine from its rules, with live counts on each state, the rows in a state, and one row's state, history, parent and children. It ships in the package as a React component. Export the catalog's `machines.viewer(...)` functions, with your app's own admin check as `read` (every query answers null when it says no), and leave out `send` for a read-only page:
+The viewer draws every machine from its rules, with live counts on each state, the rows in a state, and one row's state, history, parent and children. It ships in the package as a React component. Export the catalog's `machines.defineViewer(...)` functions, with your app's own admin check as `read` (every query answers null when it says no), and leave out `send` for a read-only page:
 
 ```ts
 // convex/viewer.ts
-const viewer = machines.viewer({ read: async (ctx) => await isAdmin(ctx) });
-export const { overview, counts, rows, row } = viewer.functions();
+const viewer = machines.defineViewer({ read: async (ctx) => await isAdmin(ctx) });
+export const { getOverview, countRowsByState, listRows, findRow } = viewer.defineFunctions();
 ```
 
-`viewer.functions()` registers the reads as public queries, and `send` and `create` (an operator's, behind a `send` check) with the catalog's `mutation`. An app with its own wrapped `query` or `mutation` passes them, `viewer.functions({ query })`. The handlers are on `viewer` too, with their args in `viewerArgs`, for an app that wraps one.
+`viewer.defineFunctions()` registers the reads as public queries, and `sendEvent` and `createRow` (an operator's, behind a `send` check) with the catalog's `mutation`. An app with its own wrapped `query` or `mutation` passes them, `viewer.defineFunctions({ query })`. The handlers are on `viewer` too, with their args in `viewerArgs`, for an app that wraps one.
 
 ```tsx
 // The admin page. React is a peer dependency, like convex.
@@ -286,13 +286,13 @@ You can move one lifecycle at a time: an order, a build, a booking. Each one doe
 
 **How to move one over**
 
-1. **Write the machine** from what your code does today: its states, events, guards and effects. Draw it with `stateDiagram` and check the picture matches the lifecycle you think you have. It often doesn't, and that's the point.
+1. **Write the machine** from what your code does today: its states, events, guards and effects. Draw it with `drawStateDiagram` and check the picture matches the lifecycle you think you have. It often doesn't, and that's the point.
 2. **Migrate the rows** the usual Convex way. Add `state` as an optional field, have the code that writes the status set `state` too, and backfill every row from its old fields with a migration ([the migrations component](https://www.convex.dev/components/migrations) helps). Then, in one deploy, make the field required and add the machine: `defineMachine` needs the field required. A migration writes `state` directly, which the lint rule flags, so give its `eslint-disable` a reason.
 3. **Switch the code** that touches the table onto the catalog's builders (`convex/functions.ts`), one function at a time, turning each status write into an event. Code still on Convex's own builders isn't guarded, which is what lets you switch gradually. Once nothing uses the old fields, drop them, and refuse the raw builders with a lint rule (the example apps' `no-restricted-imports`), so nothing slips back.
-4. **Wake the timers.** The backfill writes each timed state's deadline itself, when the row should have been due (an order placed at 10:00 that nobody started has `startBy` at 10:02). The timers' loop only hears of a deadline from the library's own steps, so once the machine is live, call `wakeTimers` once: the loop wakes, delivers what's overdue, and sleeps until the next one.
+4. **Wake the timers.** The backfill writes each timed state's deadline itself, when the row should have been due (an order placed at 10:00 that nobody started has `startBy` at 10:02). The timers' loop only hears of a deadline from the library's own steps, so once the machine is live, call `wakeTimerLoop` once: the loop wakes, delivers what's overdue, and sleeps until the next one.
 
 ```bash
-npx convex run machines:wakeTimers
+npx convex run machines:wakeTimerLoop
 ```
 
 History starts from the first step each row takes through the machine.
@@ -317,13 +317,13 @@ Those fields are then the app's, as before: the catalog's builders insert, patch
 - **Effects** return the whole next state, typed as the state the transition enters. They can write your tables (the refund), never a machine's state. A transition into a state with no data of its own can leave `effect` out.
 - **A row is born by an event.** `create(ctx, fields, event)` runs the `start` transition. A transition can also `creates` rows of another machine, as a project's BUILD creates a version.
 - **Links** tell another machine about a step, once it's saved. `rollback` means both steps happen or neither does. `ignore` means a refusal over there doesn't undo this step, and history records why. A bug over there fails this step either way, so it gets retried once it's fixed.
-- **Timers** are events the clock sends, at a deadline that's a field of the state: `{ at: "startBy", after: ms }` has the library set it on entering the state, and `{ at: "countBy" }` has the effect write it. Each needs an index on `["state.kind", "state.<at>"]`. Nothing else is kept: no job per row, and nothing to cancel, as leaving the state takes the deadline with it. A transition with no `to` keeps the deadline. One loop delivers them, on the component's own Batch Worker, by calling the app's `timerWork` and `timerRun` (from the catalog's `functions`). A timer fires at or after its deadline, never before, and once. The loop delivers up to 25 rows a run, the most overdue first, so in a burst of thousands due together the last ones can be seconds late. With nothing due it sleeps until the next deadline (at most 7 days at a time), and with no deadline anywhere nothing is scheduled at all.
-- **A timer whose step throws** is recorded in the component with one line of its error, and the row stays in its state, overdue. The loop tries it again after 1 minute, then 5, 25 and 125, then every 6 hours, and the other rows go on meanwhile. `failingTimers` lists them. Once 50 rows are failing on one timer in one state, the loop stops scanning that timer until `retryTimers`, which, once the bug is fixed, tries them straight away.
+- **Timers** are events the clock sends, at a deadline that's a field of the state: `{ at: "startBy", after: ms }` has the library set it on entering the state, and `{ at: "countBy" }` has the effect write it. Each needs an index on `["state.kind", "state.<at>"]`. Nothing else is kept: no job per row, and nothing to cancel, as leaving the state takes the deadline with it. A transition with no `to` keeps the deadline. One loop delivers them, on the component's own Batch Worker, by calling the app's `findDueTimers` and `deliverDueTimers` (from the catalog's `functions`). A timer fires at or after its deadline, never before, and once. The loop delivers up to 25 rows a run, the most overdue first, so in a burst of thousands due together the last ones can be seconds late. With nothing due it sleeps until the next deadline (at most 7 days at a time), and with no deadline anywhere nothing is scheduled at all.
+- **A timer whose step throws** is recorded in the component with one line of its error, and the row stays in its state, overdue. The loop tries it again after 1 minute, then 5, 25 and 125, then every 6 hours, and the other rows go on meanwhile. `listFailingTimers` lists them. Once 50 rows are failing on one timer in one state, the loop stops scanning that timer until `retryFailingTimers`, which, once the bug is fixed, tries them straight away.
 - **The component**, `stateMachines`, keeps history and the failing timers, and runs the timers' loop on its own Batch Worker, at `stateMachines/batchWorker` in the dashboard. In an app with no timers that Batch Worker stays empty: no rows, nothing scheduled. The loop logs at Batch Worker's default level; `app.use(stateMachines, { env: { TIMERS_LOG_LEVEL: "DEBUG" } })` shows its pings and sleeps.
-- **History** is a fact per step, kept by the component and read with `machine.history(ctx, id, { paginationOpts })`. Each step makes one call to it. Turn it off per machine with `history: false`: then nothing is recorded, the machine never calls the component, and its refusals go to the logs.
+- **History** is a fact per step, kept by the component and read with `machine.listHistory(ctx, id, { paginationOpts })`. Each step makes one call to it. Turn it off per machine with `history: false`: then nothing is recorded, the machine never calls the component, and its refusals go to the logs.
 - **Deleting** a row is a transition into a final state. `purge` is for operators, and `ctx.db.delete` on a machine's table is refused.
 - **Refusals.** `send` and `create` return a refusal rather than throw, and leave the row as it was. `NOT_ALLOWED`: the caller's role check said no. `NOT_ACCEPTED`: the row's state doesn't take that event (COLLECT while the order is still waiting). `GUARD_BLOCKED`: the state takes it, and a guard said no; `reasons` has the guard's sentence.
-- **`deliver`** is the internal mutation that delivers each due timer and runs `ignore` links, so a refusal over there can roll back on its own without undoing this step. The catalog won't load without its `functions` once a machine has a timer or an `ignore` link. `timerWork` and `timerRun` are what the timers' loop calls in the app: the query that finds the rows due, and the mutation that delivers each in a sub-transaction of its own. They live in the app because a component can't read the app's tables.
+- **`deliverEvent`** is the internal mutation that delivers each due timer and runs `ignore` links, so a refusal over there can roll back on its own without undoing this step. The catalog won't load without its `functions` once a machine has a timer or an `ignore` link. `findDueTimers` and `deliverDueTimers` are what the timers' loop calls in the app: the query that finds the rows due, and the mutation that delivers each in a sub-transaction of its own. They live in the app because a component can't read the app's tables.
 - **Field names.** The catalog takes any field named `state` or `<name>State`, holding a union tagged with `kind`, as a machine's. One lifecycle on a table uses `state`; two use names like `paymentState` and `fulfillmentState`, each with its own machine.
 - **The write guard.** The app's mutation builders give a `ctx.db` that can't write a machine's state: a type error, an error at runtime, and a lint rule for casts. `server` events and `purge` need the `internalMutation` builder's ctx. The `internalQuery` builder carries the same brand, for what an operator's page reads live.
 
@@ -343,19 +343,19 @@ await order.create(ctx, fields, event)       // done { id, from: "start", to } o
 await order.send(ctx, id, event)             // done { from, to, created } or rejected { code, reasons }
 await order.inspect(ctx, id, eventsToTry?)   // { kind, events this caller may send, timers: [{ event, dueAt }] }, or null
 await order.purge(ctx, id, { force? })       // internal ctx only: deletes a row in a final state, its deadlines with it
-await order.history(ctx, id, { paginationOpts, order? }) // its history, oldest first, from the component
+await order.listHistory(ctx, id, { paginationOpts, order? }) // its history, oldest first, from the component
 order.events.customer, order.startEvents.customer // validators for an endpoint's args
 order.results.send                           // validators for its `returns`: create, send and inspect
-defineMachines(schema, machines, { component?, functions?: { deliver, timerWork, timerRun }, notMachines?: ["table.field"], mutation?, internalMutation?, internalQuery? })
-machines.functions()                         // { deliver, timerWork, timerRun, failingTimers, retryTimers, wakeTimers, pruneHistory }, registered
-machines.viewer({ read, send? }).functions({ query?, mutation? }) // { overview, counts, rows, row, send, create }, registered
-machines.failingTimers(ctx)                  // internal ctx only, a query's too: timers whose step threw, with the error and the next try
-machines.retryTimers(ctx, { machine?, state?, event? }) // internal ctx only: forgets those failures, so the loop tries them straight away
-machines.wakeTimers(ctx)                     // internal ctx only: after code writes deadlines itself, so the loop sees them
+defineMachines(schema, machines, { component?, functions?: { deliverEvent, findDueTimers, deliverDueTimers }, notMachines?: ["table.field"], mutation?, internalMutation?, internalQuery? })
+machines.defineFunctions()                   // { deliverEvent, findDueTimers, deliverDueTimers, listFailingTimers, retryFailingTimers, wakeTimerLoop, pruneHistory }, registered
+machines.defineViewer({ read, send? }).defineFunctions({ query?, mutation? }) // { getOverview, countRowsByState, listRows, findRow, sendEvent, createRow }, registered
+machines.listFailingTimers(ctx)              // internal ctx only, a query's too: timers whose step threw, with the error and the next try
+machines.retryFailingTimers(ctx, { machine?, state?, event? }) // internal ctx only: forgets those failures, so the loop tries them straight away
+machines.wakeTimerLoop(ctx)                  // internal ctx only: after code writes deadlines itself, so the loop sees them
 machines.pruneHistory(ctx, { before })       // internal ctx only
 timerLimits                                  // { batch: 25, failingCap: 50, maxSleepMs: 7 days }
-missingDescriptions(machines.manifests)      // ["order: state waiting", ...]: what has no description yet
-stateDiagram(manifest, all?), linkedDiagram(manifests), explainTransitions(manifest) // Mermaid, and the transitions in words
+listMissingDescriptions(machines.manifests)  // ["order: state waiting", ...]: what has no description yet
+drawStateDiagram(manifest, all?), drawLinkedDiagram(manifests), explainTransitions(manifest) // Mermaid, and the transitions in words
 // Refusals: NOT_ALLOWED, NOT_ACCEPTED, GUARD_BLOCKED. Thrown: ConvexError({ code, message }). A wiring mistake throws when the app loads.
 ```
 
@@ -390,23 +390,23 @@ A machine is for something that moves through stages over time, where what's all
 So the diagrams show your app's lifecycles, not the whole app.
 
 **And when I change a timer?**
-A deadline is data, so rows already waiting keep the one they have. Change an `after` and they keep the deadline they have until they next enter the state, unless a migration rewrites it (then call `wakeTimers`). Remove a timer and the loop stops looking for it: drop its field from the state, and its index, as an ordinary schema change.
+A deadline is data, so rows already waiting keep the one they have. Change an `after` and they keep the deadline they have until they next enter the state, unless a migration rewrites it (then call `wakeTimerLoop`). Remove a timer and the loop stops looking for it: drop its field from the state, and its index, as an ordinary schema change.
 
 **And when I add a timer to a state that already has rows?**
-Its field is required, and Convex refuses a deploy that adds a required field while rows lack it. So add the field as optional first, backfill a deadline for every row in that state with a migration, then make it required and add the timer in one deploy (run the backfill again just before, for rows that entered the state since). Then call `wakeTimers` once, so the loop sees the deadlines it didn't set.
+Its field is required, and Convex refuses a deploy that adds a required field while rows lack it. So add the field as optional first, backfill a deadline for every row in that state with a migration, then make it required and add the timer in one deploy (run the backfill again just before, for rows that entered the state since). Then call `wakeTimerLoop` once, so the loop sees the deadlines it didn't set.
 
 **What if I write a deadline myself?**
-The loop only hears of a deadline from the library's own steps, and may be asleep until a later one, or fully asleep with none. A migration, an import or a seed that writes deadlines with the raw `db` calls `machines.wakeTimers(ctx)` after, as the tea example's `seed.ts` does.
+The loop only hears of a deadline from the library's own steps, and may be asleep until a later one, or fully asleep with none. A migration, an import or a seed that writes deadlines with the raw `db` calls `machines.wakeTimerLoop(ctx)` after, as the tea example's `seed.ts` does.
 
-**Why does the app export `timerWork` and `timerRun`, when the component runs the loop?**
-They read the app's tables, to find the rows due and step them, and a component can't read an app's tables. So the loop runs in the component, on its own Batch Worker, and calls those two in the app by handle, and the app installs one package and one component. `machines.functions()` registers both, and `functions: internal.machines` hands the catalog their references.
+**Why does the app export `findDueTimers` and `deliverDueTimers`, when the component runs the loop?**
+They read the app's tables, to find the rows due and step them, and a component can't read an app's tables. So the loop runs in the component, on its own Batch Worker, and calls those two in the app by handle, and the app installs one package and one component. `machines.defineFunctions()` registers both, and `functions: internal.machines` hands the catalog their references.
 
 **How do I migrate a machine's rows?**
-With a migration, like any Convex data ([the migrations component](https://www.convex.dev/components/migrations) helps). A migration that sets `state` goes round the machine on purpose: no guards, no effects, no history. Build it with Convex's own `internalMutation`, as the catalog's refuses that write, and give the lint rule's `eslint-disable` a reason. A row that lands in a state with a timer needs its deadline in the same write, and `wakeTimers` after. [Using it in an existing app](#using-it-in-an-existing-app) walks through it.
+With a migration, like any Convex data ([the migrations component](https://www.convex.dev/components/migrations) helps). A migration that sets `state` goes round the machine on purpose: no guards, no effects, no history. Build it with Convex's own `internalMutation`, as the catalog's refuses that write, and give the lint rule's `eslint-disable` a reason. A row that lands in a state with a timer needs its deadline in the same write, and `wakeTimerLoop` after. [Using it in an existing app](#using-it-in-an-existing-app) walks through it.
 
 **What if a row ends up somewhere it shouldn't?**
 - A step threw: nothing commits, so the row is still where it was. Fix the bug and send the event again.
-- A timer's step threw: the row stays in its state, overdue, and the loop tries it again after a backoff. `failingTimers` lists it with its error: an admin page can watch it as a query, and a cron can check it, as Let's Build It's `checkTimers` does. Fix the bug, then `retryTimers` to try it straight away rather than at its next retry.
+- A timer's step threw: the row stays in its state, overdue, and the loop tries it again after a backoff. `listFailingTimers` lists it with its error: an admin page can watch it as a query, and a cron can check it, as Let's Build It's `checkTimers` does. Fix the bug, then `retryFailingTimers` to try it straight away rather than at its next retry.
 - Its stored state doesn't match its member (an import, or a deploy with schema validation off): `send` and `inspect` refuse it with `UNKNOWN_STATE` rather than hand a guard half a state. Fix it with a migration.
 - It needs moving by hand: add an event for it, such as an admin's `RESET`, so the move is on the diagram and in history. A raw write works too, as a migration does, but it skips everything the machine does.
 - It needs to go: `purge(ctx, id, { force: true })` deletes it from any state, its deadlines with it, and records that it was forced.
@@ -434,16 +434,16 @@ Links go 4 deep and 100 per step. Past either, the step fails. To tell more rows
 `@convex-dev/state-machines/test` registers the component with [convex-test](https://docs.convex.dev/testing/convex-test), and has the helpers a machine's tests need:
 
 ```ts
-import { advance, leap, register, workerJobs } from "@convex-dev/state-machines/test";
+import { advanceTime, leapTime, listWorkerJobs, register } from "@convex-dev/state-machines/test";
 
 const t = convexTest(schema, modules);
 register(t); // the component, as convex.config.ts installs it, with the Batch Worker the timers run on
-await advance(t, START_WITHIN_MS); // with vi.useFakeTimers(): runs the loop and every timer due on the way
-await leap(t, COLLECT_WITHIN_MS); // a long wait in one jump, in which the loop wakes once
-expect(await workerJobs(t)).toEqual([]); // with no deadline pending, nothing is scheduled
+await advanceTime(t, START_WITHIN_MS); // with vi.useFakeTimers(): runs the loop and every timer due on the way
+await leapTime(t, COLLECT_WITHIN_MS); // a long wait in one jump, in which the loop wakes once
+expect(await listWorkerJobs(t)).toEqual([]); // with no deadline pending, nothing is scheduled
 ```
 
-`asInternal(machines, ctx)` gives a test the internal ctx, for `server` events and purge, and `oneRun(t)` runs the loop once at the current instant. [examples/tea](examples/tea/convex/tea.test.ts) tests each timer at its deadline and not before.
+`getInternalCtx(machines, ctx)` gives a test the internal ctx, for `server` events and purge, and `runLoopOnce(t)` runs the loop once at the current instant. [examples/tea](examples/tea/convex/tea.test.ts) tests each timer at its deadline and not before.
 
 ## Lint rules
 

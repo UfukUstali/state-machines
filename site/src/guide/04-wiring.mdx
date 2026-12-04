@@ -13,12 +13,12 @@ export const machines: Machines<typeof schema> = defineMachines(schema, [order],
 });
 
 export const {
-  // The library calls these: timerWork finds the orders whose deadline has
-  // passed, and timerRun delivers each its event, through deliver.
-  deliver, timerWork, timerRun,
+  // The library calls these three: its loop finds the orders whose deadline
+  // has passed, and delivers each its event.
+  deliverEvent, findDueTimers, deliverDueTimers,
   // For an operator.
-  failingTimers, retryTimers, wakeTimers, pruneHistory,
-} = machines.functions();
+  listFailingTimers, retryFailingTimers, wakeTimerLoop, pruneHistory,
+} = machines.defineFunctions();
 ```
 
 These exports are optional but it's recommended:

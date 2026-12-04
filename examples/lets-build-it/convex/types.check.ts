@@ -3,7 +3,7 @@ import { v, type Infer, type ObjectType } from "convex/values";
 import type { DataModel, Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx as RawMutationCtx } from "./_generated/server";
 import type { MutationCtx } from "./functions";
-import { defineMachine, defineMachines, deliveryArgs, type InternalCtx } from "@convex-dev/state-machines";
+import { defineMachine, defineMachines, deliverEventArgs, type InternalCtx } from "@convex-dev/state-machines";
 import { internal } from "./_generated/api";
 import { machines } from "./machines";
 // @ts-expect-error the library exports what an app uses, not its type machinery
@@ -87,36 +87,36 @@ export async function senders() {
   // @ts-expect-error nor prune history
   await machines.pruneHistory(ctx, { before: 0 });
   // @ts-expect-error nor deliver a timer's or a link's event
-  await machines.deliver(ctx, { machine: "version", id: versionId, event: "TIMED_OUT" });
+  await machines.deliverEvent(ctx, { machine: "version", id: versionId, event: "TIMED_OUT" });
   // @ts-expect-error the catalog keeps the brand inside its internalMutation: nothing hands out what adds it
   void machines.internal;
 }
 
 // The delivery mutation is internal: a public one would let a client deliver timers' and links' events.
-declare const publicDelivery: FunctionReference<"mutation", "public", ObjectType<typeof deliveryArgs>, { status: "done"; reasons: string[]; budget: number }>;
+declare const publicDelivery: FunctionReference<"mutation", "public", ObjectType<typeof deliverEventArgs>, { status: "done"; reasons: string[]; budget: number }>;
 // @ts-expect-error a public mutation can't be the delivery
-defineMachines(schema, [], { functions: { ...internal.machines, deliver: publicDelivery } });
+defineMachines(schema, [], { functions: { ...internal.machines, deliverEvent: publicDelivery } });
 // `functions` needs all three: at runtime `internal.machines` is a proxy, so a missing export only shows here.
-const { timerRun: _, ...withoutTimerRun } = internal.machines;
-// @ts-expect-error convex/machines.ts didn't export timerRun
+const { deliverDueTimers: _, ...withoutTimerRun } = internal.machines;
+// @ts-expect-error convex/machines.ts didn't export deliverDueTimers
 defineMachines(schema, [], { functions: withoutTimerRun });
 // Functions in another file, or under other names, are passed one by one.
-defineMachines(schema, [], { functions: { deliver: internal.machines.deliver, timerWork: internal.machines.timerWork, timerRun: internal.machines.timerRun } });
+defineMachines(schema, [], { functions: { deliverEvent: internal.machines.deliverEvent, findDueTimers: internal.machines.findDueTimers, deliverDueTimers: internal.machines.deliverDueTimers } });
 
-// The internal query's ctx reads: it can watch failingTimers, but a step needs a mutation's ctx.
-export const watchesTimers = machines.internalQuery({ args: {}, handler: async (ctx) => await machines.failingTimers(ctx) });
+// The internal query's ctx reads: it can watch listFailingTimers, but a step needs a mutation's ctx.
+export const watchesTimers = machines.internalQuery({ args: {}, handler: async (ctx) => await machines.listFailingTimers(ctx) });
 // Waking the timers' loop, after writing deadlines without the machines, and retrying failing timers are internal code's too.
-export const wakesTimers = machines.internalMutation({ args: {}, handler: async (ctx) => await machines.wakeTimers(ctx) });
-export const retriesTimers = machines.internalMutation({ args: {}, handler: async (ctx) => await machines.retryTimers(ctx, { machine: "version" }) });
+export const wakesTimers = machines.internalMutation({ args: {}, handler: async (ctx) => await machines.wakeTimerLoop(ctx) });
+export const retriesTimers = machines.internalMutation({ args: {}, handler: async (ctx) => await machines.retryFailingTimers(ctx, { machine: "version" }) });
 export const cannotRunTimers = machines.mutation({
   args: {},
   handler: async (ctx) => {
     // @ts-expect-error a public mutation's ctx can't wake the timers' loop
-    await machines.wakeTimers(ctx);
+    await machines.wakeTimerLoop(ctx);
     // @ts-expect-error nor list the failing timers
-    await machines.failingTimers(ctx);
+    await machines.listFailingTimers(ctx);
     // @ts-expect-error nor retry them
-    await machines.retryTimers(ctx, { machine: "version" });
+    await machines.retryFailingTimers(ctx, { machine: "version" });
   },
 });
 export const cannotStep = machines.internalQuery({

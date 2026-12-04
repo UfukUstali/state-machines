@@ -71,7 +71,7 @@ syntaxTester.run("no-direct-state-writes", rule, {
       errors: [
         {
           message:
-            "This patch writes `state`, which belongs to a machine on projects. Only its machine changes it: send it an event, `<machine>.send(ctx, id, event)`. If no event does what you need, add a transition to the machine. A migration that writes a deadline itself calls `machines.wakeTimers(ctx)` after, or the timers' loop may sleep past it.",
+            "This patch writes `state`, which belongs to a machine on projects. Only its machine changes it: send it an event, `<machine>.send(ctx, id, event)`. If no event does what you need, add a transition to the machine. A migration that writes a deadline itself calls `machines.wakeTimerLoop(ctx)` after, or the timers' loop may sleep past it.",
         },
       ],
     },

@@ -20,7 +20,7 @@ Shared files:
 
 - `convex/schema.ts`: every scenario's tables. A timer is due at a deadline field in its state, with an index on the state's kind and that field for the timers' loop (`by_state_holdUntil`, `by_onboardingState_expiresAt`).
 - `convex/convex.config.ts`: installs the package's `stateMachines` component, which keeps every machine's history and failing timers, and runs the timers' loop on its own Batch Worker.
-- `convex/machines.ts`: the catalog, and in one line from `machines.functions()`, the internal `deliver` mutation, the timers' loop (`timerWork`, `timerRun`), and the operator's `failingTimers`, `retryTimers`, `wakeTimers` and `pruneHistory`.
+- `convex/machines.ts`: the catalog, and in one line from `machines.defineFunctions()`, the internal `deliverEvent` mutation, the timers' loop (`findDueTimers`, `deliverDueTimers`), and the operator's `listFailingTimers`, `retryFailingTimers`, `wakeTimerLoop` and `pruneHistory`.
 - `convex/functions.ts`: the guarded `mutation` and `internalMutation` builders, which refuse a direct write to a machine's state, and the branded `internalQuery`.
 - `convex/scenarios.check.ts`: compile-time probes. `convex/writes.fixture.ts`: the same mistakes at runtime, with casts.
 - `convex/library-rules.test.ts`: the library's timer and definition rules, on a schema of their own.
@@ -39,7 +39,7 @@ It shows:
 - A server event: PAY, from the payment webhook's internal mutation.
 - A link from one booking to another with `onRefused: "ignore"`, so a refused offer doesn't undo the cancel.
 
-The library has no compare-and-send, so the app checks for a stale screen itself: `send` takes an optional `expectedState` and returns `stale` if the row has moved on. A refused offer is recorded in history but nothing retries it. A bug in the receiving booking's step fails the sender's: the cancel throws, or the hold's timer step fails, and is retried after a backoff, or by an operator's `retryTimers`, until it gets through. NO_SHOW's guard reads the clock, which a query's `inspect` doesn't re-run for.
+The library has no compare-and-send, so the app checks for a stale screen itself: `send` takes an optional `expectedState` and returns `stale` if the row has moved on. A refused offer is recorded in history but nothing retries it. A bug in the receiving booking's step fails the sender's: the cancel throws, or the hold's timer step fails, and is retried after a backoff, or by an operator's `retryFailingTimers`, until it gets through. NO_SHOW's guard reads the clock, which a query's `inspect` doesn't re-run for.
 
 Files, in `convex/booking/`:
 
@@ -83,7 +83,7 @@ It shows:
 - `history: false` on the post, so it records nothing, not even its purge.
 - An internal `purge`.
 - `pruneHistory`.
-- Failing timers that `failingTimers` lists and `retryTimers` tries again.
+- Failing timers that `listFailingTimers` lists and `retryFailingTimers` tries again.
 
 A timer's link must use ignore, and a forced purge doesn't cascade to children, so a scheduled revision checks its post with a `postOpen` guard and discards itself if the post is gone. The post finds the publishing revision from `from.id`, a plain string it has to normalize. Revision content is app data: only the edit endpoint stops changes after publishing, not the machine.
 

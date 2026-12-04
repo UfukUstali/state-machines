@@ -7,7 +7,7 @@
 //   npx tsx scripts/diagrams.ts --check   fail if it's out of date, the links don't line up, or anything has no description
 import { readFileSync, writeFileSync } from "node:fs";
 import type { Manifest } from "@convex-dev/state-machines";
-import { explainTransitions, linkedDiagram, missingDescriptions, stateDiagram } from "@convex-dev/state-machines";
+import { drawLinkedDiagram, drawStateDiagram, explainTransitions, listMissingDescriptions } from "@convex-dev/state-machines";
 import { machines } from "../convex/machines";
 const all = machines.manifests;
 const manifest = (name: string) => all.find((item) => item.name === name)!;
@@ -35,13 +35,13 @@ const markdown = [
   "",
   "Each diagram shows start transitions, shared-row births, roles, deadlines and declared links. Ignore isolates receiver refusals, including refused rollback links below them; any other exception fails the sender step. Rollback keeps the sender and receiver atomic. The rules show declarations, not whether a dynamic target list is empty at runtime.",
   "",
-  "A sends arrow can reach zero to many rows. Links are limited to four deep and 100 per step. A timer is due at a time field of its state: `after` sets that field on entering the state, and again when it fires and the row stays; a plain `at` field is the effect's to write. A timer's event always has an unguarded way out, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `failingTimers` lists it, and `retryTimers` tries it now. Final states take no events and may be purged.",
+  "A sends arrow can reach zero to many rows. Links are limited to four deep and 100 per step. A timer is due at a time field of its state: `after` sets that field on entering the state, and again when it fires and the row stays; a plain `at` field is the effect's to write. A timer's event always has an unguarded way out, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `listFailingTimers` lists it, and `retryFailingTimers` tries it now. Final states take no events and may be purged.",
   "",
   ...scenarios.flatMap(({ title, machines }) => [
     `## ${title}`,
     "",
     ...(linked(machines)
-      ? ["The machines, and the declared links between them (dotted).", "", fence(linkedDiagram(machines)), ""]
+      ? ["The machines, and the declared links between them (dotted).", "", fence(drawLinkedDiagram(machines)), ""]
       : []),
     ...machines.flatMap((machine) => [
       `### \`${machine.name}\`, on \`${machine.table}.${machine.field}\``,
@@ -50,7 +50,7 @@ const markdown = [
       ...(machine.description ? [machine.description, ""] : []),
       "Under each state are its own data fields. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.",
       "",
-      fence(stateDiagram(machine, all)),
+      fence(drawStateDiagram(machine, all)),
       "",
       explainTransitions(machine),
       "",
@@ -61,7 +61,7 @@ const markdown = [
 const path = new URL("../docs/diagrams.md", import.meta.url);
 if (process.argv.includes("--check")) {
   // A rule with no description draws, but can't say what it means: the check wants every one.
-  const missing = missingDescriptions(all);
+  const missing = listMissingDescriptions(all);
   if (missing.length) {
     console.error(`These have no description yet:\n- ${missing.join("\n- ")}`);
     process.exit(1);

@@ -1,7 +1,7 @@
 import { makeFunctionReference } from "convex/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { machines } from "../machines";
-import { advance, codeOf, initConvexTest, asInternal, timersOf } from "../test.setup";
+import { advanceTime, codeOf, initConvexTest, getInternalCtx, timersOf } from "../test.setup";
 import { LINK_MS } from "./kyc";
 import { access, onboarding } from "./parallel";
 
@@ -26,7 +26,7 @@ async function setup() {
   const row = async () => (await t.run((ctx) => ctx.db.get("members", id)))!;
   const user = (event: UserEvent) => t.withIdentity(USER).run((ctx) => onboarding.send(ctx, id, event));
   // The provider's results are server events, as in kyc.ts.
-  const provider = (event: ProviderEvent) => t.run(async (ctx) => onboarding.send(await asInternal(machines, ctx), id, event));
+  const provider = (event: ProviderEvent) => t.run(async (ctx) => onboarding.send(await getInternalCtx(machines, ctx), id, event));
   const admin = t.withIdentity(ADMIN);
   const suspend = () => admin.run((ctx) => access.send(ctx, id, { type: "SUSPEND", reason: "Chargeback" }));
   const lift = () => admin.run((ctx) => access.send(ctx, id, { type: "LIFT" }));
@@ -36,12 +36,12 @@ async function setup() {
 describe("suspension as a second machine on the row", () => {
   test("resending moves the deadline and the old expiry never wins", async () => {
     const m = await setup();
-    await advance(m.t, 10 * 60_000);
+    await advanceTime(m.t, 10 * 60_000);
     expect((await m.user({ type: "RESEND" })).status).toBe("done");
     expect(await timersOf(m.t, "onboarding", m.id)).toEqual([{ event: "LINK_EXPIRED", dueAt: Date.now() + LINK_MS }]);
-    await advance(m.t, 10 * 60_000);
+    await advanceTime(m.t, 10 * 60_000);
     expect((await m.row()).onboardingState.kind).toBe("email_unverified");
-    await advance(m.t, 5 * 60_000);
+    await advanceTime(m.t, 5 * 60_000);
     expect((await m.row()).onboardingState).toEqual({ kind: "link_expired", resends: 1 });
   });
 
@@ -95,7 +95,7 @@ describe("suspension as a second machine on the row", () => {
     expect(await m.user({ type: "VERIFY_EMAIL", token: token.token })).toMatchObject({ status: "rejected", reasons: ["The account is suspended."] });
     // The link's timer runs on while suspended: a different answer from
     // kyc.ts, where suspending stops it and lifting starts a fresh one.
-    await advance(m.t, LINK_MS);
+    await advanceTime(m.t, LINK_MS);
     expect((await m.row()).onboardingState.kind).toBe("link_expired");
   });
 });

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { advance, created, errorOf, historyOf, initConvexTest, internalRun, timersOf } from "../test.setup";
+import { advanceTime, created, errorOf, listHistoryOf, initConvexTest, internalRun, timersOf } from "../test.setup";
 import { BACKOFF_MS, HEARTBEAT_TIMEOUT_MS, job } from "./job";
 
 // Scenario 5: an AI generation job queue. Workers are internal (Convex
@@ -39,7 +39,7 @@ describe("one job", () => {
     // 100 seconds, over three timeouts' worth, and still running: each
     // heartbeat stays put and moves the deadline, and the timer with it.
     for (let beat = 0; beat < 5; beat++) {
-      await advance(t.t, 20_000);
+      await advanceTime(t.t, 20_000);
       expect(await t.heartbeat(id, 1)).toMatchObject({ status: "done", from: "running", to: "running" });
     }
     expect(await t.state(id)).toMatchObject({
@@ -78,9 +78,9 @@ describe("one job", () => {
         retryAt: failedAt + backoff,
       });
       expect(await t.timers(id)).toMatchObject([{ event: "RETRY_DUE", dueAt: failedAt + backoff }]);
-      await advance(t.t, backoff - 200);
+      await advanceTime(t.t, backoff - 200);
       expect((await t.state(id)).kind).toBe("retrying");
-      await advance(t.t, 400);
+      await advanceTime(t.t, 400);
       expect(await t.state(id)).toEqual({ kind: "queued", attempt: attempt + 1 });
     }
     expect(await t.claim()).toMatchObject({ attempt: 4 });
@@ -97,14 +97,14 @@ describe("one job", () => {
     const t = setup();
     const id = await t.enqueue(t.ana);
     await t.claim("w1");
-    await advance(t.t, HEARTBEAT_TIMEOUT_MS + 500);
+    await advanceTime(t.t, HEARTBEAT_TIMEOUT_MS + 500);
     // The timeout chose to retry, in its own step: no `stalled` state, no follow-up.
     expect(await t.state(id)).toMatchObject({
       kind: "retrying",
       attempt: 2,
       lastError: "The worker stopped sending heartbeats.",
     });
-    await advance(t.t, BACKOFF_MS[0] + 500);
+    await advanceTime(t.t, BACKOFF_MS[0] + 500);
     expect(await t.claim("w2")).toMatchObject({ jobId: id, attempt: 2 });
 
     // w1 wakes up. Its run is over, so it can't touch run 2.
@@ -123,8 +123,8 @@ describe("one job", () => {
     const id = await t.enqueue(t.ana);
     for (let attempt = 1; attempt <= 4; attempt++) {
       expect(await t.claim()).toMatchObject({ attempt });
-      await advance(t.t, HEARTBEAT_TIMEOUT_MS + 500);
-      if (attempt < 4) await advance(t.t, BACKOFF_MS[attempt - 1] + 500);
+      await advanceTime(t.t, HEARTBEAT_TIMEOUT_MS + 500);
+      if (attempt < 4) await advanceTime(t.t, BACKOFF_MS[attempt - 1] + 500);
     }
     expect(await t.state(id)).toEqual({
       kind: "failed",
@@ -155,7 +155,7 @@ describe("one job", () => {
     });
     // Leaving `running` dropped the heartbeat timeout.
     expect(await t.timers(id)).toEqual([]);
-    await advance(t.t, HEARTBEAT_TIMEOUT_MS * 2);
+    await advanceTime(t.t, HEARTBEAT_TIMEOUT_MS * 2);
     expect((await t.state(id)).kind).toBe("cancelled");
   });
 
@@ -175,10 +175,10 @@ describe("one job", () => {
     const id = await t.enqueue(t.ana);
     await t.claim();
     await t.heartbeat(id, 1);
-    expect(await historyOf(t.t, "job", id)).toEqual([]);
+    expect(await listHistoryOf(t.t, "job", id)).toEqual([]);
     await internalRun(t.t, (ctx) => job.purge(ctx, id, { force: true }));
     expect(await t.t.run((ctx) => ctx.db.get("jobs", id))).toBeNull();
-    expect(await historyOf(t.t, "job", id)).toEqual([]);
+    expect(await listHistoryOf(t.t, "job", id)).toEqual([]);
   });
 });
 
@@ -215,15 +215,15 @@ describe("many jobs", () => {
     const id = await t.enqueue(t.ana);
     await t.claim();
     await t.report(id, { type: "FAILED", attempt: 1, error: "boom" });
-    await advance(t.t, BACKOFF_MS[0] + 500);
+    await advanceTime(t.t, BACKOFF_MS[0] + 500);
     await t.claim();
     const now = Date.now();
     await internalRun(t.t, (ctx) => job.send(ctx, id, { type: "FAILED", attempt: 2, error: "boom" }));
     expect(await t.state(id)).toMatchObject({ kind: "retrying", retryAt: now + BACKOFF_MS[1] });
     expect(await t.timers(id)).toMatchObject([{ event: "RETRY_DUE", dueAt: now + BACKOFF_MS[1] }]);
-    await advance(t.t, BACKOFF_MS[0] + 500);
+    await advanceTime(t.t, BACKOFF_MS[0] + 500);
     expect((await t.state(id)).kind).toBe("retrying");
-    await advance(t.t, BACKOFF_MS[1] - BACKOFF_MS[0]);
+    await advanceTime(t.t, BACKOFF_MS[1] - BACKOFF_MS[0]);
     expect((await t.state(id)).kind).toBe("queued");
   });
 });

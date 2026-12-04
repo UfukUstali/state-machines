@@ -56,10 +56,10 @@ const ref = (name: string) => makeFunctionReference(`timerProbe.fixture:${name}`
 // Its delivery under another name, as an app with its functions elsewhere passes them.
 export const probeCatalog = defineMachines(probeSchema, [counter], {
   component: components.stateMachines,
-  functions: { deliver: ref("fire"), timerWork: ref("timerWork"), timerRun: ref("timerRun") },
+  functions: { deliverEvent: ref("fire"), findDueTimers: ref("findDueTimers"), deliverDueTimers: ref("deliverDueTimers") },
 });
 const internal = probeCatalog.internalMutation;
-export const { deliver: fire, timerWork, timerRun, failingTimers, retryTimers } = probeCatalog.functions();
+export const { deliverEvent: fire, findDueTimers, deliverDueTimers, listFailingTimers, retryFailingTimers } = probeCatalog.defineFunctions();
 export const create = internal({ args: {}, handler: async (ctx) => await counter.create(ctx, {}, { type: "CREATE" }) });
 const send = (type: "KEEP" | "STICK" | "FINISH") =>
   internal({ args: { id: v.id("counters") }, handler: async (ctx, { id }) => await counter.send(ctx, id, { type }) });

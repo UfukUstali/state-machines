@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import { approval } from "./approval/approval";
 import { DAY, TRIAL_MS } from "./subscription/subscription";
-import { advance, created, errorOf, initConvexTest } from "./test.setup";
+import { advanceTime, created, errorOf, initConvexTest } from "./test.setup";
 
 // The runtime half of the write guard, on every scenario's tables. The types
 // refuse these writes (each scenario's types.check.ts); writes.fixture.ts
@@ -68,7 +68,7 @@ test("plan outside the union can skip proration through the guarded db", async (
   const t = initConvexTest();
   const ana = t.withIdentity({ subject: "ana" });
   const id = await created(ana.mutation(api.subscription.subscriptions.subscribe, { plan: "basic" }));
-  await advance(t, TRIAL_MS + 1_000, DAY);
+  await advanceTime(t, TRIAL_MS + 1_000, DAY);
   await t.mutation(write, { op: "patch", table: "subscriptions", id, value: { plan: "pro" } });
   expect(await t.run((ctx) => ctx.db.get("subscriptions", id))).toMatchObject({ plan: "pro", state: { kind: "active" } });
   expect(await t.run((ctx) => ctx.db.query("billingAdjustments").collect())).toEqual([]);

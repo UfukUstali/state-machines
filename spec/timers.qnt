@@ -11,7 +11,7 @@
 // The loop sleeps until it is needed: with nothing due it sleeps until the earliest of the next
 // deadline and the next retry, at most MAX_SLEEP ticks, and with neither it goes fully idle (no run
 // scheduled) until a ping. Every library step that sets a deadline pings; a raw write (a migration)
-// does not, and `wakeTimers` is a bare ping a migration can call.
+// does not, and `wakeTimerLoop` is a bare ping a migration can call.
 //
 // Time is in abstract ticks. RUN_THRESHOLD = 1 tick stands for Batch Worker's 1 s
 // RUNNING_THRESHOLD_MS. The scheduler is urgent: the clock can't pass a scheduled loop run without
@@ -39,7 +39,7 @@ module timers {
     inState: bool,   // in the timed state, with a deadline
     due: int,        // the deadline
     ver: int,        // ghost: bumped on every deadline write, to tell writes apart
-    via: str,        // ghost: "lib" (user step or a delivery's re-arm), "mig" (raw), "migWake" (raw + wakeTimers)
+    via: str,        // ghost: "lib" (user step or a delivery's re-arm), "mig" (raw), "migWake" (raw + wakeTimerLoop)
     attempted: bool, // ghost: this deadline has had a delivery attempt (ok or failed)
   }
   type Failure = { has: bool, dueAt: int, retryAt: int, attempts: int }
@@ -66,7 +66,7 @@ module timers {
   var events: Set[str]                // scenarios seen so far, for witnesses (only with TRACE)
   var lastAction: (str, str)          // (what happened, which row)
 
-  // ---- the work query (timerWork), on some view of the rows
+  // ---- the work query (findDueTimers), on some view of the rows
   pure def workOf(view: str -> Row, fails: str -> Failure, t: int): Set[str] =
     ROWS.filter(r => view.get(r).inState and view.get(r).due <= t and
       not(fails.get(r).has and fails.get(r).dueAt == view.get(r).due and fails.get(r).retryAt > t))
@@ -160,7 +160,7 @@ module timers {
     events' = events,
     lastAction' = if (TRACE) ("migrate", r) else ("", ""),
   }
-  // A migration whose mutation calls `wakeTimers` at its end: the raw write and the ping in one step.
+  // A migration whose mutation calls `wakeTimerLoop` at its end: the raw write and the ping in one step.
   action migrateWake(r: str, due: int): bool = {
     val newRows = rows.set(r, { inState: true, due: due, ver: rows.get(r).ver + 1, via: "migWake", attempted: false })
     all {
@@ -170,16 +170,16 @@ module timers {
       covered' = coverAll(newRows, covered.set(r, -1), now),
       buggy' = buggy, failures' = failures, now' = now, unchangedGhosts,
       events' = events,
-      lastAction' = if (TRACE) ("migrate + wakeTimers", r) else ("", ""),
+      lastAction' = if (TRACE) ("migrate + wakeTimerLoop", r) else ("", ""),
     }
   }
-  // `wakeTimers` on its own: a bare ping (registers the worker if it never was).
-  action wakeTimers = all {
+  // `wakeTimerLoop` on its own: a bare ping (registers the worker if it never was).
+  action wakeTimerLoop = all {
     writeRows(rows, pingSchedules),
     ping,
     covered' = coverAll(rows, covered, now),
     buggy' = buggy, failures' = failures, now' = now, unchangedGhosts,
-    noEvent("wakeTimers"),
+    noEvent("wakeTimerLoop"),
   }
   action setBuggy(r: str, b: bool): bool = all {
     buggy.get(r) != b,
@@ -302,7 +302,7 @@ module timers {
       leave(r),
       all { now + mrel >= 0, migrate(r, now + mrel) },
       all { now + mrel >= 0, migrateWake(r, now + mrel) },
-      wakeTimers,
+      wakeTimerLoop,
       setBuggy(r, true),
       setBuggy(r, false),
       loopRun,
@@ -357,10 +357,10 @@ module timers {
   // A library write's ping wakes a loop that was sleeping until later than the new deadline (TRACE only).
   val w_noPingCutsSleep = not(events.contains("pingCutSleep"))
   // A raw-written deadline is past due and not attempted, the worker is fully idle, and nothing has
-  // pinged since the write: why `wakeTimers` exists.
+  // pinged since the write: why `wakeTimerLoop` exists.
   val w_noUnpingedPastRaw = not(registered and nextRun < 0 and ROWS.exists(r =>
     pending(r) and covered.get(r) < 0 and rows.get(r).due < now))
-  // A migration made in one step with `wakeTimers` is delivered (TRACE only).
+  // A migration made in one step with `wakeTimerLoop` is delivered (TRACE only).
   val w_noMigWakeDelivered = not(events.contains("migWakeDelivered"))
   // A sleep is cut short by the cap: every wake time was further than MAX_SLEEP (TRACE only).
   val w_noCappedSleep = not(events.contains("sleepCapped"))

@@ -41,5 +41,5 @@ export async function senders() {
   // The raw builder's can, for a migration or a seed, which then wakes the timers' loop.
   await rawCtx.db.patch("orders", orderId, { state: { kind: "cold" } });
   // @ts-expect-error waking the loop is internal code's
-  await machines.wakeTimers(ctx);
+  await machines.wakeTimerLoop(ctx);
 }

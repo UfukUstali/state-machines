@@ -15,15 +15,15 @@ import schema from "./schema";
 // from here, and it throws at load if a state field has no machine or two, if
 // a link or a create doesn't line up, or if a timed state has no index on its
 // deadline. Timers are deadlines in the states, delivered by the component's
-// loop: timerWork finds the rows due, timerRun delivers each.
+// loop: findDueTimers finds the rows due, deliverDueTimers delivers each.
 export const machines: Machines<typeof schema> = defineMachines(schema, [booking, match, player, post, revision, kyc, onboarding, access, delivery], {
   component: components.stateMachines,
   functions: internal.machines,
 });
 
-// The loop's deliveries and isolated ignore links share deliver, a branded
+// The loop's deliveries and isolated ignore links share deliverEvent, a branded
 // internal mutation. A timer step that throws is recorded and retried after a
-// backoff, without stopping other rows: failingTimers lists it, and
-// retryTimers tries it now. Code that writes deadlines without the library,
-// such as a seed, calls wakeTimers, as the loop may be asleep past them.
-export const { deliver, timerWork, timerRun, failingTimers, retryTimers, wakeTimers, pruneHistory } = machines.functions();
+// backoff, without stopping other rows: listFailingTimers lists it, and
+// retryFailingTimers tries it now. Code that writes deadlines without the library,
+// such as a seed, calls wakeTimerLoop, as the loop may be asleep past them.
+export const { deliverEvent, findDueTimers, deliverDueTimers, listFailingTimers, retryFailingTimers, wakeTimerLoop, pruneHistory } = machines.defineFunctions();

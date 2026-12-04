@@ -2,7 +2,7 @@
 
 `timers.qnt` models the deadline-timer protocol (a deadline field on a row, one Batch Worker loop that
 delivers due rows and otherwise sleeps until it is needed) as `src/client/machine.ts` has it ("Deadline
-timers", `wake`, `fire`, `timerWork`, `timerRun`, `wakeTimers`), on Batch Worker 0.3.7's `loop.ts` and
+timers", `wake`, `fire`, `findDueTimers`, `deliverDueTimers`, `wakeTimerLoop`), on Batch Worker 0.3.7's `loop.ts` and
 `kick.ts`. It checks the design, not the TypeScript.
 
 ## What's in it
@@ -24,9 +24,9 @@ Each step is one atomic transaction (Convex mutations are serializable):
 - `enter` / `move`: a library write of a deadline, any distance ahead, with a ping.
 - `leave`: no ping.
 - `migrate`: a raw write of a deadline, past or future, no ping.
-- `migrate + wakeTimers`: the raw write and a ping in one step (the migration's mutation calls
-  `wakeTimers` at its end).
-- `wakeTimers`: a bare ping on its own, at any later time (registers the worker if it never was).
+- `migrate + wakeTimerLoop`: the raw write and a ping in one step (the migration's mutation calls
+  `wakeTimerLoop` at its end).
+- `wakeTimerLoop`: a bare ping on its own, at any later time (registers the worker if it never was).
 - `break` / `fix`, `tick`.
 - `loopRun`: the work query on the snapshot; deliver each item against the real rows, skipping moved or
   left rows, recording a failure for a buggy row, otherwise the row leaves or sets a later deadline
@@ -39,7 +39,7 @@ run now.
 
 A row's deadline is **covered** from the first ping or loop run at or after its write. A library write is
 covered at once (its own ping), and so is a deadline the loop's delivery sets. A raw write is covered by a
-same-step `wakeTimers`, a later `wakeTimers`, any later library write's ping, or the next loop run. Until
+same-step `wakeTimerLoop`, a later `wakeTimerLoop`, any later library write's ping, or the next loop run. Until
 then nothing promises to deliver it: with the worker fully idle, an unpinged raw write waits for the next
 ping, however long that is.
 
@@ -78,8 +78,8 @@ covered by 4, 6 and 8 holding where `MAX_SLEEP` is below the longest offsets.
 
 Witnesses: `w_noIdleAfterDelivery` (fully idle after a delivery), `w_noPingCutsSleep` (a library write's
 ping wakes a loop sleeping until later than the new deadline), `w_noUnpingedPastRaw` (a raw deadline past
-due, not attempted, worker fully idle, nothing pinged since: why `wakeTimers` exists),
-`w_noMigWakeDelivered` (a `migrate + wakeTimers` deadline delivered), `w_noCappedSleep` (a sleep cut short
+due, not attempted, worker fully idle, nothing pinged since: why `wakeTimerLoop` exists),
+`w_noMigWakeDelivered` (a `migrate + wakeTimerLoop` deadline delivered), `w_noCappedSleep` (a sleep cut short
 by `MAX_SLEEP`), `w_noFailureWhileOtherPending` (7 is not vacuous). The `events`-based ones need `TRACE`.
 
 ## How to run
@@ -129,7 +129,7 @@ All witnesses are violated (reachable) in simulation in all four main modules.
 `stale`'s shortest failures: a ping registers the worker (or wakes it) and schedules a run; the run's
 stale snapshot is from before that ping's write, shows nothing, the confirming read finds nothing due
 yet, and the loop goes fully idle with the deadline in the table. Nothing bounds the lateness but the next
-ping: the deadline waits for some later library write, `wakeTimers` or migration that pings. If the stale
+ping: the deadline waits for some later library write, `wakeTimerLoop` or migration that pings. If the stale
 snapshot still holds some other deadline or a retry, the loop sleeps for that instead and the next run
 (whose snapshot is at or after this run's commit) sees the missed row, so the lateness is then at most
 until that wake, itself at most `MAX_SLEEP`. While any row is failing the loop is never fully idle, so the
@@ -146,7 +146,7 @@ whose ping no-ops (the loop is `running`) is missing from its snapshot.
 
 - The monitor, scheduler lag, a loop run that throws, `stop`/`start`/`kick`: the scheduler is urgent and
   delivery never throws out of the batch.
-- Batch size (25), the 50-failure cap per timer, `retryTimers`, scan order and starvation, links and history.
+- Batch size (25), the 50-failure cap per timer, `retryFailingTimers`, scan order and starvation, links and history.
 - OCC retries: each mutation is one atomic step in some serial order, which is what a retry produces; the
   mechanism (which transaction retries, how many times) isn't modelled.
 - Cooldown: with `cooldownMs: 0` the cooldown branch in `loop.ts` is never taken, so it's left out.

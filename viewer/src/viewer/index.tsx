@@ -1,9 +1,9 @@
 // The viewer: one component, given a Convex client and the app's functions
-// that wrap `machines.viewer(...)`. It knows nothing about any one app:
+// that wrap `machines.defineViewer(...)`. It knows nothing about any one app:
 // every name, relation, count, row and next move on the page comes from
 // those functions, so it shows what the backend runs.
 //
-//   <MachinesViewer client={client} functions={{ overview, counts, rows, row, send, create }} config={config} />
+//   <MachinesViewer client={client} functions={{ getOverview, countRowsByState, listRows, findRow, sendEvent, createRow }} config={config} />
 //
 // `config` is optional (see ViewerConfig in types.ts): what a table is called, how a row is named,
 // which tables are system ones, and a machine's happy path when the guess from its state names is
@@ -100,19 +100,19 @@ export function MachinesViewer({ client, functions: given, config }: ViewerProps
 
 /**
  * The functions, as the same objects from render to render. An app's generated `api` is a proxy that
- * makes a new reference on every property access (`api.viewer.rows !== api.viewer.rows`), and the
+ * makes a new reference on every property access (`api.viewer.listRows !== api.viewer.listRows`), and the
  * pages key `useQueries` and memos on them, so without this they'd subscribe again on every render,
  * forever. Pinned by name: a new set of functions is only a change when one names another function.
  */
 function useStable(functions: ViewerFunctions): ViewerFunctions {
-  const { overview, counts, rows, row, send, create } = functions;
-  const key = [overview, counts, rows, row, send, create].map((ref) => (ref ? getFunctionName(ref) : "")).join("|");
+  const { getOverview, countRowsByState, listRows, findRow, sendEvent, createRow } = functions;
+  const key = [getOverview, countRowsByState, listRows, findRow, sendEvent, createRow].map((ref) => (ref ? getFunctionName(ref) : "")).join("|");
   // Keyed on the names alone, on purpose: the references themselves change every render.
-  return useMemo(() => ({ overview, counts, rows, row, send, create }), [key]);
+  return useMemo(() => ({ getOverview, countRowsByState, listRows, findRow, sendEvent, createRow }), [key]);
 }
 
 function Pages({ functions, config }: Omit<ViewerProps, "client">) {
-  const overview = useQuery(functions.overview, {}) as Overview | null | undefined;
+  const overview = useQuery(functions.getOverview, {}) as Overview | null | undefined;
   const route = useRoute();
   if (overview === undefined) return <Waiting />;
   if (overview === null)
@@ -127,7 +127,7 @@ function Pages({ functions, config }: Omit<ViewerProps, "client">) {
       </div>
     );
   // Sending needs both: the backend says this caller may, and the page was given the functions.
-  const ctx: Ctx = { overview, functions, config, canSend: overview.send && !!functions.send };
+  const ctx: Ctx = { overview, functions, config, canSend: overview.send && !!functions.sendEvent };
   if (route.page === "type" && overview.tables.some((table) => table.table === route.table)) {
     // A stale link (a machine or state that's since been renamed) drops that state, not a query that throws.
     const known = route.pins.filter((pin) => overview.machines.some((m) => m.name === pin.machine && m.table === route.table && m.states.some((state) => state.kind === pin.kind)));
@@ -156,7 +156,7 @@ function useRows(ctx: Ctx, refs: Ref[], deep = false) {
   const tables = [...new Set(refs.map((ref) => ref.table))].filter((table) => listable(ctx, table)).sort();
   // useQueries wants the same object while the queries are the same, or it subscribes again every render.
   const listKey = tables.join("|");
-  const lists = useQueries(useMemo(() => Object.fromEntries(tables.map((table) => [table, { query: ctx.functions.rows, args: { table, limit: 200 } }])), [listKey, ctx.functions.rows]));
+  const lists = useQueries(useMemo(() => Object.fromEntries(tables.map((table) => [table, { query: ctx.functions.listRows, args: { table, limit: 200 } }])), [listKey, ctx.functions.listRows]));
   const found = new Map<string, RowSummary>();
   for (const table of tables) {
     const list = lists[table] as Rows | null | undefined | Error;
@@ -164,7 +164,7 @@ function useRows(ctx: Ctx, refs: Ref[], deep = false) {
   }
   const missing = deep ? [...new Map(refs.filter((ref) => !found.has(ref.id) && infoOf(ctx, ref.table) && lists[ref.table] !== undefined).map((ref) => [ref.id, ref])).values()].slice(0, 20) : [];
   const oneKey = missing.map((ref) => `${ref.table}:${ref.id}`).join("|");
-  const ones = useQueries(useMemo(() => Object.fromEntries(missing.map((ref) => [ref.id, { query: ctx.functions.row, args: ref }])), [oneKey, ctx.functions.row]));
+  const ones = useQueries(useMemo(() => Object.fromEntries(missing.map((ref) => [ref.id, { query: ctx.functions.findRow, args: ref }])), [oneKey, ctx.functions.findRow]));
   for (const ref of missing) {
     const one = ones[ref.id] as RowView | null | undefined | Error;
     if (one && !(one instanceof Error)) found.set(ref.id, one.summary);
@@ -350,7 +350,7 @@ function TypeCard({ ctx, table, column, cols }: { ctx: Ctx; table: TableInfo; co
 
 /** When the table's newest row was made, at the card's foot: whether anything's been happening. */
 function Newest({ ctx, table }: { ctx: Ctx; table: string }) {
-  const rows = useQuery(ctx.functions.rows, { table, limit: 1 }) as Rows | null | undefined;
+  const rows = useQuery(ctx.functions.listRows, { table, limit: 1 }) as Rows | null | undefined;
   const now = useNow();
   if (!rows) return <div className="mv-tile-foot" />;
   const at = rows.rows[0]?.createdAt;
@@ -363,13 +363,13 @@ function Newest({ ctx, table }: { ctx: Ctx; table: string }) {
 
 const total = (counts: Counts) => Object.values(counts.counts).reduce((sum, count) => sum + count, 0);
 function Total({ ctx, table }: { ctx: Ctx; table: TableInfo }) {
-  const counts = useQuery(ctx.functions.counts, { machine: table.machines[0] }) as Counts | null | undefined;
+  const counts = useQuery(ctx.functions.countRowsByState, { machine: table.machines[0] }) as Counts | null | undefined;
   return <span className="mv-total">{counts ? `${total(counts)}${counts.capped ? "+" : ""}` : ""}</span>;
 }
 
 function Thumb({ ctx, table, machine }: { ctx: Ctx; table: TableInfo; machine: string }) {
   const manifest = ctx.overview.machines.find((item) => item.name === machine)!;
-  const counts = useQuery(ctx.functions.counts, { machine }) as Counts | null | undefined;
+  const counts = useQuery(ctx.functions.countRowsByState, { machine }) as Counts | null | undefined;
   return (
     <div className="mv-thumb">
       {table.machines.length > 1 && <h3>{human(machine)}</h3>}
@@ -422,7 +422,7 @@ function TypePage({ ctx, table, pins }: { ctx: Ctx; table: string; pins: Pin[] }
 
 function TypeMachine({ ctx, table, machine, pins }: { ctx: Ctx; table: TableInfo; machine: string; pins: Pin[] }) {
   const manifest = ctx.overview.machines.find((item) => item.name === machine)!;
-  const counts = useQuery(ctx.functions.counts, { machine }) as Counts | null | undefined;
+  const counts = useQuery(ctx.functions.countRowsByState, { machine }) as Counts | null | undefined;
   return (
     <section className="mv-panel">
       {table.machines.length > 1 && (
@@ -455,7 +455,7 @@ function RowList({ ctx, table, pins }: { ctx: Ctx; table: TableInfo; pins: Pin[]
   const key = `${table.table}:${pins.map((pin) => `${pin.machine}.${pin.kind}`).join(",")}`;
   useEffect(() => setLimit(25), [key]);
   const asks = pins.length ? pins : [undefined];
-  const lists = useQueries(useMemo(() => Object.fromEntries(asks.map((pin, index) => [String(index), { query: ctx.functions.rows, args: { table: table.table, ...(pin ?? {}), limit } }])), [key, limit, ctx.functions.rows]));
+  const lists = useQueries(useMemo(() => Object.fromEntries(asks.map((pin, index) => [String(index), { query: ctx.functions.listRows, args: { table: table.table, ...(pin ?? {}), limit } }])), [key, limit, ctx.functions.listRows]));
   const answers = asks.map((_, index) => lists[String(index)] as Rows | null | undefined | Error);
   // Each row with the machine whose pinned state it was found in, for the state it shows.
   const found = answers.some((answer) => answer === undefined) ? undefined : answers.some((answer) => answer === null) ? null : merge(answers as Rows[], asks.map((pin) => pin?.machine ?? table.machines[0]), limit);
@@ -470,7 +470,7 @@ function RowList({ ctx, table, pins }: { ctx: Ctx; table: TableInfo; pins: Pin[]
   const manifest = manifestOf(machines[0]);
   const name = namer(ctx, useRows(ctx, (rows?.rows ?? []).flatMap(({ row }) => borrowsFrom(ctx, row))));
   // How many: in the pinned states, or in all of them. The same numbers as on the drawing.
-  const countsBy = useQueries(useMemo(() => Object.fromEntries(machines.map((machine) => [machine, { query: ctx.functions.counts, args: { machine } }])), [machines.join(","), ctx.functions.counts]));
+  const countsBy = useQueries(useMemo(() => Object.fromEntries(machines.map((machine) => [machine, { query: ctx.functions.countRowsByState, args: { machine } }])), [machines.join(","), ctx.functions.countRowsByState]));
   const counted = machines.map((machine) => countsBy[machine] as Counts | null | undefined | Error);
   const ready = counted.every((counts): counts is Counts => !!counts && !(counts instanceof Error));
   const count = !ready ? undefined : pins.length ? pins.reduce((sum, pin) => sum + ((countsBy[pin.machine] as Counts).counts[pin.kind] ?? 0), 0) : total(counted[0] as Counts);
@@ -593,7 +593,7 @@ function NewRow({ ctx, table }: { ctx: Ctx; table: TableInfo }) {
     const from = manifest.events.find((item) => item.type === event)?.from;
     return from === "server" || (from !== undefined && from in manifest.callers);
   });
-  if (!ctx.functions.create || !starts.length) return null;
+  if (!ctx.functions.createRow || !starts.length) return null;
   return (
     <span className="mv-info">
       {/* The form closes on a press outside it. This press is the button's own, so it stops here. */}
@@ -606,7 +606,7 @@ function NewRow({ ctx, table }: { ctx: Ctx; table: TableInfo }) {
 }
 
 function NewRowForm({ ctx, table, manifest, starts, onClose }: { ctx: Ctx; table: TableInfo; manifest: Manifest; starts: string[]; onClose: () => void }) {
-  const create = useMutation(ctx.functions.create!);
+  const create = useMutation(ctx.functions.createRow!);
   const [event, setEvent] = useState(starts[0]);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -648,14 +648,14 @@ function NewRowForm({ ctx, table, manifest, starts, onClose }: { ctx: Ctx; table
 
 // A field that names another table's row: picked from that table's rows.
 function RowPicker({ ctx, field, value, onChange }: { ctx: Ctx; field: Field; value: string; onChange: (value: string) => void }) {
-  const found = useQuery(ctx.functions.rows, { table: field.table!, limit: 100 }) as Rows | null | undefined;
+  const found = useQuery(ctx.functions.listRows, { table: field.table!, limit: 100 }) as Rows | null | undefined;
   return <FieldInput field={field} value={value} onChange={onChange} options={(found?.rows ?? []).map((row) => ({ value: row.id, label: labelOf(row, ctx.config) }))} />;
 }
 
 // ---------------------------------------------------------------- One row
 
 function RowPage({ ctx, table, id }: { ctx: Ctx; table: string; id: string }) {
-  const found = useQuery(ctx.functions.row, { table, id }) as RowView | null | undefined;
+  const found = useQuery(ctx.functions.findRow, { table, id }) as RowView | null | undefined;
   // The row stays on the page while a send is in flight and the query re-runs.
   const [kept, setKept] = useState<{ id: string; row: RowView } | null>(null);
   useEffect(() => {
@@ -663,7 +663,7 @@ function RowPage({ ctx, table, id }: { ctx: Ctx; table: string; id: string }) {
   }, [found, id]);
   const row = found ?? (found === undefined && kept?.id === id ? kept.row : found);
   // A hook can't be skipped, so with no `send` this holds a reference it never calls: `canSend` is false.
-  const send = useMutation((ctx.functions.send ?? ctx.functions.overview) as NonNullable<ViewerFunctions["send"]>);
+  const send = useMutation((ctx.functions.sendEvent ?? ctx.functions.getOverview) as NonNullable<ViewerFunctions["sendEvent"]>);
   const info = ctx.overview.tables.find((item) => item.table === table)!;
   const tableOf = (machine: string) => ctx.overview.machines.find((item) => item.name === machine)?.table;
   // Every row this page names by ID: in its fields, in its states' data, as a sender in its history, and the

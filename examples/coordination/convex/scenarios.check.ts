@@ -222,18 +222,18 @@ export const nestedFunctions: Effect<typeof booking, "cancel"> = async (effectCt
 // The timers' operators take a public function's ctx, as Convex gives it, to
 // show the brand is all that's missing.
 export async function publicOperatorsRefused(query: GenericQueryCtx<DataModel>, mutation: GenericMutationCtx<DataModel>) {
-  await machines.failingTimers(query as typeof query & InternalCtx);
-  await machines.retryTimers(mutation as typeof mutation & InternalCtx, {});
+  await machines.listFailingTimers(query as typeof query & InternalCtx);
+  await machines.retryFailingTimers(mutation as typeof mutation & InternalCtx, {});
   // @ts-expect-error operators require the catalog's internal brand
-  await machines.failingTimers(query);
+  await machines.listFailingTimers(query);
   // @ts-expect-error operators require the catalog's internal brand
   await machines.pruneHistory(ctx, { before: 0 });
   // @ts-expect-error operators require the catalog's internal brand
-  await machines.retryTimers(mutation, { machine: "booking", event: "HOLD_LAPSED" });
+  await machines.retryFailingTimers(mutation, { machine: "booking", event: "HOLD_LAPSED" });
   // @ts-expect-error operators require the catalog's internal brand
-  await machines.wakeTimers(mutation);
+  await machines.wakeTimerLoop(mutation);
   // @ts-expect-error operators require the catalog's internal brand
-  await machines.deliver(ctx, { machine: "booking", id: bookingId, event: "HOLD_LAPSED" });
+  await machines.deliverEvent(ctx, { machine: "booking", id: bookingId, event: "HOLD_LAPSED" });
 }
 
 defineMachine(schema, {
@@ -256,6 +256,6 @@ defineMachine(schema, {
   },
 }, { callers: { customer: () => true }, guards: { placeFree: () => true } });
 
-type DeliveryRef = NonNullable<NonNullable<Parameters<typeof defineMachines<typeof schema>>[2]>["functions"]>["deliver"];
+type DeliveryRef = NonNullable<NonNullable<Parameters<typeof defineMachines<typeof schema>>[2]>["functions"]>["deliverEvent"];
 // @ts-expect-error isolated deliveries must use an internal mutation reference
-export const publicDelivery: DeliveryRef = makeFunctionReference("machines:deliver");
+export const publicDelivery: DeliveryRef = makeFunctionReference("machines:deliverEvent");

@@ -76,5 +76,5 @@ export default [
     rules: { "@typescript-eslint/no-floating-promises": "off", "@typescript-eslint/no-unused-vars": "off" },
   },
   // Each app's convex/machines.ts registers the delivery.
-  { files: ["examples/*/convex/machines.ts"], rules: { "machines/no-brand-bypass": ["error", { deliver: false }] } },
+  { files: ["examples/*/convex/machines.ts"], rules: { "machines/no-brand-bypass": ["error", { deliverEvent: false }] } },
 ];

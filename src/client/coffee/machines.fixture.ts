@@ -130,6 +130,6 @@ export const relay = defineMachine(
 const ref = (name: string) => makeFunctionReference(`coffee/machines.fixture:${name}`) as never;
 export const machines = defineMachines(schema, [order, grinder, till, jug, relay], {
   component: components.stateMachines,
-  functions: { deliver: ref("deliver"), timerWork: ref("timerWork"), timerRun: ref("timerRun") },
+  functions: { deliverEvent: ref("deliverEvent"), findDueTimers: ref("findDueTimers"), deliverDueTimers: ref("deliverDueTimers") },
 });
-export const { deliver, timerWork, timerRun, failingTimers, retryTimers, wakeTimers, pruneHistory } = machines.functions();
+export const { deliverEvent, findDueTimers, deliverDueTimers, listFailingTimers, retryFailingTimers, wakeTimerLoop, pruneHistory } = machines.defineFunctions();

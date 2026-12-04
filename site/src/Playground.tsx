@@ -6,7 +6,7 @@ import { anyApi } from "convex/server";
 import { playgroundClient as client } from "./backend";
 import { PlaygroundControls } from "./PlaygroundControls";
 
-const { overview, counts, rows, row, send, create } = anyApi.viewer;
+const { getOverview, countRowsByState, listRows, findRow, sendEvent, createRow } = anyApi.viewer;
 
 export function Playground() {
   return (
@@ -19,7 +19,7 @@ export function Playground() {
       {client ? (
         <>
           <PlaygroundControls />
-          <MachinesViewer client={client} functions={{ overview, counts, rows, row, send, create }} config={{ settings: { theme: "dark" } }} />
+          <MachinesViewer client={client} functions={{ getOverview, countRowsByState, listRows, findRow, sendEvent, createRow }} config={{ settings: { theme: "dark" } }} />
         </>
       ) : (
         <p className="playground-note">The playground's backend isn't set up yet.</p>

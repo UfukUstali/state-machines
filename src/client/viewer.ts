@@ -2,20 +2,20 @@
 // (when the app turns it on) an operator's send. Everything is read off the
 // catalog: the manifests the runtime runs, the schema's validators and
 // indexes, and each row through `survey`, so the page can't drift from the
-// rules. `defineMachines` makes them (`machines.viewer(checks)`), and the
-// app exports them registered, from `functions()`, or wraps one in a function
+// rules. `defineMachines` makes them (`machines.defineViewer(checks)`), and the
+// app exports them registered, from `defineFunctions()`, or wraps one in a function
 // of its own (their args are `viewerArgs`):
 //
-//   overview(ctx)                         the manifests, and how the tables relate (projects → versions)
-//   counts(ctx, { machine })              how many rows are in each state
-//   rows(ctx, { table, machine?, kind? }) a page of a table's rows, newest first, optionally in one state
-//   row(ctx, { table, id })               one row: its doc, each machine's survey and history, its parent and children
-//   send(ctx, { machine, id, event })     an operator's send: a role's or the server's event, past the role's check
-//   create(ctx, { machine, fields, event })  an operator's create, by a role's or the server's start event
+//   getOverview(ctx)                             the manifests, and how the tables relate (projects → versions)
+//   countRowsByState(ctx, { machine })           how many rows are in each state
+//   listRows(ctx, { table, machine?, kind? })    a page of a table's rows, newest first, optionally in one state
+//   findRow(ctx, { table, id })                  one row: its doc, each machine's survey and history, its parent and children
+//   sendEvent(ctx, { machine, id, event })       an operator's send: a role's or the server's event, past the role's check
+//   createRow(ctx, { machine, fields, event })   an operator's create, by a role's or the server's start event
 //
 // They don't need the internal brand, as a page calls public functions.
 // Instead every one runs the app's `read` check first, and answers null when
-// it says no. `send` and `create` also need the app's `send` check, and
+// it says no. `sendEvent` and `createRow` also need the app's `send` check, and
 // without one they always refuse.
 import type { Auth, GenericDatabaseReader, GenericDatabaseWriter, GenericDataModel, GenericMutationCtx, GenericQueryCtx, PaginationResult } from "convex/server";
 import { ConvexError, v, type GenericId, type Value } from "convex/values";
@@ -38,12 +38,12 @@ export type ViewerChecks<DM extends GenericDataModel = GenericDataModel> = {
 
 /** The args of the viewer's functions, for an app that wraps one. An event and a new row's fields are checked by the machine. */
 export const viewerArgs = {
-  overview: {},
-  counts: { machine: v.string(), limit: v.optional(v.number()) },
-  rows: { table: v.string(), machine: v.optional(v.string()), kind: v.optional(v.string()), limit: v.optional(v.number()) },
-  row: { table: v.string(), id: v.string() },
-  send: { machine: v.string(), id: v.string(), event: v.any() },
-  create: { machine: v.string(), fields: v.any(), event: v.any() },
+  getOverview: {},
+  countRowsByState: { machine: v.string(), limit: v.optional(v.number()) },
+  listRows: { table: v.string(), machine: v.optional(v.string()), kind: v.optional(v.string()), limit: v.optional(v.number()) },
+  findRow: { table: v.string(), id: v.string() },
+  sendEvent: { machine: v.string(), id: v.string(), event: v.any() },
+  createRow: { machine: v.string(), fields: v.any(), event: v.any() },
 };
 
 /** A field as a form would ask for it: `table` for an ID's, `options` for a union of literals. Anything else is "json". */
@@ -96,7 +96,7 @@ export type ViewerRun = {
   manifest: Manifest;
   events: Record<string, Record<string, Record<string, AnyValidator>>>;
   survey(ctx: ReadCtx, id: string, options?: SurveyOptions): Promise<Survey | null>;
-  history(ctx: ReadCtx, id: string, numItems: number): Promise<PaginationResult<HistoryEntry>>;
+  listHistory(ctx: ReadCtx, id: string, numItems: number): Promise<PaginationResult<HistoryEntry>>;
   send(ctx: WriteCtx, id: string, event: Event): Promise<SendResult>;
   create(ctx: WriteCtx, fields: Loose, event: Event): Promise<CreateResult>;
 };
@@ -226,7 +226,7 @@ export function makeViewer<DM extends GenericDataModel>({ tables, owned, runs, r
   }
   // When the row entered its state: its newest step that moved it, if that's among its last few facts.
   async function since(ctx: ReadCtx, run: ViewerRun, id: string, kind: string) {
-    const { page } = await run.history(ctx, id, 8);
+    const { page } = await run.listHistory(ctx, id, 8);
     const moved = page.find((fact) => fact.kind === "step" && fact.from !== fact.to);
     return moved?.to === kind ? moved.at : undefined;
   }
@@ -267,12 +267,12 @@ export function makeViewer<DM extends GenericDataModel>({ tables, owned, runs, r
   }
 
   return {
-    async overview(ctx: ReadCtx): Promise<ViewerOverview | null> {
+    async getOverview(ctx: ReadCtx): Promise<ViewerOverview | null> {
       if (!(await reads(ctx))) return null;
       return { send: await sends(ctx), machines: runs.map((run) => run.manifest), tables: infos, details };
     },
 
-    async counts(ctx: ReadCtx, args: { machine: string; limit?: number }): Promise<ViewerCounts | null> {
+    async countRowsByState(ctx: ReadCtx, args: { machine: string; limit?: number }): Promise<ViewerCounts | null> {
       if (!(await reads(ctx))) return null;
       const run = runOf(args.machine);
       const db = raw(ctx);
@@ -298,7 +298,7 @@ export function makeViewer<DM extends GenericDataModel>({ tables, owned, runs, r
       return { counts, capped, limit, indexed: !!index };
     },
 
-    async rows(ctx: ReadCtx, args: { table: string; machine?: string; kind?: string; limit?: number }): Promise<ViewerRows | null> {
+    async listRows(ctx: ReadCtx, args: { table: string; machine?: string; kind?: string; limit?: number }): Promise<ViewerRows | null> {
       if (!(await reads(ctx))) return null;
       if (!listable.has(args.table)) refuse("NOT_FOUND", `"${args.table}" isn't a machine's table, or one a machine's row names.`);
       const take = clamp(args.limit, ROWS, MAX_ROWS);
@@ -313,7 +313,7 @@ export function makeViewer<DM extends GenericDataModel>({ tables, owned, runs, r
       return { rows, more: docs.length > take, capped: false };
     },
 
-    async row(ctx: ReadCtx, args: { table: string; id: string }): Promise<ViewerRow | null> {
+    async findRow(ctx: ReadCtx, args: { table: string; id: string }): Promise<ViewerRow | null> {
       if (!(await reads(ctx))) return null;
       const info = infoOf(args.table);
       const db = raw(ctx);
@@ -338,20 +338,20 @@ export function makeViewer<DM extends GenericDataModel>({ tables, owned, runs, r
           (answer) => [answer, undefined] as const,
           (error: unknown) => (error instanceof ConvexError ? ([null, String((error.data as Loose)?.message)] as const) : Promise.reject(error)),
         );
-        const history = await run.history(ctx, id, HISTORY);
+        const history = await run.listHistory(ctx, id, HISTORY);
         machines.push({ machine: run.name, survey, ...(problem ? { problem } : {}), history: history.page, historyMore: !history.isDone });
       }
       return { summary: await summary(ctx, args.table, doc), doc, machines, parent: parentDoc ? await summary(ctx, info.parent!.table, parentDoc) : null, children };
     },
 
     /** An operator's send: a role's or the server's event, past the role's check. Guards, effects, links and timers run as ever, and history records "operator as <role>". */
-    async send(ctx: WriteCtx, args: { machine: string; id: string; event: Event }): Promise<SendResult> {
+    async sendEvent(ctx: WriteCtx, args: { machine: string; id: string; event: Event }): Promise<SendResult> {
       await operator(ctx, "Sending");
       return await runOf(args.machine).send(ctx, args.id, args.event);
     },
 
     /** An operator's create: a row born by a role's or the server's start event, past the role's check. */
-    async create(ctx: WriteCtx, args: { machine: string; fields: Loose; event: Event }): Promise<CreateResult> {
+    async createRow(ctx: WriteCtx, args: { machine: string; fields: Loose; event: Event }): Promise<CreateResult> {
       await operator(ctx, "Creating");
       return await runOf(args.machine).create(ctx, args.fields, args.event);
     },

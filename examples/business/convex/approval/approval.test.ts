@@ -2,7 +2,7 @@ import { codeOf } from "../test.code";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { advance, created, errorOf, historyOf, initConvexTest, timersOf } from "../test.setup";
+import { advanceTime, created, errorOf, listHistoryOf, initConvexTest, timersOf } from "../test.setup";
 import { review } from "./review";
 import { approval, ESCALATE_AFTER_MS } from "./approval";
 
@@ -68,7 +68,7 @@ describe("the join", () => {
     expect(await s.approve("cat")).toMatchObject({ status: "done", to: "approved" });
     expect((await s.document()).state).toMatchObject({ kind: "approved", round: 1 });
     // "Others still to decide" is still a step: the birth, the submit, then three approvals.
-    expect((await historyOf(s.t, "review", s.documentId)).map((step) => `${step.from}>${step.to}`)).toEqual([
+    expect((await listHistoryOf(s.t, "review", s.documentId)).map((step) => `${step.from}>${step.to}`)).toEqual([
       "start>draft",
       "draft>in_review",
       "in_review>in_review",
@@ -96,7 +96,7 @@ describe("the join", () => {
       rejectedAt: expect.any(Number),
     });
     // Ana's refusal is recorded in the review's history.
-    expect((await historyOf(s.t, "review", s.documentId)).at(-1)).toMatchObject({
+    expect((await listHistoryOf(s.t, "review", s.documentId)).at(-1)).toMatchObject({
       event: "REJECTED",
       by: `approval:${await s.idOf("ben")}`,
       kind: "ignored",
@@ -105,7 +105,7 @@ describe("the join", () => {
     expect((await s.approvals()).map((row) => row.state.kind)).toEqual(["approved", "rejected", "cancelled"]);
     // Cat's escalation timer went with her pending state.
     expect(await timersOf(s.t, "approval", cat)).toEqual([]);
-    await advance(s.t, ESCALATE_AFTER_MS + 60_000, 60_000);
+    await advanceTime(s.t, ESCALATE_AFTER_MS + 60_000, 60_000);
     expect(await s.notifications("olivia")).toEqual([]);
     expect(await errorOf(s.approve("cat"))).toMatchObject({ code: "NOT_FOUND" });
     expect(await s.as("cat").run((ctx) => approval.send(ctx, cat, { type: "APPROVE" }))).toMatchObject({
@@ -124,7 +124,7 @@ describe("the join", () => {
       return {
         document: await s.document(),
         approvals,
-        history: [await historyOf(s.t, "review", s.documentId), ...(await Promise.all(approvals.map((row) => historyOf(s.t, "approval", row._id))))],
+        history: [await listHistoryOf(s.t, "review", s.documentId), ...(await Promise.all(approvals.map((row) => listHistoryOf(s.t, "approval", row._id))))],
         notifications: await s.t.run((ctx) => ctx.db.query("notifications").collect()),
       };
     };
@@ -196,7 +196,7 @@ describe("who can decide", () => {
 
   test("reassigning hands it over with a fresh 48 hours; only the owner or an admin can", async () => {
     const s = await setup(["ana", "ben"]);
-    await advance(s.t, 24 * 60 * 60 * 1000, 60_000);
+    await advanceTime(s.t, 24 * 60 * 60 * 1000, 60_000);
     const anas = await s.idOf("ana");
     const reassign = (who: ReturnType<typeof s.as>, approverId: string) =>
       who.mutation(api.approval.approvals.reassign, { approvalId: anas, approverId });
@@ -219,7 +219,7 @@ describe("who can decide", () => {
     expect(await errorOf(s.approve("ana"))).toMatchObject({ code: "NOT_FOUND" });
 
     // 30 hours on, past Ana's first 48 but not Dan's: only Ben escalated.
-    await advance(s.t, 30 * 60 * 60 * 1000, 60_000);
+    await advanceTime(s.t, 30 * 60 * 60 * 1000, 60_000);
     expect(await s.notifications("olivia")).toEqual([expect.objectContaining({ text: `ben hasn't decided on "Q3 budget" in 48 hours.` })]);
     await s.approve("dan");
     await s.approve("ben");
@@ -228,7 +228,7 @@ describe("who can decide", () => {
 
   test("48 hours without a decision escalates, and an escalated approval can still be decided", async () => {
     const s = await setup(["ana"]);
-    await advance(s.t, ESCALATE_AFTER_MS + 60_000, 60_000);
+    await advanceTime(s.t, ESCALATE_AFTER_MS + 60_000, 60_000);
     expect((await s.decisionOf("ana"))!.state).toEqual({ kind: "escalated", escalatedAt: expect.any(Number) });
     expect(await s.notifications("olivia")).toMatchObject([{ text: `ana hasn't decided on "Q3 budget" in 48 hours.` }]);
     await s.approve("ana");
@@ -238,7 +238,7 @@ describe("who can decide", () => {
   test("reassigning an escalated approval returns it to pending with a fresh deadline", async () => {
     const s = await setup(["ana"]);
     const id = await s.idOf("ana");
-    await advance(s.t, ESCALATE_AFTER_MS + 1_000);
+    await advanceTime(s.t, ESCALATE_AFTER_MS + 1_000);
     expect((await s.decisionOf("ana"))!.state.kind).toBe("escalated");
     expect(await s.owner.mutation(api.approval.approvals.reassign, { approvalId: id, approverId: "ben" })).toMatchObject({
       from: "escalated",
@@ -265,7 +265,7 @@ test("a link with the wrong table's ID compiles, then rolls back the decision, h
   expect((await s.document()).state.kind).toBe("in_review");
   expect((await s.decisionOf("ana"))!.state.kind).toBe("pending");
   expect(await timersOf(s.t, "approval", id)).toEqual(before);
-  expect((await historyOf(s.t, "approval", id)).map((step) => step.event)).toEqual(["REQUEST"]);
+  expect((await listHistoryOf(s.t, "approval", id)).map((step) => step.event)).toEqual(["REQUEST"]);
 });
 
 test("fan-out resolves IDs once and receivers read the review's saved row by from", async () => {
@@ -289,7 +289,7 @@ test("fan-out resolves IDs once and receivers read the review's saved row by fro
   expect(resolve).toHaveBeenCalledTimes(1);
   expect(targets.sort()).toEqual([await s.idOf("ana"), await s.idOf("cat")].sort());
   expect(close).toHaveBeenCalledTimes(1);
-  expect((await historyOf(s.t, "review", s.documentId)).at(-1)).toMatchObject({ kind: "ignored" });
+  expect((await listHistoryOf(s.t, "review", s.documentId)).at(-1)).toMatchObject({ kind: "ignored" });
 });
 
 test("an invalid ignore target is a sender wiring error and still aborts the rejection", async () => {
@@ -298,5 +298,5 @@ test("an invalid ignore target is a sender wiring error and still aborts the rej
   expect(await errorOf(s.reject("ben", "No."))).toMatchObject({ code: "LINK_TARGET" });
   expect((await s.document()).state.kind).toBe("in_review");
   expect((await s.decisionOf("ben"))!.state.kind).toBe("pending");
-  expect((await historyOf(s.t, "review", s.documentId)).map((row) => row.kind)).toEqual(["step", "step"]);
+  expect((await listHistoryOf(s.t, "review", s.documentId)).map((row) => row.kind)).toEqual(["step", "step"]);
 });

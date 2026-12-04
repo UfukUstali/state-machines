@@ -68,10 +68,10 @@ const receiver = defineMachine(
 const ref = (name: string) => makeFunctionReference(`isolationProbe.fixture:${name}`) as never;
 const catalog = defineMachines(isolationSchema, [source, receiver], {
   component: components.stateMachines,
-  functions: { deliver: ref("deliver"), timerWork: ref("timerWork"), timerRun: ref("timerRun") },
+  functions: { deliverEvent: ref("deliverEvent"), findDueTimers: ref("findDueTimers"), deliverDueTimers: ref("deliverDueTimers") },
 });
 const internal = catalog.internalMutation;
-export const { deliver, timerWork, timerRun } = catalog.functions();
+export const { deliverEvent, findDueTimers, deliverDueTimers } = catalog.defineFunctions();
 export const create = internal({
   args: {},
   handler: async (ctx) => {

@@ -13,7 +13,7 @@ import { fulfillment } from "./order/fulfillment";
 import { payment, WINDOW_MS } from "./order/payment";
 import { subscription } from "./subscription/subscription";
 import { firstResponse, lifecycle, resolution } from "./ticket/ticket";
-import { advance, created, errorOf, historyOf, initConvexTest, modules, orderSetup, timersOf, withComponent, workerJobs, type Test } from "./test.setup";
+import { advanceTime, created, errorOf, listHistoryOf, initConvexTest, modules, orderSetup, timersOf, withComponent, listWorkerJobs, type Test } from "./test.setup";
 
 // Links between machines. The catalog checks link names and sender roles
 // when it loads; a link's target IDs are checked at runtime (approval.test.ts).
@@ -26,7 +26,7 @@ const all = [payment, fulfillment, subscription, review, approval, lifecycle, fi
 const snapshot = async (t: Test, table: "orders" | "tickets", id: string, names: string[]) => ({
   row: await t.run((ctx) => ctx.db.get(table, id as never)),
   timers: await Promise.all(names.map((name) => timersOf(t, name, id))),
-  history: await Promise.all(names.map((name) => historyOf(t, name, id))),
+  history: await Promise.all(names.map((name) => listHistoryOf(t, name, id))),
 });
 const orderMachines = ["payment", "fulfillment"];
 const ticketMachines = ["lifecycle", "firstResponse", "resolution"];
@@ -81,10 +81,10 @@ test("timer expiry ignores a refusing fulfillment, while manual cancellation rol
   await s.t.run((ctx) => ctx.db.patch("orders", s.id, { fulfillmentState: { kind: "cancelled", cancelledAt: Date.now() } }));
   expect(await errorOf(s.ana.mutation(api.order.orders.cancel, { orderId: s.id }))).toMatchObject({ code: "LINK_REFUSED" });
   expect(await s.t.run((ctx) => ctx.db.get("products", s.productId))).toMatchObject({ stock: 4 });
-  await advance(s.t, WINDOW_MS + 1_000);
+  await advanceTime(s.t, WINDOW_MS + 1_000);
   expect(await s.t.run((ctx) => ctx.db.get("products", s.productId))).toMatchObject({ stock: 5 });
   expect(await s.t.run((ctx) => ctx.db.get("orders", s.id))).toMatchObject({ paymentState: { kind: "voided", reason: "unpaid" } });
-  expect((await historyOf(s.t, "payment", s.id)).at(-1)).toMatchObject({ kind: "ignored", event: "NEVER_PAID" });
+  expect((await listHistoryOf(s.t, "payment", s.id)).at(-1)).toMatchObject({ kind: "ignored", event: "NEVER_PAID" });
 });
 
 test("an ignored receiver's bug fails expiry, preserving stock, state and history, recorded and retried until it's fixed", async () => {
@@ -96,14 +96,14 @@ test("an ignored receiver's bug fails expiry, preserving stock, state and histor
     await ctx.scheduler.runAfter(0, internal.machines.pruneHistory, { before: 0 });
     throw new Error("Fulfillment cancellation bug");
   });
-  await advance(s.t, WINDOW_MS + 1_000);
+  await advanceTime(s.t, WINDOW_MS + 1_000);
   expect(await s.t.run((ctx) => ctx.db.get("products", s.productId))).toMatchObject({ stock: 4 });
   expect(await snapshot(s.t, "orders", s.id, orderMachines)).toEqual(before);
   expect(await s.t.run((ctx) => ctx.db.query("notifications").collect())).toEqual([]);
   // The step's scheduled prune went with it.
   const jobs = await s.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
   expect(jobs).not.toContainEqual(expect.objectContaining({ name: "machines:pruneHistory" }));
-  expect(await s.t.query(internal.machines.failingTimers, {})).toEqual([
+  expect(await s.t.query(internal.machines.listFailingTimers, {})).toEqual([
     {
       machine: "payment",
       subject: s.id,
@@ -112,20 +112,20 @@ test("an ignored receiver's bug fails expiry, preserving stock, state and histor
       dueAt,
       error: expect.stringContaining("Fulfillment cancellation bug"),
       attempts: 1,
-      // A minute after the try, which was at the first of advance's steps past the deadline.
+      // A minute after the try, which was at the first of advanceTime's steps past the deadline.
       retryAt: expect.toSatisfy((at: number) => at > dueAt + 60_000 && at < dueAt + 70_000),
     },
   ]);
   broken.mockRestore();
-  expect(await s.t.mutation(internal.machines.retryTimers, { machine: "payment" })).toBe(1);
-  await advance(s.t, 1_000);
+  expect(await s.t.mutation(internal.machines.retryFailingTimers, { machine: "payment" })).toBe(1);
+  await advanceTime(s.t, 1_000);
   expect(await s.t.run((ctx) => ctx.db.get("orders", s.id))).toMatchObject({
     paymentState: { kind: "voided" },
     fulfillmentState: { kind: "cancelled" },
   });
   expect(await s.t.run((ctx) => ctx.db.get("products", s.productId))).toMatchObject({ stock: 5 });
   expect(await timersOf(s.t, "payment", s.id)).toEqual([]);
-  expect(await s.t.query(internal.machines.failingTimers, {})).toEqual([]);
+  expect(await s.t.query(internal.machines.listFailingTimers, {})).toEqual([]);
 });
 
 test("SOLVE fails when an ignored SLA receiver has a bug, undoing even the earlier successful first-response link", async () => {
@@ -187,13 +187,13 @@ for (const code of ["LINK_DEPTH", "LINK_BUDGET"])
 test("a failed rollback below a timer's isolated receiver leaves only the timer sender committed", async () => {
   const t = withComponent(convexTest(isolationSchema, modules));
   await t.mutation(makeFunctionReference<"mutation">("isolationProbe.fixture:create"), {});
-  await advance(t, 2_000);
+  await advanceTime(t, 2_000);
   const source = await t.run((ctx) => ctx.db.query("sources").unique());
   expect(source).toMatchObject({ state: { kind: "done" } });
-  expect(await workerJobs(t)).toEqual([]);
+  expect(await listWorkerJobs(t)).toEqual([]);
   expect(await t.run((ctx) => ctx.db.query("receivers").unique())).toMatchObject({ state: { kind: "running" } });
   expect((await t.run((ctx) => ctx.db.query("notes").collect())).map((row) => row.text)).toEqual(["source"]);
-  expect(await historyOf(t, "source", source!._id)).toContainEqual(
+  expect(await listHistoryOf(t, "source", source!._id)).toContainEqual(
     expect.objectContaining({ kind: "ignored", reasons: [expect.stringContaining("source refused it")] }),
   );
 });

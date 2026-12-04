@@ -8,9 +8,9 @@ import type { Manifest } from "./machine.js";
 // each state's is a note beside it, and the transitions' are in words under
 // the diagram, as a sentence on every arrow would make it unreadable.
 //
-//   stateDiagram(manifest, all?)  one machine: how a row is born (with the row's other machines), its states and transitions
-//   linkedDiagram(manifests)      an overview: every machine as a box, and the links and creates between them
-//   explainTransitions(manifest)  one machine's transitions in words, as Markdown for under its diagram: why each one happens
+//   drawStateDiagram(manifest, all?)  one machine: how a row is born (with the row's other machines), its states and transitions
+//   drawLinkedDiagram(manifests)      an overview: every machine as a box, and the links and creates between them
+//   explainTransitions(manifest)      one machine's transitions in words, as Markdown for under its diagram: why each one happens
 
 type Transition = Manifest["transitions"][number];
 
@@ -21,7 +21,7 @@ const UNITS = [
   ["second", 1_000],
 ] as const;
 /** 1209600000 is "14 days", 20000 is "20 seconds". */
-export function duration(ms: number) {
+export function formatDuration(ms: number) {
   for (const [unit, size] of UNITS) if (ms >= size && ms % size === 0) return `${ms / size} ${unit}${ms === size ? "" : "s"}`;
   return `${ms} ms`;
 }
@@ -38,7 +38,7 @@ function guardText(item: Transition) {
 
 const timerOf = (machine: Manifest, item: Transition) => machine.states.find((state) => state.kind === item.from)?.timers.find((candidate) => candidate.event === item.event);
 // A deadline the library fills from `after` reads as its duration, as one with no field does.
-const when = (timer: Manifest["states"][number]["timers"][number]) => (timer.after !== undefined ? `after ${duration(timer.after)}` : `at ${timer.at}`);
+const when = (timer: Manifest["states"][number]["timers"][number]) => (timer.after !== undefined ? `after ${formatDuration(timer.after)}` : `at ${timer.at}`);
 
 // Who sends it: a role or the server, with the payload's fields (`EDIT(prompt) (owner)`), a machine's link, or a timer.
 function eventText(machine: Manifest, item: Transition) {
@@ -80,7 +80,7 @@ function note(kind: string, text: string, width = 40) {
  * own data fields under it (`?` if optional), and its description as a note
  * beside it. Pass every manifest to mark a shared row's births.
  */
-export function stateDiagram(machine: Manifest, all: Manifest[] = []): string {
+export function drawStateDiagram(machine: Manifest, all: Manifest[] = []): string {
   const siblings = all.filter((other) => other.table === machine.table && other.name !== machine.name).map((other) => other.name);
   const lines = ["stateDiagram-v2", "  direction LR"];
   for (const { kind, data, description } of machine.states)
@@ -96,7 +96,7 @@ export function stateDiagram(machine: Manifest, all: Manifest[] = []): string {
  * born by, and a dotted one for each `sends`, with its event and what a
  * refusal does. Each machine's own diagram has its states and transitions.
  */
-export function linkedDiagram(machines: Manifest[]): string {
+export function drawLinkedDiagram(machines: Manifest[]): string {
   const lines = ["flowchart LR"];
   for (const machine of machines) lines.push(`  ${machine.name}["${machine.name}<br/>${machine.table}.${machine.field}"]`);
   const seen = new Set<string>();

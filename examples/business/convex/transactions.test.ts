@@ -6,7 +6,7 @@ import type { Id } from "./_generated/dataModel";
 import { approval } from "./approval/approval";
 import { review } from "./approval/review";
 import { payment } from "./order/payment";
-import { created, errorOf, historyOf, initConvexTest, orderSetup } from "./test.setup";
+import { created, errorOf, listHistoryOf, initConvexTest, orderSetup } from "./test.setup";
 
 // A step runs inside its mutation's transaction. Once it has written
 // anything, a failure fails the whole mutation, even if the handler catches
@@ -22,7 +22,7 @@ const caught = makeFunctionReference<"mutation", { orderId: Id<"orders"> }>("wri
 
 test("a caught machine error still rolls back stock, state, history and the handler's later writes", async () => {
   const s = await orderSetup();
-  const before = await historyOf(s.t, "payment", s.id);
+  const before = await listHistoryOf(s.t, "payment", s.id);
   const original = codeOf(payment).effects.cancelFree;
   vi.spyOn(codeOf(payment).effects, "cancelFree").mockImplementationOnce(async (ctx, args) => {
     await original(ctx, args);
@@ -31,7 +31,7 @@ test("a caught machine error still rolls back stock, state, history and the hand
   expect(await errorOf(s.ana.mutation(caught, { orderId: s.id }))).toContain("failure after restocking");
   expect(await s.t.run((ctx) => ctx.db.get("products", s.productId))).toMatchObject({ stock: 4 });
   expect(await s.t.run((ctx) => ctx.db.get("orders", s.id))).toMatchObject({ paymentState: { kind: "awaiting" } });
-  expect(await historyOf(s.t, "payment", s.id)).toEqual(before);
+  expect(await listHistoryOf(s.t, "payment", s.id)).toEqual(before);
   expect(await s.t.run((ctx) => ctx.db.query("notifications").collect())).toEqual([]);
   expect(await s.ana.mutation(caught, { orderId: s.id })).toEqual({ status: "done", from: "awaiting", to: "voided", created: {} });
 });

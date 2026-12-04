@@ -87,7 +87,7 @@ A timer comes in two forms, and they differ in who sets the field:
 
 ### 3. Wiring it up
 
-Every machine goes in one catalog, which checks them together when the app loads and makes the app's builders. With timers or `ignore` links it takes `functions`: the app's three functions the library calls back, as only the app's own functions can read its tables. `machines.functions()` registers them, and an operator's four, for the file to export in one line.
+Every machine goes in one catalog, which checks them together when the app loads and makes the app's builders. With timers or `ignore` links it takes `functions`: the app's three functions the library calls back, as only the app's own functions can read its tables. `machines.defineFunctions()` registers them, and an operator's four, for the file to export in one line.
 
 ```ts
 // convex/machines.ts
@@ -95,11 +95,11 @@ import { defineMachines, type Machines } from "@convex-dev/state-machines";
 
 export const machines: Machines<typeof schema> = defineMachines(schema, [order], {
   component: components.stateMachines,
-  functions: internal.machines, // deliver, timerWork and timerRun, exported below
+  functions: internal.machines, // deliverEvent, findDueTimers and deliverDueTimers, exported below
 });
-// deliver (timers and `ignore` links), the timers' loop, and for an operator:
+// deliverEvent (timers and `ignore` links), the timers' loop, and for an operator:
 // the timers whose step is failing, trying them again, waking the loop, and pruning history.
-export const { deliver, timerWork, timerRun, failingTimers, retryTimers, wakeTimers, pruneHistory } = machines.functions();
+export const { deliverEvent, findDueTimers, deliverDueTimers, listFailingTimers, retryFailingTimers, wakeTimerLoop, pruneHistory } = machines.defineFunctions();
 
 // convex/functions.ts: what app code imports instead of ./_generated/server
 export const { mutation, internalMutation, internalQuery } = machines;
@@ -131,7 +131,7 @@ A fifth sugar doesn't throw. `send` returns the refusal, and the order stays as 
 
 ### 5. The diagram
 
-`stateDiagram(manifest)` draws one machine as Mermaid, and `linkedDiagram(manifests)` draws every machine and the links between them, from `machines.manifests`. The example's `npm run diagrams` writes them to [docs/diagrams.md](https://github.com/convex/state-machines/blob/main/examples/tea/docs/diagrams.md), and its check fails if they're out of date. Here's the order:
+`drawStateDiagram(manifest)` draws one machine as Mermaid, and `drawLinkedDiagram(manifests)` draws every machine and the links between them, from `machines.manifests`. The example's `npm run diagrams` writes them to [docs/diagrams.md](https://github.com/convex/state-machines/blob/main/examples/tea/docs/diagrams.md), and its check fails if they're out of date. Here's the order:
 
 ```mermaid
 stateDiagram-v2
@@ -205,19 +205,19 @@ export const order = defineMachine(schema, {
 }, { /* ... */ });
 ```
 
-They're optional, and the manifest carries them, so a page that draws the machines can show them. `stateDiagram` puts each state's beside it as a note, and `explainTransitions(manifest)` writes the transitions out in words, as Markdown for under the diagram. `missingDescriptions(machines.manifests)` lists whatever has none, and each example's `diagrams:check` fails on it, so a new rule arrives with its meaning. Events have none: their objects are payloads, where `description` would be a field. A guard's "why not" and a role's refusal stay as they are, as they answer a caller, not a reader.
+They're optional, and the manifest carries them, so a page that draws the machines can show them. `drawStateDiagram` puts each state's beside it as a note, and `explainTransitions(manifest)` writes the transitions out in words, as Markdown for under the diagram. `listMissingDescriptions(machines.manifests)` lists whatever has none, and each example's `diagrams:check` fails on it, so a new rule arrives with its meaning. Events have none: their objects are payloads, where `description` would be a field. A guard's "why not" and a role's refusal stay as they are, as they answer a caller, not a reader.
 
 ### 7. The viewer, in your own admin page
 
-The viewer draws every machine from its rules, with live counts on each state, the rows in a state, and one row's state, history, parent and children. It ships in the package as a React component. Export the catalog's `machines.viewer(...)` functions, with your app's own admin check as `read` (every query answers null when it says no), and leave out `send` for a read-only page:
+The viewer draws every machine from its rules, with live counts on each state, the rows in a state, and one row's state, history, parent and children. It ships in the package as a React component. Export the catalog's `machines.defineViewer(...)` functions, with your app's own admin check as `read` (every query answers null when it says no), and leave out `send` for a read-only page:
 
 ```ts
 // convex/viewer.ts
-const viewer = machines.viewer({ read: async (ctx) => await isAdmin(ctx) });
-export const { overview, counts, rows, row } = viewer.functions();
+const viewer = machines.defineViewer({ read: async (ctx) => await isAdmin(ctx) });
+export const { getOverview, countRowsByState, listRows, findRow } = viewer.defineFunctions();
 ```
 
-`viewer.functions()` registers the reads as public queries, and `send` and `create` (an operator's, behind a `send` check) with the catalog's `mutation`. An app with its own wrapped `query` or `mutation` passes them, `viewer.functions({ query })`. The handlers are on `viewer` too, with their args in `viewerArgs`, for an app that wraps one.
+`viewer.defineFunctions()` registers the reads as public queries, and `sendEvent` and `createRow` (an operator's, behind a `send` check) with the catalog's `mutation`. An app with its own wrapped `query` or `mutation` passes them, `viewer.defineFunctions({ query })`. The handlers are on `viewer` too, with their args in `viewerArgs`, for an app that wraps one.
 
 ```tsx
 // The admin page. React is a peer dependency, like convex.

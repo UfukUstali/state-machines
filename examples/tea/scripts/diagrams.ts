@@ -6,7 +6,7 @@
 //   npx tsx scripts/diagrams.ts           rewrite docs/diagrams.md
 //   npx tsx scripts/diagrams.ts --check   fail if it's out of date, or anything has no description
 import { readFileSync, writeFileSync } from "node:fs";
-import { explainTransitions, missingDescriptions, stateDiagram } from "@convex-dev/state-machines";
+import { drawStateDiagram, explainTransitions, listMissingDescriptions } from "@convex-dev/state-machines";
 import { machines as catalog } from "../convex/machines";
 
 const machines = catalog.manifests;
@@ -23,7 +23,7 @@ const markdown = [
     ...(machine.description ? [machine.description, ""] : []),
     "Under each state are its own data fields. `[*] -->` is how an order is born, and `--> [*]` marks a final state: nothing more happens to it. Each event says who sends it: a role (`(customer)`, `(staff)`) with its payload's fields (`START(madeBy)`), or its timer. A timer is due at the time in one of its state's fields: `after 2 minutes` sets that field on entering the state. It fires at or after that time, never before, and once. An arrow from a state to itself stays in it. The notes and the list under the diagram are the rules' own descriptions: what each state means, and why each transition happens.",
     "",
-    fence(stateDiagram(machine, machines)),
+    fence(drawStateDiagram(machine, machines)),
     "",
     explainTransitions(machine),
     "",
@@ -33,7 +33,7 @@ const markdown = [
 const path = new URL("../docs/diagrams.md", import.meta.url);
 if (process.argv.includes("--check")) {
   // A rule with no description draws, but can't say what it means: the check wants every one.
-  const missing = missingDescriptions(machines);
+  const missing = listMissingDescriptions(machines);
   if (missing.length) {
     console.error(`These have no description yet:\n- ${missing.join("\n- ")}`);
     process.exit(1);

@@ -4,8 +4,8 @@ import { convexTest } from "convex-test";
 import type { GenericDataModel, GenericQueryCtx } from "convex/server";
 import { components } from "./_generated/api";
 import schema from "./schema";
-export { advance, leap, workerJobs } from "@convex-dev/state-machines/test";
-import { historyOf as readHistory } from "@convex-dev/state-machines/test";
+export { advanceTime, leapTime, listWorkerJobs } from "@convex-dev/state-machines/test";
+import { listHistoryOf as readHistory } from "@convex-dev/state-machines/test";
 
 // Two dots in the name, so the Convex bundler skips this file. Every test
 // gets the package's component, with the Batch Worker the timers run on, as
@@ -18,5 +18,5 @@ export function initConvexTest() {
 }
 
 /** An order's history, oldest first. */
-export const historyOf = (t: { run<R>(fn: (ctx: { runQuery: GenericQueryCtx<GenericDataModel>["runQuery"] }) => Promise<R>): Promise<R> }, subject: string) =>
+export const listHistoryOf = (t: { run<R>(fn: (ctx: { runQuery: GenericQueryCtx<GenericDataModel>["runQuery"] }) => Promise<R>): Promise<R> }, subject: string) =>
   readHistory(t, components.stateMachines, "order", subject);

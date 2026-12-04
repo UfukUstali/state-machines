@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import { STEEP_MS } from "./order";
-import { advance, historyOf, initConvexTest, workerJobs } from "./test.setup";
+import { advanceTime, listHistoryOf, initConvexTest, listWorkerJobs } from "./test.setup";
 
 // The docs site's playground buttons (playground.ts), on the seed's eleven
 // orders: Ava and Noah waiting, Mia and Leo steeping, Zoe and Omar ready
@@ -19,7 +19,7 @@ afterEach(() => {
 async function seeded() {
   const t = initConvexTest();
   await t.mutation(internal.seed.seed, {});
-  await advance(t, 0);
+  await advanceTime(t, 0);
   const all = async () => await t.run((ctx) => ctx.db.query("orders").collect());
   const named = async (customer: string) => (await all()).find((row) => row.customer === customer);
   const kindOf = async (customer: string) => (await named(customer))?.state.kind;
@@ -40,7 +40,7 @@ test("with DEMO_RESET off, every button does nothing and says so", async () => {
   expect(await t.mutation(api.playground.remove, { orderId: ava })).toEqual(off);
   expect(await t.mutation(api.playground.clearFinished, {})).toEqual(off);
   expect(await t.mutation(api.playground.startAgain, {})).toEqual(off);
-  await advance(t, 1_000);
+  await advanceTime(t, 1_000);
   expect(await all()).toEqual(before);
 });
 
@@ -91,8 +91,8 @@ test("next move: collects the order ready longest, then starts the one waiting l
   expect([await kindOf("Zoe"), await kindOf("Ava"), await kindOf("Tess")]).toEqual(["collected", "steeping", "waiting"]);
   expect((await named("Ava"))!.state).toMatchObject({ madeBy: "Jo" });
   // Each move is the machine's own event, sent as its role.
-  expect((await historyOf(t, (await named("Zoe"))!._id)).at(-1)).toMatchObject({ event: "COLLECT", by: "customer" });
-  expect((await historyOf(t, (await named("Ava"))!._id)).at(-1)).toMatchObject({ event: "START", by: "staff" });
+  expect((await listHistoryOf(t, (await named("Zoe"))!._id)).at(-1)).toMatchObject({ event: "COLLECT", by: "customer" });
+  expect((await listHistoryOf(t, (await named("Ava"))!._id)).at(-1)).toMatchObject({ event: "START", by: "staff" });
 });
 
 describe("skip a wait", () => {
@@ -101,7 +101,7 @@ describe("skip a wait", () => {
     // Ava and Noah would be refunded in two minutes: the soonest, and Ava first.
     expect(await t.mutation(api.playground.skipWait, {})).toMatchObject({ ok: true, said: "Skipped Ava's wait to be started: nobody started it, so it's refunded in a moment." });
     expect(await kindOf("Ava")).toBe("waiting");
-    await advance(t, 1_000);
+    await advanceTime(t, 1_000);
     expect(await kindOf("Ava")).toBe("refunded");
     expect(await kindOf("Noah")).toBe("waiting");
   });
@@ -110,16 +110,16 @@ describe("skip a wait", () => {
     const { t, named, kindOf } = await seeded();
     const mia = (await named("Mia"))!._id;
     expect(await t.mutation(api.playground.skipWait, { orderId: mia })).toEqual({ ok: true, said: "Skipped Mia's steeping: it goes on the counter in a moment.", orderId: mia });
-    await advance(t, 1_000);
+    await advanceTime(t, 1_000);
     expect(await kindOf("Mia")).toBe("ready");
-    expect((await historyOf(t, mia)).at(-1)).toMatchObject({ event: "STEEPED", from: "steeping", to: "ready", by: "timer" });
+    expect((await listHistoryOf(t, mia)).at(-1)).toMatchObject({ event: "STEEPED", from: "steeping", to: "ready", by: "timer" });
     // Leo's steeping wasn't touched.
     expect(await kindOf("Leo")).toBe("steeping");
-    await advance(t, STEEP_MS);
+    await advanceTime(t, STEEP_MS);
     expect(await kindOf("Leo")).toBe("ready");
     // Then Mia's fifteen minutes on the counter, skipped too: cold.
     expect(await t.mutation(api.playground.skipWait, { orderId: mia })).toMatchObject({ said: "Skipped Mia's wait on the counter: it goes cold in a moment." });
-    await advance(t, 1_000);
+    await advanceTime(t, 1_000);
     expect(await kindOf("Mia")).toBe("cold");
   });
 
@@ -137,7 +137,7 @@ test("remove: one order, whatever its state, through the machine's purge, its de
   const ava = (await named("Ava"))!._id;
   expect(await t.mutation(api.playground.remove, { orderId: ava })).toEqual({ ok: true, said: "Removed Ava's order." });
   expect(await named("Ava")).toBeUndefined();
-  expect((await historyOf(t, ava)).at(-1)).toMatchObject({ kind: "purged", from: "waiting" });
+  expect((await listHistoryOf(t, ava)).at(-1)).toMatchObject({ kind: "purged", from: "waiting" });
   expect(await t.mutation(api.playground.remove, { orderId: ava })).toEqual({ ok: false, said: "That order isn't there any more." });
   expect(await all()).toHaveLength(10);
 });
@@ -154,9 +154,9 @@ test("start again: every order removed, then the seed's, as the hourly refresh d
   await t.mutation(api.playground.place, {});
   await t.mutation(api.playground.clearFinished, {});
   expect(await t.mutation(api.playground.startAgain, {})).toEqual({ ok: true, said: "Started the shop again with 11 orders." });
-  await advance(t, 0);
+  await advanceTime(t, 0);
   expect(await counts()).toEqual({ waiting: 2, steeping: 2, ready: 2, collected: 2, refunded: 2, cold: 1 });
   expect(await named("Tess")).toBeUndefined();
   // Its deadlines are the seed's own: the loop is watching them.
-  expect((await workerJobs(t)).length).toBeGreaterThan(0);
+  expect((await listWorkerJobs(t)).length).toBeGreaterThan(0);
 });

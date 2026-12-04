@@ -5,7 +5,7 @@ import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { machines } from "./machines";
 import { probeSchema } from "./timerProbe.fixture";
-import { errorOf, historyOf, modules, orderSetup, withComponent } from "./test.setup";
+import { errorOf, listHistoryOf, modules, orderSetup, withComponent } from "./test.setup";
 
 // Server events and operator handlers. Both need the ctx of the catalog's
 // internalMutation, however a public mutation reaches them. Pruning history
@@ -42,13 +42,13 @@ test("server start events also require the internal brand", async () => {
 test("all operator handlers reject an unbranded caller at runtime", async () => {
   const s = await orderSetup();
   for (const call of [
-    () => s.t.run((ctx) => machines.failingTimers(ctx as never)),
-    () => s.t.run((ctx) => machines.retryTimers(ctx as never, { machine: "payment" })),
-    () => s.t.run((ctx) => machines.wakeTimers(ctx as never)),
-    () => s.t.run((ctx) => machines.timerWork(ctx as never, {} as never)),
-    () => s.t.run((ctx) => machines.timerRun(ctx as never, { items: [], stale: [] })),
+    () => s.t.run((ctx) => machines.listFailingTimers(ctx as never)),
+    () => s.t.run((ctx) => machines.retryFailingTimers(ctx as never, { machine: "payment" })),
+    () => s.t.run((ctx) => machines.wakeTimerLoop(ctx as never)),
+    () => s.t.run((ctx) => machines.findDueTimers(ctx as never, {} as never)),
+    () => s.t.run((ctx) => machines.deliverDueTimers(ctx as never, { items: [], stale: [] })),
     () => s.t.run((ctx) => machines.pruneHistory(ctx as never, { before: Date.now() })),
-    () => s.t.run((ctx) => machines.deliver(ctx as never, { machine: "payment", id: s.id, event: "NEVER_PAID", dueAt: Date.now() })),
+    () => s.t.run((ctx) => machines.deliverEvent(ctx as never, { machine: "payment", id: s.id, event: "NEVER_PAID", dueAt: Date.now() })),
   ])
     expect(await errorOf(call())).toMatchObject({ code: "INTERNAL_ONLY" });
 });
@@ -63,7 +63,7 @@ test("bounded history pruning leaves the independent provider inbox intact", asy
   const pruned = await s.t.mutation(internal.machines.pruneHistory, { before });
   expect(pruned).toEqual({ deleted: 500, more: true });
   expect(await s.t.mutation(internal.machines.pruneHistory, { before })).toEqual({ deleted: 4, more: false });
-  expect(await historyOf(s.t, "payment", s.id)).toEqual([]);
+  expect(await listHistoryOf(s.t, "payment", s.id)).toEqual([]);
   expect(await s.t.run((ctx) => ctx.db.query("providerEvents").collect())).toHaveLength(1);
   expect(
     await s.t.mutation(internal.order.orders.providerEvent, { orderId: s.id, eventId: "auth", event: { type: "AUTHORISED", authorisationId: "a1" } }),

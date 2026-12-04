@@ -207,7 +207,7 @@ export const dueNow = rawInternalMutation({
     if (!due) return null;
     // eslint-disable-next-line machines/no-direct-state-writes -- a playground's skipped wait: only the deadline moves, and the loop is woken below
     await ctx.db.patch("orders", orderId, { state: due });
-    await ctx.scheduler.runAfter(0, internal.machines.wakeTimers, {});
+    await ctx.scheduler.runAfter(0, internal.machines.wakeTimerLoop, {});
     return null;
   },
 });

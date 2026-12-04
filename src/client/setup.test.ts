@@ -3,7 +3,7 @@ import { convexTest } from "convex-test";
 import { componentsGeneric, type GenericDataModel, type GenericQueryCtx } from "convex/server";
 import { test } from "vitest";
 import type { ComponentApi } from "../component/_generated/component.js";
-import { historyOf as readHistory, register } from "../test.js";
+import { listHistoryOf as readHistory, register } from "../test.js";
 import schema from "./fixtures/schema.fixture.js";
 
 // The library's tests run on the fixtures' schema and machines (./fixtures),
@@ -18,9 +18,9 @@ export function initFixtureTest() {
 }
 
 /** A row's history, oldest first. */
-export const historyOf = (t: { run<R>(fn: (ctx: { runQuery: GenericQueryCtx<GenericDataModel>["runQuery"] }) => Promise<R>): Promise<R> }, machine: string, subject: string) =>
+export const listHistoryOf = (t: { run<R>(fn: (ctx: { runQuery: GenericQueryCtx<GenericDataModel>["runQuery"] }) => Promise<R>): Promise<R> }, machine: string, subject: string) =>
   readHistory(t, components.stateMachines, machine, subject);
 
-export { advance, asInternal, leap, oneRun, throughInternal, workerJobs } from "../test.js";
+export { advanceTime, getInternalCtx, leapTime, runLoopOnce, runAsInternal, listWorkerJobs } from "../test.js";
 
 test("setup", () => {});

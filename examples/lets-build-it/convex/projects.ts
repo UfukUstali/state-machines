@@ -110,6 +110,6 @@ export const history = query({
   returns: paginationResultValidator(historyEntry),
   handler: async (ctx, { projectId, paginationOpts }) => {
     if (!(await owned(ctx, projectId))) return { page: [], isDone: true, continueCursor: "" };
-    return await project.history(ctx, projectId, { paginationOpts, order: "desc" });
+    return await project.listHistory(ctx, projectId, { paginationOpts, order: "desc" });
   },
 });

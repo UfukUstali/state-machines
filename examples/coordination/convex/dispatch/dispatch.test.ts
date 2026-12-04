@@ -3,7 +3,7 @@ import { makeFunctionReference } from "convex/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { advance, codeOf, initConvexTest } from "../test.setup";
+import { advanceTime, codeOf, initConvexTest } from "../test.setup";
 import { delivery, OFFER_MS } from "./delivery";
 
 // Scenario 5: offers to drivers in turn with a 30-second timeout, the trip,
@@ -44,12 +44,12 @@ describe("dispatch", () => {
     expect(await d.state(pizza)).toEqual({ kind: "offered", driver: dee, passedOn: [], expiresAt: Date.now() + OFFER_MS });
     expect(await d.as(eli, pizza, ACCEPT)).toMatchObject({ reasons: ["Only the driver holding this delivery can do that."] });
 
-    await advance(d.t, 20_000);
+    await advanceTime(d.t, 20_000);
     await d.as(dee, pizza, ACCEPT);
     expect(await d.state(pizza)).toEqual({ kind: "assigned", driver: dee });
     expect(await d.available(dee)).toBe(false);
     // Accepting left `offered`, and its deadline with it.
-    await advance(d.t, OFFER_MS);
+    await advanceTime(d.t, OFFER_MS);
     expect((await d.state(pizza)).kind).toBe("assigned");
 
     await d.as(dee, pizza, PICK_UP);
@@ -84,7 +84,7 @@ describe("dispatch", () => {
     const d = await setup("Dee", "Eli");
     const [dee, eli] = d.drivers;
     const pizza = await d.order("Pizza");
-    await advance(d.t, OFFER_MS);
+    await advanceTime(d.t, OFFER_MS);
     // The timer chose: the next driver, with a fresh 30 seconds.
     expect(await d.state(pizza)).toEqual({ kind: "offered", driver: eli, passedOn: [dee], expiresAt: Date.now() + OFFER_MS });
     const steps = await d.t.withIdentity({ subject: eli }).query(api.dispatch.functions.nextSteps, { deliveryId: pizza });
@@ -121,9 +121,9 @@ describe("dispatch", () => {
     const pizza = await d.order("Pizza");
     for (let index = 0; index < d.drivers.length; index++) {
       expect(await d.state(pizza)).toMatchObject({ kind: "offered", driver: d.drivers[index], expiresAt: Date.now() + OFFER_MS });
-      await advance(d.t, OFFER_MS - 1);
+      await advanceTime(d.t, OFFER_MS - 1);
       expect((await d.state(pizza)).kind).toBe("offered");
-      await advance(d.t, 1);
+      await advanceTime(d.t, 1);
     }
     expect(await d.state(pizza)).toEqual({ kind: "ready_for_pickup", passedOn: d.drivers });
   });
@@ -131,11 +131,11 @@ describe("dispatch", () => {
   test("declining halfway through an offer gives the next driver a full 30 seconds", async () => {
     const d = await setup("Dee", "Eli");
     const pizza = await d.order("Pizza");
-    await advance(d.t, OFFER_MS / 2);
+    await advanceTime(d.t, OFFER_MS / 2);
     await d.as(d.drivers[0], pizza, { type: "DECLINE" });
-    await advance(d.t, OFFER_MS / 2);
+    await advanceTime(d.t, OFFER_MS / 2);
     expect(await d.state(pizza)).toMatchObject({ kind: "offered", driver: d.drivers[1] });
-    await advance(d.t, OFFER_MS / 2);
+    await advanceTime(d.t, OFFER_MS / 2);
     expect((await d.state(pizza)).kind).toBe("ready_for_pickup");
   });
 
@@ -185,7 +185,7 @@ describe("the driver's position, every few seconds, on a row of its own", () => 
     const d = await onTheWay();
     const before = await d.row(d.pizza);
     for (let step = 1; step <= 3; step++) {
-      await advance(d.t, 3_000);
+      await advanceTime(d.t, 3_000);
       await d.t.withIdentity({ subject: d.dee }).mutation(api.dispatch.functions.ping, { deliveryId: d.pizza, ...ping(step) });
     }
     expect(await d.row(d.pizza)).toEqual(before);

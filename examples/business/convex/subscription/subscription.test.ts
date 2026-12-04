@@ -1,7 +1,7 @@
 import { codeOf } from "../test.code";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
-import { advance, created, errorOf, historyOf, initConvexTest, internalRun, timersOf } from "../test.setup";
+import { advanceTime, created, errorOf, listHistoryOf, initConvexTest, internalRun, timersOf } from "../test.setup";
 import { DAY, GRACE_MS, PERIOD_MS, TRIAL_MS, subscription } from "./subscription";
 
 // Scenario 2: a SaaS subscription. The trial, the dunning retries and pauses
@@ -40,7 +40,7 @@ async function setup(account = "acme") {
 // Past the trial, so the subscription is active.
 async function activeSetup(account?: string) {
   const s = await setup(account);
-  await advance(s.t, TRIAL_MS + 1_000, 60 * 60 * 1000);
+  await advanceTime(s.t, TRIAL_MS + 1_000, 60 * 60 * 1000);
   expect((await s.state()).kind).toBe("active");
   return s;
 }
@@ -55,13 +55,13 @@ describe("the subscription's own timers", () => {
 
     // Staying put keeps the trial's deadline. The plan is the row's, so the
     // state doesn't change at all.
-    await advance(s.t, 3 * DAY, 60 * 60 * 1000);
+    await advanceTime(s.t, 3 * DAY, 60 * 60 * 1000);
     expect(await s.change({ type: "CHANGE_PLAN", plan: "pro" })).toMatchObject({ from: "trialing", to: "trialing" });
     expect(await s.row()).toMatchObject({ plan: "pro", state: { kind: "trialing" } });
     expect(await s.timers()).toEqual(trial);
     expect(await s.adjustments()).toEqual([]);
 
-    await advance(s.t, 11 * DAY + 1_000, 60 * 60 * 1000);
+    await advanceTime(s.t, 11 * DAY + 1_000, 60 * 60 * 1000);
     expect(await s.row()).toMatchObject({
       plan: "pro",
       state: { kind: "active", periodStart: expect.any(Number), periodEnd: expect.any(Number) },
@@ -71,7 +71,7 @@ describe("the subscription's own timers", () => {
   test("a downgrade halfway through the period is credited for the half left", async () => {
     const s = await activeSetup();
     await s.change({ type: "CHANGE_PLAN", plan: "pro" });
-    await advance(s.t, PERIOD_MS / 2, 60 * 60 * 1000);
+    await advanceTime(s.t, PERIOD_MS / 2, 60 * 60 * 1000);
     expect(await s.change({ type: "CHANGE_PLAN", plan: "basic" })).toMatchObject({ from: "active", to: "active" });
     expect(await s.row()).toMatchObject({ plan: "basic", state: { kind: "active" } });
     expect((await s.adjustments()).map((item) => [item.from, item.to, item.amount])).toEqual([
@@ -96,9 +96,9 @@ describe("the subscription's own timers", () => {
     // The timer is at the date the customer picked: `at: "resumeAt"`.
     expect(await s.state()).toMatchObject({ kind: "paused", resumeAt });
     expect(await s.timers()).toMatchObject([{ event: "RESUME_DUE", dueAt: resumeAt }]);
-    await advance(s.t, 10 * DAY - 60_000, 60 * 60 * 1000);
+    await advanceTime(s.t, 10 * DAY - 60_000, 60 * 60 * 1000);
     expect((await s.state()).kind).toBe("paused");
-    await advance(s.t, 120_000, 1_000);
+    await advanceTime(s.t, 120_000, 1_000);
     expect(await s.state()).toMatchObject({
       kind: "active",
       periodStart: expect.toSatisfy((at: number) => at >= resumeAt && at < resumeAt + 2_000),
@@ -106,7 +106,7 @@ describe("the subscription's own timers", () => {
 
     await s.change({ type: "PAUSE", resumeAt: Date.now() + 20 * DAY });
     expect(await s.change({ type: "RESUME" })).toMatchObject({ from: "paused", to: "active" });
-    await advance(s.t, 25 * DAY, 60 * 60 * 1000);
+    await advanceTime(s.t, 25 * DAY, 60 * 60 * 1000);
     expect((await s.state()).kind).toBe("active");
   });
 
@@ -156,7 +156,7 @@ describe("the provider's webhooks", () => {
     await s.webhook("evt_failed", { type: "PAYMENT_FAILED", occurredAt: failedAt, invoiceId: "in_1" });
     expect(await s.state()).toMatchObject({ kind: "past_due", retries: 0, nextRetryAt: failedAt + DAY });
     expect(await s.timers()).toMatchObject([{ event: "RETRY_DUE", dueAt: failedAt + DAY }]);
-    await advance(s.t, DAY + 1_000, 60_000);
+    await advanceTime(s.t, DAY + 1_000, 60_000);
     // The provider's retry renewed it, with a new period from then.
     expect(await s.state()).toMatchObject({
       kind: "active",
@@ -172,12 +172,12 @@ describe("the provider's webhooks", () => {
       [1, 3],
       [2, 7],
     ]) {
-      await advance(s.t, failedAt + (day - 1) * DAY + 1_000 - Date.now(), 60_000);
+      await advanceTime(s.t, failedAt + (day - 1) * DAY + 1_000 - Date.now(), 60_000);
       expect(await s.state(), `day ${day - 1}`).toMatchObject({ kind: "past_due", retries, nextRetryAt: failedAt + day * DAY });
     }
-    await advance(s.t, failedAt + 7 * DAY + 1_000 - Date.now(), 60_000);
+    await advanceTime(s.t, failedAt + 7 * DAY + 1_000 - Date.now(), 60_000);
     expect(await s.state()).toMatchObject({ kind: "grace", invoiceId: "in_1" });
-    await advance(s.t, GRACE_MS, 60_000);
+    await advanceTime(s.t, GRACE_MS, 60_000);
     expect(await s.state()).toMatchObject({ kind: "canceled", reason: "unpaid" });
   });
 
@@ -185,7 +185,7 @@ describe("the provider's webhooks", () => {
     const s = await activeSetup("broke_inc");
     const failedAt = Date.now();
     await s.webhook("evt_failed", { type: "PAYMENT_FAILED", occurredAt: failedAt, invoiceId: "in_1" });
-    await advance(s.t, 7 * DAY + 1_000, 60_000);
+    await advanceTime(s.t, 7 * DAY + 1_000, 60_000);
     expect((await s.state()).kind).toBe("grace");
     // Without `RENEWED: paid` on grace, this compiles and is refused.
     const now = Date.now();
@@ -194,7 +194,7 @@ describe("the provider's webhooks", () => {
       from: "grace",
       to: "active",
     });
-    await advance(s.t, GRACE_MS, 60 * 60 * 1000);
+    await advanceTime(s.t, GRACE_MS, 60 * 60 * 1000);
     expect((await s.state()).kind).toBe("active");
   });
 
@@ -209,7 +209,7 @@ describe("the provider's webhooks", () => {
     });
     // Leaving past_due dropped the retry's timer.
     expect(await s.timers()).toEqual([]);
-    await advance(s.t, 8 * DAY, 60 * 60 * 1000);
+    await advanceTime(s.t, 8 * DAY, 60 * 60 * 1000);
     expect(await s.state()).toMatchObject({ kind: "canceled", reason: "requested" });
   });
 });
@@ -240,11 +240,11 @@ describe("what the types and the runtime catch, and what they don't", () => {
     const spread = vi
       .spyOn(codeOf(subscription).effects, "retryCharge")
       .mockImplementation(async (_ctx, { state }) => ({ ...state, kind: "charging" }) as never);
-    await advance(s.t, DAY + 30_000, 1_000);
+    await advanceTime(s.t, DAY + 30_000, 1_000);
     expect((await s.state()).kind).toBe("past_due");
     expect(spread).toHaveBeenCalledTimes(1); // its retry is a minute after its deadline
     expect(await s.customer.run((ctx) => subscription.inspect(ctx, s.id))).toMatchObject({ timers: [{ event: "RETRY_DUE", dueAt: failedAt + DAY }] });
-    expect(await s.t.query(internal.machines.failingTimers, {})).toEqual([
+    expect(await s.t.query(internal.machines.listFailingTimers, {})).toEqual([
       {
         machine: "subscription",
         subject: s.id,
@@ -258,10 +258,10 @@ describe("what the types and the runtime catch, and what they don't", () => {
     ]);
     // The fix ships; an operator retries the timer, and it delivers.
     spread.mockRestore();
-    expect(await s.t.mutation(internal.machines.retryTimers, { machine: "subscription", event: "RETRY_DUE" })).toBe(1);
-    await advance(s.t, 1_000, 100);
+    expect(await s.t.mutation(internal.machines.retryFailingTimers, { machine: "subscription", event: "RETRY_DUE" })).toBe(1);
+    await advanceTime(s.t, 1_000, 100);
     expect((await s.state()).kind).not.toBe("past_due");
-    expect(await s.t.query(internal.machines.failingTimers, {})).toEqual([]);
+    expect(await s.t.query(internal.machines.listFailingTimers, {})).toEqual([]);
   });
 
   test("a row from before a deploy: its steps are recorded, and nothing says which rules made them", async () => {
@@ -281,7 +281,7 @@ describe("what the types and the runtime catch, and what they don't", () => {
       eventId: "evt_1",
       event: { type: "PAYMENT_FAILED", occurredAt: Date.now(), invoiceId: "in_1" },
     });
-    const [step] = await historyOf(t, "subscription", id);
+    const [step] = await listHistoryOf(t, "subscription", id);
     expect(step).toMatchObject({ event: "PAYMENT_FAILED", from: "active", to: "past_due", by: "server" });
     expect(Object.keys(step).filter((key) => /version|rev/i.test(key))).toEqual([]);
   });

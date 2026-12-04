@@ -4,7 +4,7 @@ import { v, type GenericId } from "convex/values";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ComponentApi } from "../../component/_generated/component.js";
-import { advance, historyOf, leap, oneRun, register, workerJobs } from "../../test.js";
+import { advanceTime, listHistoryOf, leapTime, runLoopOnce, register, listWorkerJobs } from "../../test.js";
 import { defineMachine, defineMachines, timerLimits, TIMER_WORKER } from "../machine.js";
 import { modules } from "../setup.test.js";
 import { grinder, CHECK_EVERY_MS, COUNT_EVERY_MS, jug, machines, relay, RELAY_MS, REST_MS, STEAM_MS, till } from "./machines.fixture.js";
@@ -27,9 +27,9 @@ function initCoffeeTest() {
 type T = ReturnType<typeof initCoffeeTest>;
 type Ctx = Parameters<Parameters<T["run"]>[0]>[0];
 type Failure = { machine: string; subject: string; state: string; event: string; dueAt: number; error: string; attempts: number; retryAt: number };
-const failing = (t: T) => t.query(makeFunctionReference<"query", Record<string, never>, Failure[]>("coffee/machines.fixture:failingTimers"), {});
-const retryTimers = makeFunctionReference<"mutation", { machine?: string; state?: string; event?: string }, number>("coffee/machines.fixture:retryTimers");
-const wakeTimers = (t: T) => t.mutation(makeFunctionReference<"mutation", Record<string, never>, null>("coffee/machines.fixture:wakeTimers"), {});
+const failing = (t: T) => t.query(makeFunctionReference<"query", Record<string, never>, Failure[]>("coffee/machines.fixture:listFailingTimers"), {});
+const retryFailingTimers = makeFunctionReference<"mutation", { machine?: string; state?: string; event?: string }, number>("coffee/machines.fixture:retryFailingTimers");
+const wakeTimerLoop = (t: T) => t.mutation(makeFunctionReference<"mutation", Record<string, never>, null>("coffee/machines.fixture:wakeTimerLoop"), {});
 
 async function created<Id>(result: Promise<{ status: string; id?: Id }>) {
   const done = await result;
@@ -109,11 +109,11 @@ describe("an order's timers", () => {
     expect(await orderState(t, id)).toEqual({ kind: "waiting", shots: 1, startBy: placedAt + START_WITHIN_MS });
     const asked = await t.run((ctx) => order.inspect(ctx, id));
     expect(asked?.timers).toEqual([{ event: "NOBODY_STARTED", dueAt: placedAt + START_WITHIN_MS }]);
-    await advance(t, START_WITHIN_MS - 1_000);
+    await advanceTime(t, START_WITHIN_MS - 1_000);
     expect((await orderState(t, id)).kind).toBe("waiting");
-    await advance(t, 1_000);
+    await advanceTime(t, 1_000);
     expect(await orderState(t, id)).toEqual({ kind: "refunded", reason: "Nobody started it." });
-    expect((await historyOf(t, components.stateMachines, "order", id)).map(({ event, to, by, at }) => [event, to, by, at - placedAt])).toEqual([
+    expect((await listHistoryOf(t, components.stateMachines, "order", id)).map(({ event, to, by, at }) => [event, to, by, at - placedAt])).toEqual([
       ["PLACE", "waiting", "customer", 0],
       ["NOBODY_STARTED", "refunded", "timer", START_WITHIN_MS],
     ]);
@@ -123,17 +123,17 @@ describe("an order's timers", () => {
   test("started at one minute: nothing fires at two, and it's ready three minutes after it started", async () => {
     const t = initCoffeeTest();
     const id = await place(t);
-    await advance(t, 60_000);
+    await advanceTime(t, 60_000);
     const startedAt = Date.now();
     await send(t, id, { type: "START", barista: "sam" });
     expect(await orderState(t, id)).toEqual({ kind: "brewing", shots: 1, barista: "sam", brewedBy: startedAt + BREW_MS });
-    await advance(t, 60_000);
+    await advanceTime(t, 60_000);
     expect((await orderState(t, id)).kind).toBe("brewing");
-    await advance(t, BREW_MS - 60_000 - 1_000);
+    await advanceTime(t, BREW_MS - 60_000 - 1_000);
     expect((await orderState(t, id)).kind).toBe("brewing");
-    await advance(t, 1_000);
+    await advanceTime(t, 1_000);
     expect(await orderState(t, id)).toEqual({ kind: "ready", readyAt: startedAt + BREW_MS, collectBy: startedAt + BREW_MS + COLLECT_WITHIN_MS });
-    expect((await historyOf(t, components.stateMachines, "order", id)).map(({ event, by }) => [event, by])).toEqual([
+    expect((await listHistoryOf(t, components.stateMachines, "order", id)).map(({ event, by }) => [event, by])).toEqual([
       ["PLACE", "customer"],
       ["START", "barista"],
       ["BREWED", "timer"],
@@ -145,11 +145,11 @@ describe("an order's timers", () => {
     const t = initCoffeeTest();
     const id = await place(t);
     const { startBy } = (await orderState(t, id)) as { startBy: number };
-    await advance(t, 30_000);
+    await advanceTime(t, 30_000);
     for (let shot = 0; shot < 3; shot++) expect(await send(t, id, { type: "ADD_SHOT" })).toMatchObject({ status: "done", from: "waiting", to: "waiting" });
     expect(await send(t, id, { type: "ADD_SHOT" })).toEqual({ status: "rejected", code: "GUARD_BLOCKED", reasons: ["That's already four shots."] });
     expect(await orderState(t, id)).toEqual({ kind: "waiting", shots: 4, startBy });
-    await advance(t, startBy - Date.now());
+    await advanceTime(t, startBy - Date.now());
     expect((await orderState(t, id)).kind).toBe("refunded");
   });
 
@@ -157,7 +157,7 @@ describe("an order's timers", () => {
     const t = initCoffeeTest();
     const id = await place(t);
     await send(t, id, { type: "START", barista: "sam" });
-    await advance(t, BREW_MS);
+    await advanceTime(t, BREW_MS);
     expect((await orderState(t, id)).kind).toBe("ready");
     await send(t, id, { type: "COLLECT" });
     expect(await orderState(t, id)).toEqual({ kind: "collected", collectedAt: Date.now() });
@@ -168,7 +168,7 @@ describe("an order's timers", () => {
     expect(pending.worker.sort()).toEqual(["loop:loop", "monitor:monitor"]);
     expect(await t.run(async (ctx) => await ctx.db.system.query("_scheduled_functions").collect())).toEqual([]);
     // And it stays collected past every deadline it ever had.
-    await advance(t, COLLECT_WITHIN_MS);
+    await advanceTime(t, COLLECT_WITHIN_MS);
     expect((await orderState(t, id)).kind).toBe("collected");
   });
 });
@@ -178,16 +178,16 @@ describe("the loop's sleep", () => {
     const t = initCoffeeTest();
     const id = await place(t);
     await send(t, id, { type: "START", barista: "sam" });
-    await advance(t, BREW_MS);
+    await advanceTime(t, BREW_MS);
     await send(t, id, { type: "COLLECT" });
     // Asleep until the collectBy it had while ready: it wakes once, finds nothing due, and stops.
-    expect((await workerJobs(t)).map((job) => job.name).sort()).toEqual(["loop:loop", "monitor:monitor"]);
-    await advance(t, COLLECT_WITHIN_MS);
-    expect(await workerJobs(t)).toEqual([]);
+    expect((await listWorkerJobs(t)).map((job) => job.name).sort()).toEqual(["loop:loop", "monitor:monitor"]);
+    await advanceTime(t, COLLECT_WITHIN_MS);
+    expect(await listWorkerJobs(t)).toEqual([]);
     const before = await counts(t);
-    await leap(t, 24 * 3_600_000);
+    await leapTime(t, 24 * 3_600_000);
     expect(await counts(t)).toEqual(before);
-    expect(await workerJobs(t)).toEqual([]);
+    expect(await listWorkerJobs(t)).toEqual([]);
   });
 
   test("a deadline more than a minute away, set while the loop sleeps until a later one, fires on time", async () => {
@@ -195,91 +195,91 @@ describe("the loop's sleep", () => {
     const open = (name: string, countBy: number) => created(t.run((ctx) => till.create(ctx, { name }, { type: "OPEN", countBy })));
     const late = Date.now() + 600_000;
     await open("late", late);
-    await advance(t, 60_000);
-    expect((await workerJobs(t)).find((job) => job.name === "loop:loop")?.at).toBe(late);
+    await advanceTime(t, 60_000);
+    expect((await listWorkerJobs(t)).find((job) => job.name === "loop:loop")?.at).toBe(late);
     const countBy = Date.now() + 180_000;
     const soon = await open("soon", countBy);
-    await advance(t, 180_000 - 1_000);
+    await advanceTime(t, 180_000 - 1_000);
     expect(await t.run(async (ctx) => (await ctx.db.get("tills", soon))!.state)).toEqual({ kind: "open", counts: 0, countBy });
-    await advance(t, 1_000);
+    await advanceTime(t, 1_000);
     expect(await t.run(async (ctx) => (await ctx.db.get("tills", soon))!.state)).toEqual({ kind: "open", counts: 1, countBy: countBy + COUNT_EVERY_MS });
-    expect((await historyOf(t, components.stateMachines, "till", soon)).find((fact) => fact.event === "COUNT")?.at).toBe(countBy);
+    expect((await listHistoryOf(t, components.stateMachines, "till", soon)).find((fact) => fact.event === "COUNT")?.at).toBe(countBy);
   });
 
   test("a deadline far off, or a nonsense one, is never handed to the scheduler: the loop sleeps at most a week, and other timers still fire", async () => {
     const t = initCoffeeTest();
     const never = await created(t.run((ctx) => till.create(ctx, { name: "never" }, { type: "OPEN", countBy: Number.MAX_SAFE_INTEGER })));
-    await advance(t, 1_000);
-    expect((await workerJobs(t)).find((job) => job.name === "loop:loop")?.at).toBe(Date.now() - 1_000 + timerLimits.maxSleepMs);
+    await advanceTime(t, 1_000);
+    expect((await listWorkerJobs(t)).find((job) => job.name === "loop:loop")?.at).toBe(Date.now() - 1_000 + timerLimits.maxSleepMs);
     const id = await place(t);
-    await advance(t, START_WITHIN_MS);
+    await advanceTime(t, START_WITHIN_MS);
     expect(await orderState(t, id)).toEqual({ kind: "refunded", reason: "Nobody started it." });
     expect(await failing(t)).toEqual([]);
     expect(await t.run(async (ctx) => (await ctx.db.get("tills", never))!.state)).toEqual({ kind: "open", counts: 0, countBy: Number.MAX_SAFE_INTEGER });
     // A week on, the loop wakes, finds nothing due, and sleeps another week.
-    const woke = (await workerJobs(t)).find((job) => job.name === "loop:loop")!.at;
-    await leap(t, woke - Date.now());
-    expect((await workerJobs(t)).find((job) => job.name === "loop:loop")?.at).toBe(woke + timerLimits.maxSleepMs);
+    const woke = (await listWorkerJobs(t)).find((job) => job.name === "loop:loop")!.at;
+    await leapTime(t, woke - Date.now());
+    expect((await listWorkerJobs(t)).find((job) => job.name === "loop:loop")?.at).toBe(woke + timerLimits.maxSleepMs);
     expect(await t.run(async (ctx) => (await ctx.db.get("tills", never))!.state)).toMatchObject({ kind: "open", counts: 0 });
   });
 });
 
 describe("deadlines written without the library", () => {
-  test("a migration's deadlines wait while nothing wakes the loop, and after wakeTimers the past ones go at once, the later ones on time", async () => {
+  test("a migration's deadlines wait while nothing wakes the loop, and after wakeTimerLoop the past ones go at once, the later ones on time", async () => {
     const t = initCoffeeTest();
     // An order that went nowhere: the worker is registered, and fully asleep once its deadline has passed unused.
     const cancelled = await place(t, "fay");
     await send(t, cancelled, { type: "CANCEL" });
     const old = await seedBrewing(t, ["bo", "cy", "di", "ed"]);
-    await advance(t, START_WITHIN_MS);
-    expect(await workerJobs(t)).toEqual([]);
+    await advanceTime(t, START_WITHIN_MS);
+    expect(await listWorkerJobs(t)).toEqual([]);
     // The migration, after the deploy that adds the timer: two overdue, one due in 15 minutes, one in 20.
     const migratedAt = Date.now();
     const dues = [migratedAt - 600_000, migratedAt - 1_000, migratedAt + 900_000, migratedAt + 1_200_000];
     await migrate(t, old, dues);
     // Nothing tells the loop: ten minutes on, even the overdue ones wait.
-    await leap(t, 600_000);
+    await leapTime(t, 600_000);
     expect(await kinds(t)).toEqual({ refunded: 1, brewing: 4 });
-    await wakeTimers(t);
-    await advance(t, 0);
+    await wakeTimerLoop(t);
+    await advanceTime(t, 0);
     expect((await orderState(t, old[0])).kind).toBe("ready");
     expect((await orderState(t, old[1])).kind).toBe("ready");
     expect(await orderState(t, old[2])).toMatchObject({ kind: "brewing", brewedBy: dues[2] });
     // The later ones fire at their deadline.
-    await advance(t, dues[2] - Date.now() - 1_000);
+    await advanceTime(t, dues[2] - Date.now() - 1_000);
     expect((await orderState(t, old[2])).kind).toBe("brewing");
-    await advance(t, 1_000);
+    await advanceTime(t, 1_000);
     expect(await orderState(t, old[2])).toEqual({ kind: "ready", readyAt: dues[2], collectBy: dues[2] + COLLECT_WITHIN_MS });
-    await advance(t, dues[3] - Date.now());
+    await advanceTime(t, dues[3] - Date.now());
     expect(await orderState(t, old[3])).toMatchObject({ kind: "ready", readyAt: dues[3] });
     console.log("COUNT migration", JSON.stringify(await counts(t)));
   });
 
-  test("wakeTimers registers a worker no step ever did, and the loop delivers a migration's deadlines", async () => {
+  test("wakeTimerLoop registers a worker no step ever did, and the loop delivers a migration's deadlines", async () => {
     const t = initCoffeeTest();
     const old = await seedBrewing(t, ["bo", "cy"]);
     const dues = [Date.now() - 1_000, Date.now() + 90_000];
     await migrate(t, old, dues);
-    await leap(t, 600_000);
+    await leapTime(t, 600_000);
     expect(await registered(t)).toBe(false);
     expect(await kinds(t)).toEqual({ brewing: 2 });
-    await wakeTimers(t);
+    await wakeTimerLoop(t);
     expect(await registered(t)).toBe(true);
-    await advance(t, 0);
+    await advanceTime(t, 0);
     expect((await orderState(t, old[0])).kind).toBe("ready");
     // Overdue by then: it went in the same run.
     expect((await orderState(t, old[1])).kind).toBe("ready");
-    expect((await historyOf(t, components.stateMachines, "order", old[0])).map(({ event, by }) => [event, by])).toEqual([["BREWED", "timer"]]);
+    expect((await listHistoryOf(t, components.stateMachines, "order", old[0])).map(({ event, by }) => [event, by])).toEqual([["BREWED", "timer"]]);
   });
 
   test("a library step that sets a deadline wakes the loop, which picks up a migration's deadlines too", async () => {
     const t = initCoffeeTest();
     const old = await seedBrewing(t, ["bo", "cy"]);
     await migrate(t, old, [Date.now() - 1_000, Date.now() - 2_000]);
-    await advance(t, 60_000);
+    await advanceTime(t, 60_000);
     expect(await kinds(t)).toEqual({ brewing: 2 });
     await place(t, "fay");
-    await advance(t, 0);
+    await advanceTime(t, 0);
     expect(await kinds(t)).toEqual({ ready: 2, waiting: 1 });
   });
 });
@@ -293,8 +293,8 @@ describe("the order of delivery", () => {
       for (let index = 0; index < 30; index++) await ctx.db.insert("orders", { customer: `c${index}`, state: { kind: "waiting", shots: 1, startBy: now - 1_000 - index } });
       return await ctx.db.insert("tills", { name: "old", state: { kind: "open", counts: 0, countBy: now - 60_000 } });
     });
-    await wakeTimers(t);
-    await oneRun(t);
+    await wakeTimerLoop(t);
+    await runLoopOnce(t);
     expect(await t.run(async (ctx) => (await ctx.db.get("tills", till))!.state)).toMatchObject({ kind: "open", counts: 1 });
     expect(await kinds(t)).toEqual({ refunded: timerLimits.batch - 1, waiting: 30 - timerLimits.batch + 1 });
     // The oldest orders went: the ones due last are still waiting.
@@ -308,19 +308,19 @@ describe("timers that repeat, and ones that fail", () => {
     const t = initCoffeeTest();
     // An order first, so the worker is asleep until its deadline when the grinder comes on: switching on pings it awake.
     await place(t);
-    await advance(t, 10_000);
+    await advanceTime(t, 10_000);
     const onAt = Date.now();
     const id = await created(t.run((ctx) => grinder.create(ctx, { name: "Mazzer" }, { type: "SWITCH_ON" })));
     const state = () => t.run(async (ctx) => (await ctx.db.get("grinders", id))!.state);
     expect(await state()).toEqual({ kind: "on", checks: 0, checkBy: onAt + CHECK_EVERY_MS });
-    await advance(t, CHECK_EVERY_MS);
+    await advanceTime(t, CHECK_EVERY_MS);
     expect(await state()).toEqual({ kind: "on", checks: 1, checkBy: onAt + 2 * CHECK_EVERY_MS });
-    await advance(t, 2 * CHECK_EVERY_MS);
+    await advanceTime(t, 2 * CHECK_EVERY_MS);
     expect(await state()).toEqual({ kind: "on", checks: 3, checkBy: onAt + 4 * CHECK_EVERY_MS });
     await t.run((ctx) => grinder.send(ctx, id, { type: "SWITCH_OFF" }));
-    await advance(t, 3 * CHECK_EVERY_MS);
+    await advanceTime(t, 3 * CHECK_EVERY_MS);
     expect(await state()).toEqual({ kind: "off" });
-    expect((await historyOf(t, components.stateMachines, "grinder", id)).map(({ event }) => event)).toEqual(["SWITCH_ON", "CHECK", "CHECK", "CHECK", "SWITCH_OFF"]);
+    expect((await listHistoryOf(t, components.stateMachines, "grinder", id)).map(({ event }) => event)).toEqual(["SWITCH_ON", "CHECK", "CHECK", "CHECK", "SWITCH_OFF"]);
   });
 
   test("a step that leaves its deadline in the past is a failure: the row is unchanged, and the rest of the batch is delivered", async () => {
@@ -329,7 +329,7 @@ describe("timers that repeat, and ones that fail", () => {
     const open = (name: string) => created(t.run((ctx) => till.create(ctx, { name }, { type: "OPEN", countBy })));
     const [jammed, good] = [await open("jammed"), await open("good")];
     const state = (id: GenericId<"tills">) => t.run(async (ctx) => (await ctx.db.get("tills", id))!.state);
-    await advance(t, 90_000);
+    await advanceTime(t, 90_000);
     expect(await state(good)).toEqual({ kind: "open", counts: 1, countBy: countBy + COUNT_EVERY_MS });
     expect(await state(jammed)).toEqual({ kind: "open", counts: 0, countBy });
     expect(await failing(t)).toEqual([
@@ -339,12 +339,12 @@ describe("timers that repeat, and ones that fail", () => {
       },
     ]);
     // Its history has only the opening: the failed step was undone.
-    expect((await historyOf(t, components.stateMachines, "till", jammed)).map(({ event }) => event)).toEqual(["OPEN"]);
+    expect((await listHistoryOf(t, components.stateMachines, "till", jammed)).map(({ event }) => event)).toEqual(["OPEN"]);
     // inspect still shows it, overdue.
     expect((await t.run((ctx) => till.inspect(ctx, jammed)))?.timers).toEqual([{ event: "COUNT", dueAt: countBy }]);
     // Closed, it has no deadline: its failure is stale, and the loop clears it when it next wakes, for that retry.
     await t.run((ctx) => till.send(ctx, jammed, { type: "CLOSE" }));
-    await advance(t, 60_000);
+    await advanceTime(t, 60_000);
     expect(await failing(t)).toEqual([]);
     expect(await state(jammed)).toEqual({ kind: "closed" });
   });
@@ -355,55 +355,55 @@ describe("timers that repeat, and ones that fail", () => {
     const [big] = await brewing(t, 1, 4, "big");
     const small = await brewing(t, 2, 1, "small");
     const { brewedBy } = (await orderState(t, big)) as { brewedBy: number };
-    await advance(t, BREW_MS);
+    await advanceTime(t, BREW_MS);
     for (const id of small) expect((await orderState(t, id)).kind).toBe("ready");
     expect(await orderState(t, big)).toEqual({ kind: "brewing", shots: 4, barista: "sam", brewedBy });
     const first = await failing(t);
     expect(first).toEqual([{ machine: "order", subject: big, state: "brewing", event: "BREWED", dueAt: brewedBy, error: "The frother jammed on a four-shot order.", attempts: 1, retryAt: brewedBy + 60_000 }]);
     // A minute later it's tried again, and fails again: the next try is five minutes after that.
-    await advance(t, 60_000);
+    await advanceTime(t, 60_000);
     expect(await failing(t)).toMatchObject([{ attempts: 2, retryAt: brewedBy + 60_000 + 300_000 }]);
     expect((await orderState(t, big)).kind).toBe("brewing");
     // The fix deploys. The row heals at its next try, on its own.
     await setBug(t, "frother", false);
-    await advance(t, 300_000 - 1_000);
+    await advanceTime(t, 300_000 - 1_000);
     expect((await orderState(t, big)).kind).toBe("brewing");
-    await advance(t, 1_000);
+    await advanceTime(t, 1_000);
     expect(await orderState(t, big)).toEqual({ kind: "ready", readyAt: brewedBy + 360_000, collectBy: brewedBy + 360_000 + COLLECT_WITHIN_MS });
     expect(await failing(t)).toEqual([]);
   });
 
-  test(`once ${timerLimits.failingCap} rows fail on one timer, it isn't scanned until retryTimers`, async () => {
+  test(`once ${timerLimits.failingCap} rows fail on one timer, it isn't scanned until retryFailingTimers`, async () => {
     const t = initCoffeeTest();
     await setBug(t, "frother", true);
     const big = await brewing(t, timerLimits.failingCap + 5, 4, "big");
     const [small] = await brewing(t, 1, 1, "small");
-    await advance(t, BREW_MS);
+    await advanceTime(t, BREW_MS);
     expect(await failing(t)).toHaveLength(timerLimits.failingCap);
     // The timer is paused: the five big orders never tried, and the small one behind them, wait.
     expect(await kinds(t)).toEqual({ brewing: big.length + 1 });
     expect((await orderState(t, small)).kind).toBe("brewing");
     // Past the first retry: still paused, nothing tried again.
-    await advance(t, 120_000);
+    await advanceTime(t, 120_000);
     expect((await failing(t)).every((failure) => failure.attempts === 1)).toBe(true);
     expect(await kinds(t)).toEqual({ brewing: big.length + 1 });
     // Fixed, and retried: every row goes through.
     await setBug(t, "frother", false);
-    expect(await t.mutation(retryTimers, { machine: "order", state: "waiting" })).toBe(0);
-    expect(await t.mutation(retryTimers, { machine: "order", state: "brewing", event: "BREWED" })).toBe(timerLimits.failingCap);
-    await advance(t, 1_000);
+    expect(await t.mutation(retryFailingTimers, { machine: "order", state: "waiting" })).toBe(0);
+    expect(await t.mutation(retryFailingTimers, { machine: "order", state: "brewing", event: "BREWED" })).toBe(timerLimits.failingCap);
+    await advanceTime(t, 1_000);
     expect(await kinds(t)).toEqual({ ready: big.length + 1 });
     expect(await failing(t)).toEqual([]);
   });
 });
 
 describe("one event, a timer in two states", () => {
-  test(`a failure in one state doesn't pause or delay the other's, even at ${timerLimits.failingCap} rows, and failingTimers names the state`, async () => {
+  test(`a failure in one state doesn't pause or delay the other's, even at ${timerLimits.failingCap} rows, and listFailingTimers names the state`, async () => {
     const t = initCoffeeTest();
     const steam = (name: string) => t.run((ctx) => jug.create(ctx, { name }, { type: "STEAM" }));
     const state = (id: GenericId<"jugs">) => t.run(async (ctx) => (await ctx.db.get("jugs", id))!.state);
     const warm = await created(steam("warm"));
-    await advance(t, STEAM_MS);
+    await advanceTime(t, STEAM_MS);
     const restedBy = Date.now() + REST_MS;
     expect(await state(warm)).toEqual({ kind: "resting", doneBy: restedBy });
     // The thermometer sticks, and a whole run of jugs fail as they finish steaming: DONE in steaming is paused.
@@ -413,19 +413,19 @@ describe("one event, a timer in two states", () => {
       for (let index = 0; index < timerLimits.failingCap; index++) ids.push(await created(jug.create(ctx, { name: `jug${index}` }, { type: "STEAM" })));
       return ids;
     });
-    await advance(t, STEAM_MS);
+    await advanceTime(t, STEAM_MS);
     const failures = await failing(t);
     expect(failures).toHaveLength(timerLimits.failingCap);
     expect(failures[0]).toMatchObject({ machine: "jug", state: "steaming", event: "DONE", error: "The thermometer is stuck.", attempts: 1 });
     // DONE in resting is its own timer: it fires on time.
-    await advance(t, restedBy - Date.now() - 1_000);
+    await advanceTime(t, restedBy - Date.now() - 1_000);
     expect((await state(warm)).kind).toBe("resting");
-    await advance(t, 1_000);
+    await advanceTime(t, 1_000);
     expect(await state(warm)).toEqual({ kind: "cold" });
-    expect((await historyOf(t, components.stateMachines, "jug", warm)).find((fact) => fact.to === "cold")?.at).toBe(restedBy);
+    expect((await listHistoryOf(t, components.stateMachines, "jug", warm)).find((fact) => fact.to === "cold")?.at).toBe(restedBy);
     expect((await state(stuck[0])).kind).toBe("steaming");
-    expect(await t.mutation(retryTimers, { machine: "jug", state: "resting" })).toBe(0);
-    expect(await t.mutation(retryTimers, { machine: "jug", state: "steaming", event: "DONE" })).toBe(timerLimits.failingCap);
+    expect(await t.mutation(retryFailingTimers, { machine: "jug", state: "resting" })).toBe(0);
+    expect(await t.mutation(retryFailingTimers, { machine: "jug", state: "steaming", event: "DONE" })).toBe(timerLimits.failingCap);
   });
 });
 
@@ -436,14 +436,14 @@ describe("many at once", () => {
       for (let index = 0; index < 300; index++) await order.create(ctx, { customer: `c${index}` }, { type: "PLACE" });
     });
     const before = await counts(t);
-    await advance(t, START_WITHIN_MS - 1_000);
+    await advanceTime(t, START_WITHIN_MS - 1_000);
     expect(await kinds(t)).toEqual({ waiting: 300 });
     const waited = await counts(t);
-    // `advance` runs three rounds of scheduled functions at each instant, and the loop delivers one batch a round, all at
+    // `advanceTime` runs three rounds of scheduled functions at each instant, and the loop delivers one batch a round, all at
     // the deadline on the fake clock: a little longer lets it drain.
-    await advance(t, 1_000);
+    await advanceTime(t, 1_000);
     expect((await kinds(t)).refunded).toBeGreaterThan(0);
-    await advance(t, 1_000);
+    await advanceTime(t, 1_000);
     expect(await kinds(t)).toEqual({ refunded: 300 });
     const after = await counts(t);
     const burst = Object.fromEntries(Object.entries(after).map(([name, count]) => [name, count - (waited[name] ?? 0)]));
@@ -479,16 +479,16 @@ describe("timers under links", () => {
   test("a deadline set four links below a timer's delivery fires on time, and nothing under the delivery pings the loop", async () => {
     const t = initCoffeeTest();
     const { head, tail } = await chain(t);
-    await oneRun(t);
+    await runLoopOnce(t);
     debug.mockClear();
-    await advance(t, RELAY_MS);
+    await advanceTime(t, RELAY_MS);
     expect(await relayKind(t, head)).toBe("fired");
     expect(await relayKind(t, tail)).toBe("armed");
     expect(pings(debug)).toBe(0);
     // The loop found the tail's deadline by looking again, and delivers it at its deadline, not before.
-    await advance(t, RELAY_MS - 100);
+    await advanceTime(t, RELAY_MS - 100);
     expect(await relayKind(t, tail)).toBe("armed");
-    await advance(t, 100);
+    await advanceTime(t, 100);
     expect(await relayKind(t, tail)).toBe("fired");
     expect(pings(debug)).toBe(0);
   });
@@ -496,14 +496,14 @@ describe("timers under links", () => {
   test("the same chain started by a caller pings once, from its deepest hop, and the tail fires on time", async () => {
     const t = initCoffeeTest();
     const { head, tail } = await chain(t);
-    await oneRun(t);
+    await runLoopOnce(t);
     debug.mockClear();
     await t.run((ctx) => relay.send(ctx, head, { type: "PUSH" }));
     expect(await relayKind(t, tail)).toBe("armed");
     expect(pings(debug)).toBe(1);
-    await advance(t, RELAY_MS - 100);
+    await advanceTime(t, RELAY_MS - 100);
     expect(await relayKind(t, tail)).toBe("armed");
-    await advance(t, 100);
+    await advanceTime(t, 100);
     expect(await relayKind(t, tail)).toBe("fired");
   });
 });
@@ -533,7 +533,7 @@ describe("the catalog's checks", () => {
     const cupMachine = defineMachine(shop, rules("cups", { at: "drinkBy" }, { COLD: { to: "empty" } }) as never, code as never);
     const jug = defineMachine(shop, rules("jugs", { at: "drinkBy", after: 1_000 }, { COLD: { to: "empty", guard: "thirsty" } }) as never, code as never);
     try {
-      defineMachines(shop, [mug, cupMachine, jug], { component: fake, ...(catalogTimers ? { functions: { deliver: fake, timerWork: fake, timerRun: fake } } : {}) });
+      defineMachines(shop, [mug, cupMachine, jug], { component: fake, ...(catalogTimers ? { functions: { deliverEvent: fake, findDueTimers: fake, deliverDueTimers: fake } } : {}) });
       return "";
     } catch (error) {
       return (error as Error).message;
@@ -550,9 +550,9 @@ describe("the catalog's checks", () => {
 
   test("without the catalog's `functions`, a catalog with timers says what to add, once for all its machines", () => {
     const problems = define(false);
-    expect(problems).toContain("mug, cup, jug have timers or ignore links, which run through three of the app's functions: the stateMachines component's loop calls timerWork and timerRun");
+    expect(problems).toContain("mug, cup, jug have timers or ignore links, which run through three of the app's functions: the stateMachines component's loop calls findDueTimers and deliverDueTimers");
     expect(problems).toContain("Pass the catalog `functions: internal.machines`");
-    expect(problems).toContain("add to convex/machines.ts:\n  export const { deliver, timerWork, timerRun, failingTimers, retryTimers, wakeTimers, pruneHistory } = machines.functions();");
+    expect(problems).toContain("add to convex/machines.ts:\n  export const { deliverEvent, findDueTimers, deliverDueTimers, listFailingTimers, retryFailingTimers, wakeTimerLoop, pruneHistory } = machines.defineFunctions();");
     expect(problems.match(/component's loop/g)).toHaveLength(1);
     // A catalog with no timers needs neither the loop nor its component.
     const plain = defineSchema({ cups: defineTable({ state: v.union(v.object({ kind: v.literal("full") }), v.object({ kind: v.literal("empty") })) }) });
@@ -571,14 +571,14 @@ describe("the catalog's checks", () => {
       await still.send(ctx, made, { type: "DRINK" });
       return made as string;
     });
-    expect((await historyOf(t, components.stateMachines, "cup", id)).map((fact) => fact.to)).toEqual(["full", "empty"]);
+    expect((await listHistoryOf(t, components.stateMachines, "cup", id)).map((fact) => fact.to)).toEqual(["full", "empty"]);
     const worker = await (t as unknown as { runInComponent<R>(path: string, fn: (ctx: Ctx) => Promise<R>): Promise<R> }).runInComponent("stateMachines/batchWorker", async (ctx) => ({
       workers: await ctx.db.query("workers" as never).collect(),
       workerState: await ctx.db.query("workerState" as never).collect(),
       scheduled: await ctx.db.system.query("_scheduled_functions").collect(),
     }));
     expect(worker).toEqual({ workers: [], workerState: [], scheduled: [] });
-    expect(await workerJobs(t)).toEqual([]);
+    expect(await listWorkerJobs(t)).toEqual([]);
   });
 
   test("the worker has one name, and the catalog reports pending deadlines from the state", async () => {
@@ -586,8 +586,8 @@ describe("the catalog's checks", () => {
     const t = initCoffeeTest();
     const id = await place(t);
     const internal = await t.run(async (ctx) => {
-      const { asInternal } = await import("../../test.js");
-      const inner = await asInternal(machines, ctx);
+      const { getInternalCtx } = await import("../../test.js");
+      const inner = await getInternalCtx(machines, ctx);
       return { survey: await order.survey(inner, id) };
     });
     const { startBy } = (await orderState(t, id)) as { startBy: number };

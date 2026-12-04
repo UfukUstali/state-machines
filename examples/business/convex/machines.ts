@@ -15,7 +15,7 @@ import { firstResponse, lifecycle, resolution } from "./ticket/ticket";
 // if machines on one row don't take the same start events, if a link or a
 // create doesn't line up, or if a timer's deadline has no index. Every
 // machine's timers are deadlines in its states, delivered by the component's
-// loop: timerWork finds the rows due, timerRun delivers each.
+// loop: findDueTimers finds the rows due, deliverDueTimers delivers each.
 export const machines: Machines<typeof schema> = defineMachines(
   schema,
   [payment, fulfillment, subscription, review, approval, lifecycle, firstResponse, resolution, job],
@@ -23,10 +23,10 @@ export const machines: Machines<typeof schema> = defineMachines(
 );
 
 // Due timers and isolated ignore links share one branded delivery mutation,
-// deliver. A timer is delivered only if its row still holds that deadline.
+// deliverEvent. A timer is delivered only if its row still holds that deadline.
 // Operator recovery and bounded retention, separate from provider inboxes: a
 // timer whose step throws is recorded and retried after a backoff, 1 minute
-// then 5, without holding up other rows. failingTimers lists it, and once
-// fixed, retryTimers tries it now. A seed, import or migration that writes
-// deadlines without the machines calls wakeTimers after.
-export const { deliver, timerWork, timerRun, failingTimers, retryTimers, wakeTimers, pruneHistory } = machines.functions();
+// then 5, without holding up other rows. listFailingTimers lists it, and once
+// fixed, retryFailingTimers tries it now. A seed, import or migration that writes
+// deadlines without the machines calls wakeTimerLoop after.
+export const { deliverEvent, findDueTimers, deliverDueTimers, listFailingTimers, retryFailingTimers, wakeTimerLoop, pruneHistory } = machines.defineFunctions();

@@ -16,7 +16,7 @@ import { machines } from "./machines";
 //
 // The internal ones' ctx also carries the internal brand, which `server`
 // events (the pipeline's SUCCEEDED), server start events and purge need, and
-// which the operator's reads (failingTimers) need from a query. Only these
+// which the operator's reads (listFailingTimers) need from a query. Only these
 // builders add it, and clients can't call internal functions.
 export const { mutation, internalMutation, internalQuery } = machines;
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { advance, created, historyOf, initConvexTest, internalRun, errorOf, timersOf, workerJobs } from "../test.setup";
+import { advanceTime, created, listHistoryOf, initConvexTest, internalRun, errorOf, timersOf, listWorkerJobs } from "../test.setup";
 import { AUTO_CLOSE_MS, DAY, HOUR, lifecycle } from "./ticket";
 
 // Scenario 4: a support ticket, with three machines on one row: the
@@ -40,7 +40,7 @@ describe("the clocks", () => {
     expect(await s.timers("firstResponse")).toMatchObject([{ event: "MISSED", dueAt: openedAt + HOUR }]);
     expect(await s.timers("resolution")).toMatchObject([{ event: "MISSED", dueAt: openedAt + 4 * HOUR }]);
 
-    await advance(s.t, 30 * 60_000);
+    await advanceTime(s.t, 30 * 60_000);
     // One step, three machines: the lifecycle tells both clocks.
     expect(await s.agent({ type: "ASK_CUSTOMER" })).toMatchObject({
       from: "open",
@@ -49,14 +49,14 @@ describe("the clocks", () => {
     expect((await s.row()).resolutionState).toEqual({ kind: "paused", remainingMs: 3.5 * HOUR });
 
     // Two days with the customer, well past 4 hours: nothing breaches.
-    await advance(s.t, 2 * DAY, 60_000);
+    await advanceTime(s.t, 2 * DAY, 60_000);
     expect((await s.row()).resolutionState.kind).toBe("paused");
     await s.reply();
     const resumedAt = Date.now();
     expect((await s.row()).resolutionState).toEqual({ kind: "running", dueAt: resumedAt + 3.5 * HOUR });
     expect(await s.timers("resolution")).toMatchObject([{ event: "MISSED", dueAt: resumedAt + 3.5 * HOUR }]);
 
-    await advance(s.t, HOUR, 60_000);
+    await advanceTime(s.t, HOUR, 60_000);
     // The first response was met already, so that clock refuses the news.
     expect(await s.agent({ type: "SOLVE" })).toMatchObject({
       to: "solved",
@@ -65,13 +65,13 @@ describe("the clocks", () => {
     // The auto-close's deadline is part of the solved state: the library set it on entering.
     expect((await s.row()).lifecycleState).toEqual({ kind: "solved", solvedAt: Date.now(), closesAt: Date.now() + AUTO_CLOSE_MS });
     expect(await timersOf(s.t, "lifecycle", s.id)).toEqual([{ event: "AUTO_CLOSE", dueAt: Date.now() + AUTO_CLOSE_MS }]);
-    await advance(s.t, AUTO_CLOSE_MS + 60_000, 60 * 60_000);
+    await advanceTime(s.t, AUTO_CLOSE_MS + 60_000, 60 * 60_000);
     expect((await s.row()).lifecycleState).toEqual({ kind: "closed", closedAt: expect.any(Number) });
   });
 
   test("no reply in time breaches the first response; a later refusal is recorded in the sender's history", async () => {
     const s = await setup("normal");
-    await advance(s.t, 8 * HOUR + 60_000, 60_000);
+    await advanceTime(s.t, 8 * HOUR + 60_000, 60_000);
     expect((await s.row()).firstResponseState).toEqual({ kind: "breached", breachedAt: expect.any(Number) });
     expect(await s.agent({ type: "AGENT_REPLY" })).toMatchObject({
       status: "done",
@@ -79,8 +79,8 @@ describe("the clocks", () => {
       to: "open",
     });
     // The clock records its birth and breach; the sender records the ignored refusal.
-    expect((await historyOf(s.t, "firstResponse", s.id)).map((step) => step.event)).toEqual(["OPEN", "MISSED"]);
-    expect((await historyOf(s.t, "lifecycle", s.id)).at(-1)).toMatchObject({
+    expect((await listHistoryOf(s.t, "firstResponse", s.id)).map((step) => step.event)).toEqual(["OPEN", "MISSED"]);
+    expect((await listHistoryOf(s.t, "lifecycle", s.id)).at(-1)).toMatchObject({
       event: "AGENT_REPLY",
       kind: "ignored",
       reasons: [`firstResponse ${s.id} refused RESPONDED: breached is final. Nothing more can happen.`],
@@ -90,7 +90,7 @@ describe("the clocks", () => {
   test("a breached resolution clock stays breached through a pause, a reply and the solve", async () => {
     const s = await setup("urgent");
     await s.agent({ type: "AGENT_REPLY" });
-    await advance(s.t, 4 * HOUR + 60_000, 60_000);
+    await advanceTime(s.t, 4 * HOUR + 60_000, 60_000);
     expect((await s.row()).resolutionState).toMatchObject({ kind: "breached" });
     for (const send of [() => s.agent({ type: "ASK_CUSTOMER" }), s.reply, () => s.agent({ type: "SOLVE" })])
       expect((await send()).status).toBe("done");
@@ -103,18 +103,18 @@ describe("the clocks", () => {
 
   test("a customer reply within 7 days reopens it with the time that was left, and the auto-close is off", async () => {
     const s = await setup("urgent");
-    await advance(s.t, 59 * 60_000);
+    await advanceTime(s.t, 59 * 60_000);
     await s.agent({ type: "SOLVE" });
     expect((await s.row()).resolutionState).toEqual({ kind: "met", remainingMs: 3 * HOUR + 60_000 });
 
-    await advance(s.t, 3 * DAY, 60 * 60_000);
+    await advanceTime(s.t, 3 * DAY, 60 * 60_000);
     expect(await s.reply()).toMatchObject({
       from: "solved",
       to: "open",
     });
     expect((await s.row()).resolutionState).toEqual({ kind: "running", dueAt: Date.now() + 3 * HOUR + 60_000 });
     // Past the first auto-close, and past the time that was left.
-    await advance(s.t, 5 * DAY, 60 * 60_000);
+    await advanceTime(s.t, 5 * DAY, 60 * 60_000);
     expect(await s.row()).toMatchObject({ lifecycleState: { kind: "open" }, resolutionState: { kind: "breached" } });
   });
 });
@@ -164,12 +164,12 @@ test("forced internal purge takes every sibling's deadlines with it and records 
   expect(await s.t.run((ctx) => ctx.db.get("tickets", s.id))).toBeNull();
   for (const machine of ["lifecycle", "firstResponse", "resolution"]) {
     expect(await timersOf(s.t, machine, s.id)).toEqual([]);
-    expect((await historyOf(s.t, machine, s.id)).at(-1)).toMatchObject({ kind: "purged", event: "", to: "", by: "server" });
+    expect((await listHistoryOf(s.t, machine, s.id)).at(-1)).toMatchObject({ kind: "purged", event: "", to: "", by: "server" });
   }
   // Past every deadline the row had, nothing runs or fails, and the timers' loop is asleep.
-  await advance(s.t, 5 * HOUR);
-  expect(await s.t.query(internal.machines.failingTimers, {})).toEqual([]);
-  expect(await workerJobs(s.t)).toEqual([]);
+  await advanceTime(s.t, 5 * HOUR);
+  expect(await s.t.query(internal.machines.listFailingTimers, {})).toEqual([]);
+  expect(await listWorkerJobs(s.t)).toEqual([]);
 });
 
 test("purge refuses public code and unfinished siblings, then accepts a final row", async () => {
@@ -177,9 +177,9 @@ test("purge refuses public code and unfinished siblings, then accepts a final ro
   expect(await errorOf(s.t.run((ctx) => lifecycle.purge(ctx as never, s.id)))).toMatchObject({ code: "INTERNAL_ONLY" });
   expect(await errorOf(internalRun(s.t, (ctx) => lifecycle.purge(ctx, s.id)))).toMatchObject({ code: "NOT_FINAL" });
   expect(await s.timers("resolution")).toHaveLength(1);
-  await advance(s.t, 4 * HOUR + 1_000, HOUR);
+  await advanceTime(s.t, 4 * HOUR + 1_000, HOUR);
   await s.agent({ type: "SOLVE" });
-  await advance(s.t, AUTO_CLOSE_MS + 1_000, HOUR);
+  await advanceTime(s.t, AUTO_CLOSE_MS + 1_000, HOUR);
   await internalRun(s.t, (ctx) => lifecycle.purge(ctx, s.id));
   expect(await s.t.run((ctx) => ctx.db.get("tickets", s.id))).toBeNull();
 });
@@ -187,7 +187,7 @@ test("purge refuses public code and unfinished siblings, then accepts a final ro
 test("a closed ticket with a met resolution clock needs force because that clock can reopen", async () => {
   const s = await setup();
   await s.agent({ type: "SOLVE" });
-  await advance(s.t, AUTO_CLOSE_MS + 1_000, HOUR);
+  await advanceTime(s.t, AUTO_CLOSE_MS + 1_000, HOUR);
   expect((await s.row()).lifecycleState.kind).toBe("closed");
   expect(await errorOf(internalRun(s.t, (ctx) => lifecycle.purge(ctx, s.id)))).toMatchObject({ code: "NOT_FINAL" });
   await internalRun(s.t, (ctx) => lifecycle.purge(ctx, s.id, { force: true }));

@@ -150,7 +150,7 @@ day (over whiteboard, a light editorial notebook and blueprint).
     the statechart level (in PR diagrams and the live admin viewer) without digging down
     into syntax.
 - Diagrams in the guide use the real viewer (`@viewer/Diagram`, `@viewer/Mini`) and
-  `stateDiagram` on the tea example's real manifest (`examples/tea`, the order machine), isolated from saved
+  `drawStateDiagram` on the tea example's real manifest (`examples/tea`, the order machine), isolated from saved
   viewer settings (`persist={false}`), switching to vertical on narrow screens.
 - Preserve legacy `/#step-1..7`, `/#chapter-1..5`, `/example` and `/guide/diagrams` links via redirects.
 - See `README.md` for narrow checks. Keep builds background-priority and Chromium at

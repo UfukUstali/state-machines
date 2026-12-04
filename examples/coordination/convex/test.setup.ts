@@ -2,11 +2,11 @@
 import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
 import { vi } from "vitest";
-import { register, workerJobs } from "@convex-dev/state-machines/test";
+import { register, listWorkerJobs } from "@convex-dev/state-machines/test";
 import { components } from "./_generated/api";
 import { machines } from "./machines";
 import schema from "./schema";
-export { asInternal, throughInternal } from "@convex-dev/state-machines/test";
+export { getInternalCtx, runAsInternal } from "@convex-dev/state-machines/test";
 
 // Multiple dots in the file name, so the Convex bundler skips this file.
 // Every test instance gets the package's component, with the Batch Worker
@@ -26,12 +26,12 @@ export type Test = ReturnType<typeof initConvexTest>;
 // own due time, so what it schedules is due from then. The timers' loop is a
 // job in the component's Batch Worker, which sleeps until the next deadline, so each timer is
 // delivered exactly at its deadline.
-export async function advance(t: Test, ms: number) {
+export async function advanceTime(t: Test, ms: number) {
   const until = Date.now() + ms;
   for (;;) {
     await settle(t);
     const jobs = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
-    const due = [...jobs.filter((job) => job.state.kind === "pending").map((job) => job.scheduledTime), ...(await workerJobs(t)).map((job) => job.at)];
+    const due = [...jobs.filter((job) => job.state.kind === "pending").map((job) => job.scheduledTime), ...(await listWorkerJobs(t)).map((job) => job.at)];
     const next = Math.min(...due);
     if (!(next <= until)) break;
     vi.advanceTimersByTime(Math.max(0, next - Date.now()));
@@ -59,7 +59,7 @@ export async function codeOf(promise: Promise<unknown>) {
 }
 
 /** A row's history, newest first, as the history component keeps it. Empty for a machine with `history: false`. */
-export async function historyOf(t: Test, machine: string, subject: string) {
+export async function listHistoryOf(t: Test, machine: string, subject: string) {
   const list = await t.run((ctx) => ctx.runQuery(components.stateMachines.lib.list, { machine, subject, order: "desc", paginationOpts: { numItems: 1000, cursor: null } }));
   return list.page;
 }

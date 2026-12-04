@@ -172,7 +172,7 @@ export const seedBrewing = rawInternalMutation({
 });
 
 // Raw "migration": writes deadlines onto those rows with no library call, then wakes the
-// loop with wakeTimers, which `wake: false` leaves out. The first `past` in the past, then
+// loop with wakeTimerLoop, which `wake: false` leaves out. The first `past` in the past, then
 // alternately +30 s and +75 s.
 export const migrate = rawInternalMutation({
   args: { prefix: v.string(), past: v.number(), wake: v.optional(v.boolean()) },
@@ -201,7 +201,7 @@ export const migrate = rawInternalMutation({
       });
       written.push({ id: row._id, dueAt });
     }
-    if (wake) await ctx.runMutation(internal.machines.wakeTimers, {});
+    if (wake) await ctx.runMutation(internal.machines.wakeTimerLoop, {});
     return { now, written };
   },
 });

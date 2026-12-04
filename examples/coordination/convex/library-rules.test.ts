@@ -4,7 +4,7 @@ import { convexTest } from "convex-test";
 import { v } from "convex/values";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { defineMachine, defineMachines } from "@convex-dev/state-machines";
-import { asInternal } from "@convex-dev/state-machines/test";
+import { getInternalCtx } from "@convex-dev/state-machines/test";
 import { components, internal } from "./_generated/api";
 import { withComponent } from "./test.setup";
 
@@ -49,21 +49,21 @@ afterEach(() => { vi.restoreAllMocks(); vi.clearAllTimers(); vi.useRealTimers();
 
 async function setup() {
   const t = withComponent(convexTest(schema, modules));
-  const created = await t.run(async (ctx) => offer.create(await asInternal(machines, ctx), {}, { type: "CREATE" }));
+  const created = await t.run(async (ctx) => offer.create(await getInternalCtx(machines, ctx), {}, { type: "CREATE" }));
   if (created.status !== "done") throw new Error("Not created.");
   const state = () => t.run(async (ctx) => (await ctx.db.get("offers", created.id))!.state);
   return { t, id: created.id, state };
 }
 // The loop's delivery of ELAPSED, at its deadline.
 const elapse = (p: Awaited<ReturnType<typeof setup>>, dueAt: number) =>
-  p.t.run(async (ctx) => machines.deliver(await asInternal(machines, ctx), { machine: "offer", id: p.id, event: "ELAPSED", dueAt }));
+  p.t.run(async (ctx) => machines.deliverEvent(await getInternalCtx(machines, ctx), { machine: "offer", id: p.id, event: "ELAPSED", dueAt }));
 
 test("a stay keeps the after deadline, whatever the effect returns", async () => {
   const p = await setup();
   const before = await p.state();
   expect(before).toEqual({ kind: "offered", round: 0, elapsesAt: Date.now() + 30_000 });
   vi.setSystemTime(Date.now() + 15_000);
-  await p.t.run(async (ctx) => offer.send(await asInternal(machines, ctx), p.id, { type: "REOFFER" }));
+  await p.t.run(async (ctx) => offer.send(await getInternalCtx(machines, ctx), p.id, { type: "REOFFER" }));
   expect(await p.state()).toEqual({ ...before, round: 1 });
 });
 
@@ -194,9 +194,9 @@ test("send returns the row's state after its links", async () => {
   });
   const catalog = defineMachines(schema, [sender], { component });
   const t = withComponent(convexTest(schema, modules));
-  const created = await t.run(async (ctx) => sender.create(await asInternal(catalog, ctx), {}, { type: "CREATE" }));
+  const created = await t.run(async (ctx) => sender.create(await getInternalCtx(catalog, ctx), {}, { type: "CREATE" }));
   if (created.status !== "done") throw new Error("Not created.");
-  expect(await t.run(async (ctx) => sender.send(await asInternal(catalog, ctx), created.id, { type: "GO" })))
+  expect(await t.run(async (ctx) => sender.send(await getInternalCtx(catalog, ctx), created.id, { type: "GO" })))
     .toMatchObject({ status: "done", from: "offered", to: "finished" });
   expect((await t.run((ctx) => ctx.db.get("offers", created.id)))!.state.kind).toBe("finished");
 });

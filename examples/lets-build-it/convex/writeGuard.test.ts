@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { kinds } from "./fixtures/writes.fixture";
-import { historyOf, initConvexTest } from "./test.setup";
+import { listHistoryOf, initConvexTest } from "./test.setup";
 
 // App code can't change a machine's state, or delete its row, without the
 // machine; can't reach the raw db, server events or purge from a public
@@ -45,7 +45,7 @@ async function setup(build = true) {
   const row = () => base.run(async (ctx) => (await ctx.db.get("projects", projectId))!);
   const building = async () => ((await row()).state as { building: Id<"versions"> }).building;
   const credits = () => base.run(async (ctx) => (await ctx.db.query("accounts").first())!.credits);
-  const tables = async () => [await base.run((ctx) => ctx.db.query("versions").collect()), await historyOf(base, "project", projectId)];
+  const tables = async () => [await base.run((ctx) => ctx.db.query("versions").collect()), await listHistoryOf(base, "project", projectId)];
   return { t, base, projectId, row, building, credits, tables, attempt: (kind: Kind) => codeOf(t.mutation(write, { kind, projectId })) };
 }
 

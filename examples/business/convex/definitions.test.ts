@@ -67,7 +67,7 @@ test("definitions refuse self re-entry, machine payloads, empty on or transition
 
 // A catalog's options, with its timers on the component's loop.
 const ref = (name: string) => makeFunctionReference(`timerProbe.fixture:${name}`) as never;
-const options = { component: components.stateMachines, functions: { deliver: ref("fire"), timerWork: ref("timerWork"), timerRun: ref("timerRun") } };
+const options = { component: components.stateMachines, functions: { deliverEvent: ref("fire"), findDueTimers: ref("findDueTimers"), deliverDueTimers: ref("deliverDueTimers") } };
 
 test("the catalog accepts rollback below an isolated timer receiver", () => {
   const state = v.union(v.object({ kind: v.literal("running") }), v.object({ kind: v.literal("done") }));

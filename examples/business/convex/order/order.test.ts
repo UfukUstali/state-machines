@@ -2,7 +2,7 @@ import { codeOf } from "../test.code";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { advance, created, errorOf, historyOf, initConvexTest, internalRun, timersOf, workerJobs } from "../test.setup";
+import { advanceTime, created, errorOf, listHistoryOf, initConvexTest, internalRun, timersOf, listWorkerJobs } from "../test.setup";
 import { fulfillment } from "./fulfillment";
 import { payment, WINDOW_MS } from "./payment";
 
@@ -64,7 +64,7 @@ describe("the order's two machines", () => {
     });
 
     // The window's timer asks the provider to capture; its answer comes back as an event.
-    await advance(t.t, WINDOW_MS + 1_000);
+    await advanceTime(t.t, WINDOW_MS + 1_000);
     expect((await t.order(id)).paymentState).toEqual({
       kind: "captured",
       chargeId: "ch_auth_1",
@@ -85,7 +85,7 @@ describe("the order's two machines", () => {
     const t = await setup();
     const id = await t.place(t.ana, t.mug, 1);
     await t.authorise(id, "slow_1"); // the provider won't answer the capture by itself
-    await advance(t.t, WINDOW_MS + 1_000);
+    await advanceTime(t.t, WINDOW_MS + 1_000);
     expect((await t.order(id)).paymentState.kind).toBe("capturing");
     expect((await t.fulfill(id, { type: "PACK" })).status).toBe("done");
 
@@ -137,7 +137,7 @@ describe("the order's two machines", () => {
 
     // Leaving `authorised` dropped the window's timer: no capture an hour on.
     expect(await timersOf(t.t, "payment", id)).toEqual([]);
-    await advance(t.t, 60 * 60 * 1000);
+    await advanceTime(t.t, 60 * 60 * 1000);
     expect((await t.order(id)).paymentState.kind).toBe("voided");
   });
 
@@ -145,7 +145,7 @@ describe("the order's two machines", () => {
     const t = await setup();
     const id = await t.place(t.ana, t.mug, 1);
     await t.authorise(id);
-    await advance(t.t, WINDOW_MS + 1_000);
+    await advanceTime(t.t, WINDOW_MS + 1_000);
     expect(await t.ana.mutation(api.order.orders.cancel, { orderId: id })).toMatchObject({
       status: "rejected",
       code: "NOT_ACCEPTED",
@@ -169,7 +169,7 @@ describe("the order's two machines", () => {
     const t = await setup();
     const id = await t.place(t.ana, t.mug, 3);
     expect(await t.stock(t.mug)).toBe(2);
-    await advance(t.t, WINDOW_MS + 1_000);
+    await advanceTime(t.t, WINDOW_MS + 1_000);
     expect(await t.order(id)).toMatchObject({
       paymentState: { kind: "voided", reason: "unpaid" },
       fulfillmentState: { kind: "cancelled" },
@@ -181,7 +181,7 @@ describe("the order's two machines", () => {
     const t = await setup();
     const id = await t.place(t.ana, t.mug, 1);
     await t.authorise(id, "declined_1");
-    await advance(t.t, WINDOW_MS + 1_000);
+    await advanceTime(t.t, WINDOW_MS + 1_000);
     expect(await t.order(id)).toMatchObject({
       paymentState: { kind: "voided", reason: "declined" },
       fulfillmentState: { kind: "cancelled" },
@@ -193,7 +193,7 @@ describe("the order's two machines", () => {
     const t = await setup();
     const id = await t.place(t.ana, t.mug, 2);
     await t.authorise(id);
-    await advance(t.t, WINDOW_MS + 1_000);
+    await advanceTime(t.t, WINDOW_MS + 1_000);
     for (const event of [{ type: "PACK" }, t.ship, { type: "DELIVERED" }] as const) await t.fulfill(id, event);
 
     expect(await t.fulfill(id, { type: "RETURN_RECEIVED" })).toMatchObject({
@@ -201,7 +201,7 @@ describe("the order's two machines", () => {
       to: "returned",
     });
     expect(await t.stock(t.mug)).toBe(5);
-    await advance(t.t, 1_000);
+    await advanceTime(t.t, 1_000);
     expect((await t.order(id)).paymentState).toMatchObject({ kind: "refunded", chargeId: "ch_auth_1" });
   });
 });
@@ -265,7 +265,7 @@ describe("declared links", () => {
       reason: "unpaid",
       voidedAt: Date.now(),
     }));
-    await advance(t.t, WINDOW_MS + 1_000);
+    await advanceTime(t.t, WINDOW_MS + 1_000);
     expect(await t.order(id)).toMatchObject({
       paymentState: { kind: "voided", reason: "unpaid" },
       fulfillmentState: { kind: "cancelled" },
@@ -285,7 +285,7 @@ describe("birth is one transaction", () => {
     expect(await t.t.run((ctx) => ctx.db.query("orders").collect())).toEqual([]);
     // Nothing was scheduled, the timers' loop wasn't woken, and nothing was recorded: pruning all history finds no row.
     expect(await t.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).toEqual([]);
-    expect(await workerJobs(t.t)).toEqual([]);
+    expect(await listWorkerJobs(t.t)).toEqual([]);
     expect(await t.t.mutation(internal.machines.pruneHistory, { before: Date.now() + 1_000 })).toEqual({ deleted: 0, more: false });
   });
 
@@ -314,6 +314,6 @@ describe("birth is one transaction", () => {
     await t.provider(first, "same", event);
     expect(await errorOf(t.provider(second, "same", event))).toMatchObject({ code: "EVENT_ID_REUSED" });
     expect((await t.order(second)).paymentState.kind).toBe("awaiting");
-    expect((await historyOf(t.t, "payment", second)).map((step) => step.event)).toEqual(["PLACE"]);
+    expect((await listHistoryOf(t.t, "payment", second)).map((step) => step.event)).toEqual(["PLACE"]);
   });
 });

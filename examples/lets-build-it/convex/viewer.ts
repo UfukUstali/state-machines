@@ -14,19 +14,19 @@ import { machines } from "./machines";
 // (`read: async (ctx) => isAdmin(await ctx.auth.getUserIdentity())`), and
 // leave `send` out.
 declare const process: { env: Record<string, string | undefined> };
-const viewer = machines.viewer({
+const viewer = machines.defineViewer({
   read: () => process.env.MACHINES_VIEWER === "1",
   send: () => process.env.MACHINES_VIEWER_SEND === "1",
 });
 
-export const { overview, counts, rows, row, send } = viewer.functions();
+export const { getOverview, countRowsByState, listRows, findRow, sendEvent } = viewer.defineFunctions();
 
 // A public demo (the docs site's playground) caps how many rows anyone can make between its resets.
-export const create = mutation({
-  args: viewerArgs.create,
+export const createRow = mutation({
+  args: viewerArgs.createRow,
   handler: async (ctx, args) => {
     const most = Number(process.env.MACHINES_VIEWER_MAX_ROWS ?? Infinity);
     if ((await ctx.db.query("projects").take(most)).length >= most) return { status: "rejected" as const, code: "NOT_ALLOWED", reasons: ["The playground is full until its next reset, within the hour."] };
-    return await viewer.create(ctx, args);
+    return await viewer.createRow(ctx, args);
   },
 });

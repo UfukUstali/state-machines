@@ -2,7 +2,7 @@ import { callbacks } from "../../capture.setup";
 import { makeFunctionReference } from "convex/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
-import { advance, codeOf, initConvexTest, timersOf } from "../test.setup";
+import { advanceTime, codeOf, initConvexTest, timersOf } from "../test.setup";
 import { kyc, LINK_MS, MAX_RESENDS } from "./kyc";
 
 // Scenario 4: email, identity, appeal, and an admin's suspension that comes
@@ -80,16 +80,16 @@ describe("email", () => {
   test("a link works for 15 minutes, and a resend starts a new 15 with a new link", async () => {
     const k = await setup();
     const old = await k.token();
-    await advance(k.t, 10 * 60_000);
+    await advanceTime(k.t, 10 * 60_000);
     await k.sendAll({ type: "RESEND" });
     // The deadline moves on resend, and stays in the state for a countdown.
     expect(await k.state()).toMatchObject({ resends: 1 });
     expect(await k.timers()).toEqual([{ event: "LINK_EXPIRED", dueAt: Date.now() + LINK_MS }]);
     expect((await k.send({ type: "VERIFY_EMAIL", token: old })).status).toBe("rejected");
 
-    await advance(k.t, 10 * 60_000);
+    await advanceTime(k.t, 10 * 60_000);
     expect((await k.state()).kind).toBe("email_unverified");
-    await advance(k.t, 5 * 60_000);
+    await advanceTime(k.t, 5 * 60_000);
     expect(await k.state()).toEqual({ kind: "link_expired", resends: 1 });
     await k.sendAll({ type: "RESEND" });
     expect(await k.state()).toMatchObject({ kind: "email_unverified", resends: 2 });
@@ -191,19 +191,19 @@ describe("suspension, and going back to where it was", () => {
   test("suspending keeps the link's state as it is, and lifting gives the link a fresh 15 minutes", async () => {
     const k = await setup();
     const link = await k.state();
-    await advance(k.t, 10 * 60_000);
+    await advanceTime(k.t, 10 * 60_000);
     await k.admin(SUSPEND);
     // `resume: state` is the whole of it, deadline included. Leaving the
     // state stopped the timer: a deadline in `resume` is only data.
     expect(await k.state()).toMatchObject({ kind: "suspended", resume: link });
     expect(await k.timers()).toEqual([]);
-    await advance(k.t, 60 * 60_000);
+    await advanceTime(k.t, 60 * 60_000);
     expect((await k.state()).kind).toBe("suspended");
     await k.admin(LIFT);
     // The same link, with a fresh deadline.
     expect(await k.state()).toEqual({ ...link, expiresAt: Date.now() + LINK_MS });
     expect(await k.timers()).toEqual([{ event: "LINK_EXPIRED", dueAt: Date.now() + LINK_MS }]);
-    await advance(k.t, LINK_MS);
+    await advanceTime(k.t, LINK_MS);
     expect((await k.state()).kind).toBe("link_expired");
   });
 

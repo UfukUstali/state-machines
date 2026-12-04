@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { COLLECT_WITHIN_MS, MAX_SUGARS, START_WITHIN_MS, STEEP_MS } from "./order";
-import { advance, historyOf, initConvexTest, leap, workerJobs } from "./test.setup";
+import { advanceTime, listHistoryOf, initConvexTest, leapTime, listWorkerJobs } from "./test.setup";
 
 // The tea shop on convex-test: a real scheduler, and the library's component
 // with the Batch Worker loop that delivers the timers. Fake time, so two
@@ -28,16 +28,16 @@ describe("an order", () => {
     // The library set the deadline from the timer's `after`: place returned none.
     expect(await state()).toEqual({ kind: "waiting", sugars: 0, startBy: placedAt + START_WITHIN_MS });
     expect((await t.query(api.orders.nextSteps, { orderId: id }))!.timers).toEqual([{ event: "NOBODY_STARTED", dueAt: placedAt + START_WITHIN_MS }]);
-    await advance(t, START_WITHIN_MS - 1_000);
+    await advanceTime(t, START_WITHIN_MS - 1_000);
     expect((await state()).kind).toBe("waiting");
-    await advance(t, 1_000);
+    await advanceTime(t, 1_000);
     expect(await state()).toEqual({ kind: "refunded", reason: "Nobody started it." });
-    expect(kindsOf(await historyOf(t, id))).toEqual([
+    expect(kindsOf(await listHistoryOf(t, id))).toEqual([
       ["PLACE", "waiting", "customer"],
       ["NOBODY_STARTED", "refunded", "timer"],
     ]);
     // Nothing else is due, so the loop has nothing scheduled.
-    expect(await workerJobs(t)).toEqual([]);
+    expect(await listWorkerJobs(t)).toEqual([]);
   });
 
   test(`a fifth sugar is refused with the guard's sentence, and the order keeps its ${MAX_SUGARS}`, async () => {
@@ -50,54 +50,54 @@ describe("an order", () => {
   test("adding a sugar keeps its place in the queue: the deadline doesn't move", async () => {
     const { t, id, state } = await setup();
     const before = await state();
-    await advance(t, 30_000);
+    await advanceTime(t, 30_000);
     await t.mutation(api.orders.addSugar, { orderId: id });
     expect(await state()).toEqual({ ...before, sugars: 1 });
   });
 
   test("started, steeped three minutes later, then collected", async () => {
     const { t, id, state } = await setup();
-    await advance(t, 60_000);
+    await advanceTime(t, 60_000);
     const startedAt = Date.now();
     expect(await t.mutation(api.orders.start, { orderId: id, madeBy: "Sam" })).toMatchObject({ status: "done", from: "waiting", to: "steeping" });
     expect(await state()).toEqual({ kind: "steeping", sugars: 0, madeBy: "Sam", steepUntil: startedAt + STEEP_MS });
     // The two-minute timer went with the waiting state.
-    await advance(t, STEEP_MS - 1_000);
+    await advanceTime(t, STEEP_MS - 1_000);
     expect((await state()).kind).toBe("steeping");
-    await advance(t, 1_000);
+    await advanceTime(t, 1_000);
     expect(await state()).toEqual({ kind: "ready", readyAt: startedAt + STEEP_MS, collectBy: startedAt + STEEP_MS + COLLECT_WITHIN_MS });
     expect(await t.mutation(api.orders.collect, { orderId: id })).toMatchObject({ status: "done", to: "collected" });
-    expect(kindsOf(await historyOf(t, id))).toEqual([
+    expect(kindsOf(await listHistoryOf(t, id))).toEqual([
       ["PLACE", "waiting", "customer"],
       ["START", "steeping", "staff"],
       ["STEEPED", "ready", "timer"],
       ["COLLECT", "collected", "customer"],
     ]);
     // The loop sleeps until the deadline it last saw. It wakes then, finds nothing due, and stops.
-    await leap(t, COLLECT_WITHIN_MS);
-    expect(await workerJobs(t)).toEqual([]);
+    await leapTime(t, COLLECT_WITHIN_MS);
+    expect(await listWorkerJobs(t)).toEqual([]);
   });
 
   test("not collected: gone cold fifteen minutes after it's ready", async () => {
     const { t, id, state } = await setup();
     await t.mutation(api.orders.start, { orderId: id, madeBy: "Sam" });
-    await advance(t, STEEP_MS);
+    await advanceTime(t, STEEP_MS);
     const readyAt = Date.now();
     expect((await state()).kind).toBe("ready");
     // A long wait in one leap: the loop sleeps until the deadline, and wakes once.
-    await leap(t, COLLECT_WITHIN_MS - 1_000);
+    await leapTime(t, COLLECT_WITHIN_MS - 1_000);
     expect((await state()).kind).toBe("ready");
-    await advance(t, 1_000);
+    await advanceTime(t, 1_000);
     expect(await state()).toEqual({ kind: "cold" });
-    expect((await historyOf(t, id)).at(-1)).toMatchObject({ event: "WENT_COLD", from: "ready", to: "cold", by: "timer", at: readyAt + COLLECT_WITHIN_MS });
+    expect((await listHistoryOf(t, id)).at(-1)).toMatchObject({ event: "WENT_COLD", from: "ready", to: "cold", by: "timer", at: readyAt + COLLECT_WITHIN_MS });
   });
 
   test("cancelled while it waits: refunded, and its timer never fires", async () => {
     const { t, id, state } = await setup();
     expect(await t.mutation(api.orders.cancel, { orderId: id })).toMatchObject({ status: "done", from: "waiting", to: "refunded" });
     expect(await state()).toEqual({ kind: "refunded", reason: "Cancelled." });
-    await advance(t, START_WITHIN_MS + 1_000);
-    expect(kindsOf(await historyOf(t, id))).toEqual([
+    await advanceTime(t, START_WITHIN_MS + 1_000);
+    expect(kindsOf(await listHistoryOf(t, id))).toEqual([
       ["PLACE", "waiting", "customer"],
       ["CANCEL", "refunded", "customer"],
     ]);
@@ -131,28 +131,28 @@ describe("an order", () => {
 describe("the timers' loop", () => {
   test("with no order waiting on a deadline, nothing is scheduled at all", async () => {
     const t = initConvexTest();
-    expect(await workerJobs(t)).toEqual([]);
+    expect(await listWorkerJobs(t)).toEqual([]);
     const placed = await t.mutation(api.orders.place, { customer: "Ava" });
-    expect((await workerJobs(t)).length).toBeGreaterThan(0);
+    expect((await listWorkerJobs(t)).length).toBeGreaterThan(0);
     await t.mutation(api.orders.cancel, { orderId: (placed as { id: Id<"orders"> }).id });
-    await advance(t, START_WITHIN_MS + 1_000);
-    expect(await workerJobs(t)).toEqual([]);
+    await advanceTime(t, START_WITHIN_MS + 1_000);
+    expect(await listWorkerJobs(t)).toEqual([]);
   });
 
   test("the seed puts orders in every state, and wakes the loop for the deadlines it wrote", async () => {
     const t = initConvexTest();
     await t.mutation(internal.seed.seed, {});
-    await advance(t, 0);
+    await advanceTime(t, 0);
     const counts = async () =>
       (await t.run((ctx) => ctx.db.query("orders").collect())).reduce<Record<string, number>>((all, row) => ({ ...all, [row.state.kind]: (all[row.state.kind] ?? 0) + 1 }), {});
     expect(await counts()).toEqual({ waiting: 2, steeping: 2, ready: 2, collected: 2, refunded: 2, cold: 1 });
     // The two ready orders were written straight in: the loop finds them anyway.
-    await leap(t, COLLECT_WITHIN_MS);
+    await leapTime(t, COLLECT_WITHIN_MS);
     expect(await counts()).toEqual({ refunded: 4, ready: 2, collected: 2, cold: 3 });
     // The two that were steeping went on the counter at three minutes: fifteen more, and they're cold too.
-    await leap(t, COLLECT_WITHIN_MS);
+    await leapTime(t, COLLECT_WITHIN_MS);
     expect(await counts()).toEqual({ refunded: 4, collected: 2, cold: 5 });
-    expect(await workerJobs(t)).toEqual([]);
+    expect(await listWorkerJobs(t)).toEqual([]);
   });
 
   test("reset purges every order, and with them every deadline", async () => {
@@ -160,7 +160,7 @@ describe("the timers' loop", () => {
     await t.mutation(internal.seed.seed, {});
     await t.mutation(internal.seed.reset, {});
     expect(await t.run((ctx) => ctx.db.query("orders").collect())).toEqual([]);
-    await advance(t, START_WITHIN_MS + 1_000);
-    expect(await workerJobs(t)).toEqual([]);
+    await advanceTime(t, START_WITHIN_MS + 1_000);
+    expect(await listWorkerJobs(t)).toEqual([]);
   });
 });

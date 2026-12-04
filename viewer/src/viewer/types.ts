@@ -69,14 +69,14 @@ export type RowView = {
 export type SendResult = { status: "done"; from: string; to: string; created: Record<string, string[]> } | { status: "rejected"; code: string; reasons: string[] };
 export type CreateResult = { status: "done"; id: string; from: "start"; to: string } | { status: "rejected"; code: string; reasons: string[] };
 
-/** The app's functions that wrap the catalog's `machines.viewer(...)` handlers. Without `send`, the page only reads. */
+/** The app's functions that wrap the catalog's `machines.defineViewer(...)` handlers. Without `sendEvent`, the page only reads. */
 export type ViewerFunctions = {
-  overview: FunctionReference<"query">;
-  counts: FunctionReference<"query">;
-  rows: FunctionReference<"query">;
-  row: FunctionReference<"query">;
-  send?: FunctionReference<"mutation">;
-  create?: FunctionReference<"mutation">;
+  getOverview: FunctionReference<"query">;
+  countRowsByState: FunctionReference<"query">;
+  listRows: FunctionReference<"query">;
+  findRow: FunctionReference<"query">;
+  sendEvent?: FunctionReference<"mutation">;
+  createRow?: FunctionReference<"mutation">;
 };
 
 /**

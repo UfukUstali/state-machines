@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { machines } from "../machines";
-import { advance, codeOf, historyOf, initConvexTest, asInternal, timersOf } from "../test.setup";
+import { advanceTime, codeOf, listHistoryOf, initConvexTest, getInternalCtx, timersOf } from "../test.setup";
 import { post } from "./post";
 import { revision } from "./revision";
 
@@ -49,11 +49,11 @@ async function published() {
 describe("a post", () => {
   test("the post keeps no history, its revisions do, and the operator can prune", async () => {
     const p = await setup();
-    expect(await historyOf(p.t, "post", p.postId)).toEqual([]);
-    expect(await historyOf(p.t, "revision", p.first)).toHaveLength(1);
+    expect(await listHistoryOf(p.t, "post", p.postId)).toEqual([]);
+    expect(await listHistoryOf(p.t, "revision", p.first)).toHaveLength(1);
     const pruned = await p.t.mutation(internal.machines.pruneHistory, { before: Date.now() + 1_000 });
     expect(pruned).toEqual({ deleted: 1, more: false });
-    expect(await historyOf(p.t, "revision", p.first)).toEqual([]);
+    expect(await listHistoryOf(p.t, "revision", p.first)).toEqual([]);
   });
 
   test("a withdrawal bug fails archive and preserves its scheduled child", async () => {
@@ -144,20 +144,20 @@ describe("a scheduled publish", () => {
     await p.steps(second, SUBMIT, schedule(Date.now() + 3 * DAY));
     expect((await p.revisionRow(second)).state).toEqual({ kind: "scheduled", publishAt: Date.now() + 3 * DAY });
 
-    await advance(p.t, DAY);
+    await advanceTime(p.t, DAY);
     // Stays scheduled; the `at` timer follows the field.
     await p.steps(second, schedule(Date.now() + 4 * DAY));
     expect(await timersOf(p.t, "revision", second)).toEqual([{ event: "PUBLISH_DUE", dueAt: Date.now() + 4 * DAY }]);
 
     // Day 3, the old time: nothing.
-    await advance(p.t, 2 * DAY);
+    await advanceTime(p.t, 2 * DAY);
     expect(await p.kinds(second)).toEqual(["scheduled"]);
     // Day 5, the new time.
-    await advance(p.t, 2 * DAY);
+    await advanceTime(p.t, 2 * DAY);
     expect(await p.kinds(p.first, second)).toEqual(["superseded", "published"]);
     expect(await p.stage()).toMatchObject({ kind: "published", live: second });
     // The timer's step, on the record.
-    expect((await historyOf(p.t, "revision", second))[0]).toMatchObject({ event: "PUBLISH_DUE", by: "timer", to: "published" });
+    expect((await listHistoryOf(p.t, "revision", second))[0]).toMatchObject({ event: "PUBLISH_DUE", by: "timer", to: "published" });
   });
 
   test("no caller can send the timer's event, and a time in the past is refused", async () => {
@@ -171,7 +171,7 @@ describe("a scheduled publish", () => {
     const p = await setup();
     await p.steps(p.first, SUBMIT, schedule(Date.now() + DAY), { type: "UNSCHEDULE" });
     expect(await timersOf(p.t, "revision", p.first)).toEqual([]);
-    await advance(p.t, 2 * DAY);
+    await advanceTime(p.t, 2 * DAY);
     expect(await p.kinds(p.first)).toEqual(["in_review"]);
   });
 
@@ -185,7 +185,7 @@ describe("a scheduled publish", () => {
     });
     expect(await timersOf(p.t, "revision", second)).toEqual([]);
     expect(await p.toRevision(second, PUBLISH)).toMatchObject({ status: "rejected", reasons: ["discarded is final. Nothing more can happen."] });
-    await advance(p.t, 2 * DAY);
+    await advanceTime(p.t, 2 * DAY);
     expect(await p.kinds(p.first, second)).toEqual(["published", "discarded"]);
   });
 
@@ -200,35 +200,35 @@ describe("a scheduled publish", () => {
     expect(await p.t.run((ctx) => ctx.db.get("posts", p.postId))).toBeNull();
     expect(await p.kinds(p.first)).toEqual(["discarded"]);
     // Post history is off, so its purge is recorded nowhere.
-    expect(await historyOf(p.t, "post", p.postId)).toEqual([]);
+    expect(await listHistoryOf(p.t, "post", p.postId)).toEqual([]);
   });
 
   test("the orphan fallback discards a scheduled revision when its post was removed", async () => {
     const p = await published();
     const second = await p.edit();
     await p.steps(second, SUBMIT, schedule(Date.now() + DAY));
-    await p.t.run(async (ctx) => post.purge(await asInternal(machines, ctx), p.postId, { force: true }));
-    await advance(p.t, DAY);
+    await p.t.run(async (ctx) => post.purge(await getInternalCtx(machines, ctx), p.postId, { force: true }));
+    await advanceTime(p.t, DAY);
     expect(await p.kinds(second)).toEqual(["discarded"]);
     expect(await timersOf(p.t, "revision", second)).toEqual([]);
-    expect((await historyOf(p.t, "revision", second))[0]).toMatchObject({ event: "PUBLISH_DUE", to: "discarded", by: "timer" });
+    expect((await listHistoryOf(p.t, "revision", second))[0]).toMatchObject({ event: "PUBLISH_DUE", to: "discarded", by: "timer" });
   });
 
   test("a thrown timer effect is failing work, visible to the operator and retried once it's fixed", async () => {
     const p = await setup();
     await p.steps(p.first, SUBMIT, schedule(Date.now() + DAY));
     const publish = vi.spyOn(callbacks(revision).effects, "publish").mockRejectedValueOnce(new Error("Publisher unavailable."));
-    await advance(p.t, DAY + 1_000);
+    await advanceTime(p.t, DAY + 1_000);
     expect(await p.kinds(p.first)).toEqual(["scheduled"]);
-    expect(await p.t.query(internal.machines.failingTimers, {})).toEqual([
+    expect(await p.t.query(internal.machines.listFailingTimers, {})).toEqual([
       expect.objectContaining({ machine: "revision", subject: p.first, state: "scheduled", event: "PUBLISH_DUE", dueAt: Date.now() - 1_000, error: "Publisher unavailable." }),
     ]);
     expect((await p.t.query(api.publishing.functions.revisionSteps, { revisionId: p.first }))!.timers).toEqual([{ event: "PUBLISH_DUE", dueAt: Date.now() - 1_000 }]);
     publish.mockRestore();
-    expect(await p.t.mutation(internal.machines.retryTimers, { machine: "revision" })).toBe(1);
-    await advance(p.t, 1_000);
+    expect(await p.t.mutation(internal.machines.retryFailingTimers, { machine: "revision" })).toBe(1);
+    await advanceTime(p.t, 1_000);
     expect(await p.kinds(p.first)).toEqual(["published"]);
-    expect(await p.t.query(internal.machines.failingTimers, {})).toEqual([]);
+    expect(await p.t.query(internal.machines.listFailingTimers, {})).toEqual([]);
   });
 
   test("manual publication rolls back with a broken supersession below its post", async () => {
@@ -246,40 +246,40 @@ describe("a scheduled publish", () => {
     const second = await p.edit();
     await p.steps(second, SUBMIT, schedule(Date.now() + DAY));
     const original = await p.revisionRow(p.first);
-    const history = await historyOf(p.t, "revision", second);
+    const history = await listHistoryOf(p.t, "revision", second);
     vi.spyOn(callbacks(revision).effects, "supersede").mockImplementationOnce(async (ctx, { id }) => {
       await ctx.db.patch("revisions", id, { body: "Partial supersession" });
       throw new Error("Supersession broke.");
     });
-    await advance(p.t, DAY + 1);
+    await advanceTime(p.t, DAY + 1);
     // The error crosses ignore: no publication or partial supersession commits.
     expect(await p.kinds(p.first, second)).toEqual(["published", "scheduled"]);
     expect((await p.revisionRow(p.first)).body).toBe(original.body);
     expect((await p.t.run((ctx) => ctx.db.get("posts", p.postId)))!.state).toMatchObject({ kind: "published", live: p.first });
-    expect(await historyOf(p.t, "revision", second)).toEqual(history);
+    expect(await listHistoryOf(p.t, "revision", second)).toEqual(history);
     expect(await timersOf(p.t, "revision", second)).toEqual([{ event: "PUBLISH_DUE", dueAt: Date.now() - 1 }]);
-    expect(await p.t.query(internal.machines.failingTimers, {})).toEqual([
+    expect(await p.t.query(internal.machines.listFailingTimers, {})).toEqual([
       expect.objectContaining({ machine: "revision", subject: second, event: "PUBLISH_DUE", error: "Supersession broke.", attempts: 1 }),
     ]);
-    expect(await p.t.mutation(internal.machines.retryTimers, { machine: "revision", event: "PUBLISH_DUE" })).toBe(1);
-    await advance(p.t, 100);
+    expect(await p.t.mutation(internal.machines.retryFailingTimers, { machine: "revision", event: "PUBLISH_DUE" })).toBe(1);
+    await advanceTime(p.t, 100);
     expect(await p.kinds(p.first, second)).toEqual(["superseded", "published"]);
     expect((await p.t.run((ctx) => ctx.db.get("posts", p.postId)))!.state).toMatchObject({ kind: "published", live: second });
-    expect(await p.t.query(internal.machines.failingTimers, {})).toEqual([]);
+    expect(await p.t.query(internal.machines.listFailingTimers, {})).toEqual([]);
   });
 
   test("without the postOpen guard, an orphan publishes and records the ignored link", async () => {
     const p = await published();
     const second = await p.edit();
     await p.steps(second, SUBMIT, schedule(Date.now() + DAY));
-    await p.t.run(async (ctx) => post.purge(await asInternal(machines, ctx), p.postId, { force: true }));
+    await p.t.run(async (ctx) => post.purge(await getInternalCtx(machines, ctx), p.postId, { force: true }));
     // This is the limit of ignore, not the normal path. The real guard
     // discards an orphan. A broken guard lets it publish without a post.
     vi.spyOn(callbacks(revision).guards, "postOpen").mockResolvedValueOnce(true);
-    await advance(p.t, DAY + 1_000);
+    await advanceTime(p.t, DAY + 1_000);
     expect(await p.kinds(second)).toEqual(["published"]);
     expect(await timersOf(p.t, "revision", second)).toEqual([]);
-    expect((await historyOf(p.t, "revision", second))[0]).toMatchObject({
+    expect((await listHistoryOf(p.t, "revision", second))[0]).toMatchObject({
       kind: "ignored", event: "PUBLISH_DUE", reasons: [expect.stringContaining("No posts row")],
     });
   });

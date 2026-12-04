@@ -7,7 +7,7 @@
 //   npx tsx scripts/diagrams.ts           rewrite docs/diagrams.md
 //   npx tsx scripts/diagrams.ts --check   fail if it's out of date, or anything has no description
 import { readFileSync, writeFileSync } from "node:fs";
-import { explainTransitions, linkedDiagram, missingDescriptions, stateDiagram } from "@convex-dev/state-machines";
+import { drawLinkedDiagram, drawStateDiagram, explainTransitions, listMissingDescriptions } from "@convex-dev/state-machines";
 import { machines as catalog } from "../convex/machines";
 
 const machines = catalog.manifests;
@@ -22,16 +22,16 @@ const markdown = [
   "",
   "An overview. Each box is a machine, on its table's state field. A solid arrow is a `creates`: a step of one machine creates one or more rows of the other, each born by the start event on the arrow. A dotted arrow is a `sends`: once a step is saved, the library tells the rows its link finds, from none to many, and the arrow says what a refusal does. `ignore` means a refusal over there doesn't undo the sender's step: the receiver steps in its own sub-transaction, and if it refuses, or a rollback link below it is refused, its writes are undone and the sender's history records why. The sender's own link code failing, or a bug in the receiver, fails the sender's step. `rollback` steps the receiver in the sender's transaction, so both steps happen or neither does. Links go at most 4 deep, and 100 in one step: past either, the step fails. Each machine's own diagram below shows which transitions send and create.",
   "",
-  fence(linkedDiagram(machines)),
+  fence(drawLinkedDiagram(machines)),
   "",
   ...machines.flatMap((machine) => [
     `## \`${machine.name}\`, on \`${machine.table}.${machine.field}\``,
     "",
     // What it's for, in the rules' own words, before how it works.
     ...(machine.description ? [machine.description, ""] : []),
-    "Under each state are its own data fields, `?` if optional. `[*] -->` is how a row is born (`born with <machine>`: a machine on the same row, born by the same event, and both must take it), and `--> [*]` marks a final state: nothing more happens to the row, and an operator's purge may delete it. Each event says who sends it: a role (`(owner)`) or `(server)` for internal code, with its payload's fields (`EDIT(prompt)`), `from <machine>` for a link, or its timer. A timer is due at the time in one of its state's fields: `after 20 seconds` sets that field on entering the state, and again from its own firing when that transition stays; a plain `at deadline` is the time the effect wrote, and moves when the field does. A timer's event always has an unguarded way out of its list, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `failingTimers` lists it, and `retryTimers` tries it now. An arrow from a state to itself stays in it. A list is tried in order: `[1. guard]`, then the next, and `[else]` last. `creates 1+ version by BUILD`: the effect creates one or more versions, each born by BUILD. The notes and the list under the diagram are the rules' own descriptions: what each state means, and why each transition happens.",
+    "Under each state are its own data fields, `?` if optional. `[*] -->` is how a row is born (`born with <machine>`: a machine on the same row, born by the same event, and both must take it), and `--> [*]` marks a final state: nothing more happens to the row, and an operator's purge may delete it. Each event says who sends it: a role (`(owner)`) or `(server)` for internal code, with its payload's fields (`EDIT(prompt)`), `from <machine>` for a link, or its timer. A timer is due at the time in one of its state's fields: `after 20 seconds` sets that field on entering the state, and again from its own firing when that transition stays; a plain `at deadline` is the time the effect wrote, and moves when the field does. A timer's event always has an unguarded way out of its list, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `listFailingTimers` lists it, and `retryFailingTimers` tries it now. An arrow from a state to itself stays in it. A list is tried in order: `[1. guard]`, then the next, and `[else]` last. `creates 1+ version by BUILD`: the effect creates one or more versions, each born by BUILD. The notes and the list under the diagram are the rules' own descriptions: what each state means, and why each transition happens.",
     "",
-    fence(stateDiagram(machine, machines)),
+    fence(drawStateDiagram(machine, machines)),
     "",
     explainTransitions(machine),
     "",
@@ -41,7 +41,7 @@ const markdown = [
 const path = new URL("../docs/diagrams.md", import.meta.url);
 if (process.argv.includes("--check")) {
   // A rule with no description draws, but can't say what it means: the check wants every one.
-  const missing = missingDescriptions(machines);
+  const missing = listMissingDescriptions(machines);
   if (missing.length) {
     console.error(`These have no description yet:\n- ${missing.join("\n- ")}`);
     process.exit(1);

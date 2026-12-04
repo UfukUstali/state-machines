@@ -6,7 +6,7 @@
 //   npx tsx scripts/diagrams.ts --check   fail if it's out of date, the links don't line up, or anything has no description
 import { readFileSync, writeFileSync } from "node:fs";
 import type { Manifest } from "@convex-dev/state-machines";
-import { explainTransitions, linkedDiagram, missingDescriptions, stateDiagram } from "@convex-dev/state-machines";
+import { drawLinkedDiagram, drawStateDiagram, explainTransitions, listMissingDescriptions } from "@convex-dev/state-machines";
 import { machines as catalog } from "../convex/machines";
 
 const sets = [
@@ -36,7 +36,7 @@ const markdown = [
   ...scenarios.flatMap((scenario) => {
     const lines = [`## ${scenario.title}`, ""];
     if (scenario.machines.length > 1) {
-      lines.push("The machines and the declared links between them (dotted).", "", fence(linkedDiagram(scenario.machines)), "");
+      lines.push("The machines and the declared links between them (dotted).", "", fence(drawLinkedDiagram(scenario.machines)), "");
     }
     for (const machine of scenario.machines) {
       lines.push(
@@ -44,9 +44,9 @@ const markdown = [
         "",
         // What it's for, in the rules' own words, before how it works.
         ...(machine.description ? [machine.description, ""] : []),
-        "Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A timer is due at a time field of its state: `after` sets that field on entering the state, and again when it fires and the row stays; a plain `at` field is the effect's to write. A timer's event always has an unguarded way out, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `failingTimers` lists it, and `retryTimers` tries it now. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.",
+        "Under each state are its own data fields. Each event names its caller role, server, sender machine, or timer deadline. A timer is due at a time field of its state: `after` sets that field on entering the state, and again when it fires and the row stays; a plain `at` field is the effect's to write. A timer's event always has an unguarded way out, and a timer step that stays put must leave a later deadline. A timer step that throws is recorded and retried after a backoff, never holding up other rows: an operator's `listFailingTimers` lists it, and `retryFailingTimers` tries it now. A link with an ignored refusal says so. The notes, and the list under the diagram, are the rules' descriptions: what each state means, and why each transition happens.",
         "",
-        fence(stateDiagram(machine)),
+        fence(drawStateDiagram(machine)),
         "",
         explainTransitions(machine),
         "",
@@ -59,7 +59,7 @@ const markdown = [
 const diagramsPath = new URL("../docs/diagrams.md", import.meta.url);
 if (process.argv.includes("--check")) {
   // A rule with no description draws, but can't say what it means: the check wants every one.
-  const missing = missingDescriptions(all);
+  const missing = listMissingDescriptions(all);
   if (missing.length) {
     console.error(`These have no description yet:\n- ${missing.join("\n- ")}`);
     process.exit(1);
