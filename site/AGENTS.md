@@ -106,13 +106,20 @@ day (over whiteboard, a light editorial notebook and blueprint).
 - Page 3's code sample carries `description`s (3 Dec 2026), the example's own sentences: on the `waiting` state, its
   `NOBODY_STARTED` timer and its `START` transition (the machine's own is too long a line for the code block), with a chalk note "what it means, for humans" from the end
   of the waiting state's line. An inline chalk note's words wrap to stay inside the code block, clear of the braces.
-- The playground has a strip of chalk buttons under its note (`PlaygroundControls.tsx`, 3 Dec 2026): New order, Next
+- The playground's buttons sit on an oak plank right under the top bar (`PlaygroundControls.tsx`, 3 Dec 2026), with no
+  paragraph of text over them (the plank was picked over a chalk tray along the bottom and a rail down the side): New order, Next
   move, Skip a wait, Clear finished, Start again, and a Keep it moving toggle (the next move every 2.5 seconds, stopping
   by itself after 2 minutes, in a hidden tab and on leaving the page). With an order open in the viewer it adds Remove this
   order and Skip its wait, reading the order from the viewer's hash (`openOrder.ts`, unit-tested) without touching the
   viewer. Each calls one of the tea example's playground mutations (`examples/tea/convex/playground.ts`) over HTTP and
   shows the sentence it answers in one `aria-live` line (quiet for screen readers while Keep it moving is on); a failed call, or a backend without those functions, says so and
-  leaves every button usable. Buttons wrap and stay 44px tall down to 320px. The docs check keeps its effect on the shared
+  leaves every button usable. The buttons are little slates on the oak, the open order's two in a groove of their own,
+  and the sentence is on a recessed slate at the plank's right end, as tall as a button with room for two lines, so it
+  never changes the plank's height (drawn as nothing while empty, but kept in the page as the live region). Under
+  1100px the sentence's slate is a row of its own under the buttons, drawn even while empty; under 720px the buttons are
+  one row that swipes sideways, cut off at the screen's edge. The plank replaces the top bar's wooden rail (the bar keeps
+  it when there's no backend), scrolls away with the page, and leaves the viewer's `--mv-top` alone. Buttons stay 44px
+  tall down to 320px. The docs check keeps its effect on the shared
   shop net zero (one order placed, then removed), never presses Start again, and fakes the answers for Keep it moving and
   the failures.
 - The Reference has Examples after Patterns (4 Dec 2026, from Mike's picked gallery sketch, cut to five): `/examples` is a

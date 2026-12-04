@@ -619,11 +619,37 @@ html:has(.doc-figure.resizing) { overflow-anchor: none; }
 /* Playground: full-width viewer on the green chalkboard */
 .site .playground { --mv-top: 58px; }
 .site .playground .mv { background: transparent; }
-.site .playground-note { margin: 0; padding: 14px 28px; font-size: 14px; color: var(--c-muted); border-bottom: 1.5px dashed var(--c-line); }
-/* The playground's buttons (PlaygroundControls.tsx): chalk buttons that wrap, and the last one's sentence under them. */
-.site .pg-strip { padding: 12px 28px 10px; border-bottom: 1.5px dashed var(--c-line); }
-.site .pg-buttons, .site .pg-order { display: flex; flex-wrap: wrap; gap: 8px 10px; }
-.site .pg-order { padding-left: 12px; border-left: 1.5px dashed var(--c-line); }
+.site .playground-missing { margin: 0; padding: 18px 28px; color: var(--c-text); }
+/* The plank replaces the bar's thin wooden rail; without one (no backend) the bar keeps it. */
+.site-playground:has(.pg-strip) .site-head { box-shadow: none; }
+/* The playground's buttons (PlaygroundControls.tsx): an oak plank under the top bar, with the buttons as little slates
+   on it and the last one's sentence on a recessed slate at its right end (a row of its own under 1100px). */
+.site .pg-strip {
+  position: relative;
+  z-index: 3;
+  /* The sentence's column has a fixed least width, so whether the buttons wrap never depends on the sentence. */
+  display: grid;
+  grid-template-columns: auto minmax(160px, 1fr);
+  align-items: center;
+  gap: 10px 24px;
+  padding: 12px 28px 14px;
+  background-color: #8b5e34;
+  background-image: url("./chalk/oak-h.jpg");
+  background-size: 512px 96px;
+  box-shadow:
+    inset 0 2px 1px rgba(255, 232, 198, 0.34),
+    inset 0 -3px 3px rgba(32, 18, 6, 0.55),
+    0 10px 22px rgba(0, 0, 0, 0.42);
+}
+.site .pg-buttons, .site .pg-order { display: flex; flex-wrap: wrap; gap: 8px; }
+/* The open order's two buttons sit together in a groove cut into the plank, wherever they wrap to. */
+.site .pg-order {
+  margin: -4px 0 -4px 6px;
+  padding: 4px;
+  border-radius: 9px;
+  background: rgba(36, 20, 10, 0.42);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(255, 232, 198, 0.3);
+}
 .site .pg-button {
   display: inline-flex;
   align-items: center;
@@ -633,27 +659,62 @@ html:has(.doc-figure.resizing) { overflow-anchor: none; }
   font: 600 20px var(--c-hand);
   line-height: 1;
   color: var(--c-chalk);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1.5px dashed rgba(245, 242, 231, 0.36);
+  background: #1b3b2d;
+  border: 1.5px solid #24140a;
   border-radius: 6px;
+  box-shadow: inset 0 0 0 1px rgba(245, 242, 231, 0.1), 0 1px 0 rgba(255, 232, 198, 0.4), 0 3px 6px rgba(0, 0, 0, 0.4);
   cursor: pointer;
   white-space: nowrap;
 }
-.site .pg-button:hover { border-color: var(--c-chalk); background: rgba(255, 255, 255, 0.1); }
-.site .pg-button:focus-visible { outline: 2px dashed var(--c-yellow); outline-offset: 2px; }
-.site .pg-button.working { border-color: var(--c-yellow); cursor: progress; }
+.site .pg-button:hover { background: #24503d; }
+.site .pg-button:focus-visible { outline: 3px solid var(--c-yellow); outline-offset: 2px; }
+.site .pg-button.working { box-shadow: inset 0 0 0 1.5px var(--c-yellow), 0 1px 0 rgba(255, 232, 198, 0.4), 0 3px 6px rgba(0, 0, 0, 0.4); cursor: progress; }
 .site .pg-dots { display: inline-block; width: 18px; height: 4px; background: radial-gradient(circle, var(--c-yellow) 1.6px, transparent 2px) 0 50% / 6px 4px repeat-x; animation: pg-dots 0.9s steps(4) infinite; }
 @keyframes pg-dots { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 -10% 0 0); } }
 .site .pg-light { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; }
-.site .pg-moving.on { color: var(--c-yellow); border-color: var(--c-yellow); border-style: solid; background: rgba(247, 220, 121, 0.1); }
+.site .pg-moving.on { color: var(--c-yellow); background: #2a4a2c; box-shadow: inset 0 0 0 1.5px var(--c-yellow), 0 1px 0 rgba(255, 232, 198, 0.4), 0 3px 6px rgba(0, 0, 0, 0.4); }
 .site .pg-moving.on .pg-light { background: var(--c-yellow); box-shadow: 0 0 8px var(--c-yellow); animation: pg-glow 1.25s ease-in-out infinite alternate; }
 @keyframes pg-glow { to { opacity: 0.45; } }
 .site .pg-on { font-size: 18px; }
-.site .pg-said { margin: 8px 0 0; min-height: 21px; font-size: 14px; line-height: 21px; color: var(--c-text); overflow-wrap: anywhere; }
-@media (max-width: 440px) {
-  .site .pg-strip { padding: 10px 14px 8px; }
-  .site .pg-order { padding-left: 0; border-left: 0; }
-  .site .pg-button { padding: 4px 11px; font-size: 19px; }
+/* As tall as a button and room for two lines, so a sentence arriving doesn't change the plank's height. */
+.site .pg-said {
+  justify-self: end;
+  min-height: 44px;
+  margin: 0;
+  padding: 1px 14px;
+  display: flex;
+  align-items: center;
+  font: 600 19px var(--c-hand);
+  line-height: 21px;
+  color: var(--c-chalk);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  background: #16301f;
+  border-radius: 4px;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.6), 0 1px 0 rgba(255, 232, 198, 0.35);
+}
+/* Kept in the page (and read out) while empty, but drawn as nothing. */
+.site .pg-said:empty { padding: 0; background: none; box-shadow: none; }
+@media (max-width: 1099px) {
+  .site .pg-strip { grid-template-columns: minmax(0, 1fr); }
+  /* Drawn even while empty, so the viewer doesn't move down when the first sentence arrives. */
+  .site .pg-said, .site .pg-said:empty { justify-self: stretch; padding: 1px 14px; background: #16301f; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.6), 0 1px 0 rgba(255, 232, 198, 0.35); }
+}
+@media (max-width: 719px) {
+  .site .pg-strip { padding: 6px 14px 12px; gap: 6px; }
+  /* One row that swipes sideways, cut off at the screen's edge as the hint there's more. */
+  .site .pg-buttons, .site .pg-order { flex-wrap: nowrap; }
+  .site .pg-buttons {
+    margin: 0 -14px;
+    padding: 6px 14px;
+    overflow-x: auto;
+    scroll-padding-inline: 14px;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+  .site .pg-buttons::-webkit-scrollbar { display: none; }
+  /* Narrow enough that a 320px screen shows the edge of a fourth button. */
+  .site .pg-button { flex: none; padding: 4px 10px; font-size: 19px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .site .pg-dots { animation: none; }

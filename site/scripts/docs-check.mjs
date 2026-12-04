@@ -1537,8 +1537,8 @@ try {
   // Playground loads cleanly in the chalk theme.
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${base}/playground`);
-  await page.locator(".playground-note").waitFor();
-  assert.match(await page.locator(".playground-note").first().textContent(), /tea shop/);
+  await page.locator(".pg-strip").waitFor();
+  assert.equal(await page.locator(".playground-note").count(), 0, "the playground has no paragraph of text over its buttons");
   await page.waitForTimeout(1500);
   await shot("playground-desktop");
 
@@ -1550,23 +1550,62 @@ try {
   const stripButton = (name) => strip.getByRole("button", { name, exact: true });
   const said = strip.locator(".pg-said");
   const stripLayout = () =>
-    page.evaluate(() => ({
-      overflow: document.documentElement.scrollWidth - innerWidth,
-      buttons: [...document.querySelectorAll(".pg-strip button")].map((b) => {
-        const r = b.getBoundingClientRect();
-        return { name: b.textContent.trim(), height: Math.round(r.height), out: r.left < 0 || r.right > innerWidth };
-      }),
-    }));
-  for (const width of [1440, 390]) {
+    page.evaluate(() => {
+      const box = (el) => el.getBoundingClientRect();
+      const plank = document.querySelector(".pg-strip");
+      const answer = document.querySelector(".pg-said");
+      const answerStyle = getComputedStyle(answer);
+      return {
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        headBottom: Math.round(box(document.querySelector(".site-head")).bottom),
+        headShadow: getComputedStyle(document.querySelector(".site-head")).boxShadow,
+        plankTop: Math.round(box(plank).top),
+        plankWood: getComputedStyle(plank).backgroundImage,
+        answer: { width: Math.round(box(answer).width), height: Math.round(box(answer).height), isDrawn: answerStyle.backgroundColor !== "rgba(0, 0, 0, 0)" },
+        buttons: [...plank.querySelectorAll("button")].map((b) => {
+          const r = box(b);
+          return { name: b.textContent.trim(), top: Math.round(r.top), height: Math.round(r.height), out: r.left < 0 || r.right > innerWidth };
+        }),
+      };
+    });
+  // Wide, the buttons all show and the empty answer draws nothing; on a phone they're one row that swipes sideways
+  // inside the plank, and the answer's slate is drawn while empty so the viewer doesn't move when it fills.
+  for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: width > 1000 ? 1000 : 844 });
     await page.goto(`${base}/playground#/`);
+    // Going to the same page by its hash keeps the last width's answer, focus and scroll: start fresh.
+    await page.reload();
     await strip.waitFor();
     await page.locator(".mv-type-head").first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
     const layout = await stripLayout();
     assert.deepEqual(layout.buttons.map((b) => b.name), STRIP, `the playground's buttons at ${width}px`);
-    assert.ok(layout.buttons.every((b) => b.height >= 44 && !b.out), `a playground button is under 44px tall or off screen at ${width}px: ${JSON.stringify(layout.buttons)}`);
+    assert.ok(layout.buttons.every((b) => b.height >= 44), `a playground button is under 44px tall at ${width}px: ${JSON.stringify(layout.buttons)}`);
     assert.ok(layout.overflow <= 0, `the playground scrolls sideways by ${layout.overflow}px at ${width}px`);
+    assert.match(layout.plankWood, /oak-h/, `the playground's buttons should sit on an oak plank at ${width}px`);
+    assert.ok(Math.abs(layout.plankTop - layout.headBottom) <= 1, `the plank should start where the top bar ends at ${width}px (bar ends at ${layout.headBottom}, plank at ${layout.plankTop})`);
+    assert.equal(layout.headShadow, "none", `the top bar's wooden rail should give way to the plank at ${width}px`);
+    assert.equal(await said.textContent(), "");
     assert.equal(await said.getAttribute("aria-live"), "polite");
+    if (width > 1000) {
+      assert.ok(layout.buttons.every((b) => !b.out), `a playground button is off screen at ${width}px: ${JSON.stringify(layout.buttons)}`);
+      assert.ok(layout.answer.width <= 1 && !layout.answer.isDrawn, `the empty answer should draw nothing at ${width}px: ${JSON.stringify(layout.answer)}`);
+    } else {
+      assert.equal(new Set(layout.buttons.map((b) => b.top)).size, 1, `the playground's buttons should be one row at ${width}px: ${JSON.stringify(layout.buttons)}`);
+      assert.ok(layout.buttons.at(-1).out, `the last playground button should start out of view, cut off by the screen's edge, at ${width}px`);
+      assert.ok(layout.answer.isDrawn && layout.answer.height >= 44, `the answer's slate should be drawn while empty at ${width}px: ${JSON.stringify(layout.answer)}`);
+      await stripButton("Keep it moving").focus();
+      // The row may scroll there smoothly.
+      const isLastInView = await page
+        .waitForFunction(() => {
+          const r = document.activeElement.getBoundingClientRect();
+          return r.left >= 0 && r.right <= innerWidth;
+        }, null, { timeout: 3000 })
+        .then(() => true, () => false);
+      const lastShown = await stripLayout();
+      assert.ok(isLastInView, `focusing the last playground button should bring it into view at ${width}px: ${JSON.stringify(lastShown.buttons.at(-1))}`);
+      assert.ok(lastShown.overflow <= 0, `bringing the last button into view scrolled the page sideways at ${width}px`);
+    }
     await page.waitForTimeout(500);
     await shot(`playground-strip-${width}`);
   }
@@ -1583,9 +1622,14 @@ try {
   // New order: the button shows it's working at once, then the sentence, and the count goes up by one.
   const newOrder = stripButton("New order");
   // The list names orders by their ID, which the answer carries.
+  const plankHeight = () => strip.evaluate((plank) => plank.getBoundingClientRect().height);
+  const plankHeightBefore = await plankHeight();
   const [placedReply] = await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/mutation")), newOrder.click()]);
   const placedId = (await placedReply.json()).value?.orderId;
   await page.waitForFunction(() => /Placed an order for|full/.test(document.querySelector(".pg-said").textContent));
+  const answerShown = await said.evaluate((answer) => ({ width: answer.getBoundingClientRect().width, background: getComputedStyle(answer).backgroundColor }));
+  assert.ok(answerShown.width > 40 && answerShown.background !== "rgba(0, 0, 0, 0)", `the answer should show on its slate: ${JSON.stringify(answerShown)}`);
+  assert.equal(await plankHeight(), plankHeightBefore, "the plank changed height when the answer arrived at 1440px");
   const placedText = await said.textContent();
   const placed = placedText.match(/^Placed an order for (\w+)\.$/)?.[1];
   assert.ok(placed, `New order should place an order with room to spare, and said: ${placedText}`);
@@ -1730,7 +1774,7 @@ for (const width of [390, 1440]) {
   await moving.close();
 }
 
-console.log("PASS: 6 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects (the diagrams page to the viewer's), unified Reference layout, page 1's made-up orders (moves every 1 to 2s on the drawing and in the list, lit arrow and row flash, pause and play, waits off screen and in a hidden tab, no layout shift, steps one move a click under reduced motion, fits 320/390px, static label, no live region), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), page 2's video (nothing from YouTube before the click, local poster, title link, the nocookie player at once after it), page 3's chalk notes on their source lines with the descriptions note, code boxes' file-name headers (the name and its note without colon or brackets, not in the code or copied, read once before the code, the copy button in the row and clear of the code, none on a box without one or for a name mid-block, nothing off the side at 390/320px), diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), opening a state widens a figure into the margin, the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), page 1's figure starting wider at 1440px with its hint showing (column width at 390px), diagram zoom (wheel when armed, page scroll when not, ctrl+wheel and two-finger touch pinch, one finger scrolls, 0.5x to 3x limits, drag distance when zoomed, Back to the middle, no reflow, WebKit wheel and synthetic Safari gestures), copy that says when it failed, the Examples (in the Reference's nav after Patterns; five cards, each drawn from its machine, hidden from screen readers, inert, one link and one Tab stop; tea across the top and two by two under it; the examples folder link; each page's sections in order, a live diagram per machine that opens a state, its rules from defineMachine, its files and folder on GitHub; one column, vertical diagrams, rules scrolling inside their block and nothing off the side at 390/320px; WebKit), the loading intro (over the page from its first frame, gone within 2.5s, ended at once by a click, a key or the wheel that still does its job, again on a reload and on an address opened directly, never on moving between pages, none with reduced motion, gone without a canvas, nothing off the side at 390px, WebKit), Playground, the playground's buttons (all there at 1440/390px, 44px tall, no sideways overflow; New order adds one and says so, its order offers Remove this order and Skip its wait, and removing it takes the count back; Keep it moving shows it's on, stops on a click and in a hidden tab; working at once; a failed call and an out-of-date backend each said, with every button usable), and chalkboard-theme isolation.");
+console.log("PASS: 6 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects (the diagrams page to the viewer's), unified Reference layout, page 1's made-up orders (moves every 1 to 2s on the drawing and in the list, lit arrow and row flash, pause and play, waits off screen and in a hidden tab, no layout shift, steps one move a click under reduced motion, fits 320/390px, static label, no live region), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), page 2's video (nothing from YouTube before the click, local poster, title link, the nocookie player at once after it), page 3's chalk notes on their source lines with the descriptions note, code boxes' file-name headers (the name and its note without colon or brackets, not in the code or copied, read once before the code, the copy button in the row and clear of the code, none on a box without one or for a name mid-block, nothing off the side at 390/320px), diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), opening a state widens a figure into the margin, the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), page 1's figure starting wider at 1440px with its hint showing (column width at 390px), diagram zoom (wheel when armed, page scroll when not, ctrl+wheel and two-finger touch pinch, one finger scrolls, 0.5x to 3x limits, drag distance when zoomed, Back to the middle, no reflow, WebKit wheel and synthetic Safari gestures), copy that says when it failed, the Examples (in the Reference's nav after Patterns; five cards, each drawn from its machine, hidden from screen readers, inert, one link and one Tab stop; tea across the top and two by two under it; the examples folder link; each page's sections in order, a live diagram per machine that opens a state, its rules from defineMachine, its files and folder on GitHub; one column, vertical diagrams, rules scrolling inside their block and nothing off the side at 390/320px; WebKit), the loading intro (over the page from its first frame, gone within 2.5s, ended at once by a click, a key or the wheel that still does its job, again on a reload and on an address opened directly, never on moving between pages, none with reduced motion, gone without a canvas, nothing off the side at 390px, WebKit), Playground, the playground's buttons (no paragraph over them; on an oak plank that starts where the top bar ends; all there at 1440/390/320px, 44px tall, no sideways overflow; one row at 390/320px whose last button comes into view on focus; the empty answer drawn as nothing wide and as an empty slate on a phone; the plank's height unchanged when the answer arrives at 1440px; New order adds one and says so, its order offers Remove this order and Skip its wait, and removing it takes the count back; Keep it moving shows it's on, stops on a click and in a hidden tab; working at once; a failed call and an out-of-date backend each said, with every button usable), and chalkboard-theme isolation.");
 } finally {
   await browser.close();
 }
