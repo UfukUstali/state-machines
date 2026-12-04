@@ -2,7 +2,7 @@ import type { DataModel } from "./_generated/dataModel";
 import type { AppCtx } from "@convex-dev/state-machines";
 import { machines } from "./machines";
 
-// The app's builders, which the catalog makes from Convex's raw ones
+// The app's builders, which the catalog makes from Convex's own
 // (convex/machines.ts). App code imports these, not the ones in
 // ./_generated/server (a lint rule says so).
 //

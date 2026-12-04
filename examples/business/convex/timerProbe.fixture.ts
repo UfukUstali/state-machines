@@ -1,7 +1,7 @@
 // A separate test schema for timer contracts, not a deployed app table.
-import { defineSchema, defineTable, internalMutationGeneric, internalQueryGeneric, makeFunctionReference, mutationGeneric } from "convex/server";
+import { defineSchema, defineTable, makeFunctionReference } from "convex/server";
 import { v } from "convex/values";
-import { defineMachine, defineMachines, deliveryArgs, timerRunArgs, timerRunReturns, timerWorkArgs, timerWorkReturns } from "@convex-dev/state-machines";
+import { defineMachine, defineMachines } from "@convex-dev/state-machines";
 import { components } from "./_generated/api";
 
 export const probeSchema = defineSchema({
@@ -53,20 +53,13 @@ export const counter = defineMachine(
   },
 );
 const ref = (name: string) => makeFunctionReference(`timerProbe.fixture:${name}`) as never;
+// Its delivery under another name, as an app with its functions elsewhere passes them.
 export const probeCatalog = defineMachines(probeSchema, [counter], {
-  mutation: mutationGeneric,
-  internalMutation: internalMutationGeneric,
-  internalQuery: internalQueryGeneric,
-  deliver: makeFunctionReference<"mutation">("timerProbe.fixture:fire") as unknown as import("convex/server").FunctionReference<"mutation", "internal">,
   component: components.stateMachines,
-  timers: { work: ref("timerWork"), run: ref("timerRun") },
+  functions: { deliver: ref("fire"), timerWork: ref("timerWork"), timerRun: ref("timerRun") },
 });
 const internal = probeCatalog.internalMutation;
-export const fire = internal({ args: deliveryArgs, handler: probeCatalog.deliver });
-export const timerWork = probeCatalog.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: probeCatalog.timerWork });
-export const timerRun = internal({ args: timerRunArgs, returns: timerRunReturns, handler: probeCatalog.timerRun });
-export const failingTimers = probeCatalog.internalQuery({ args: {}, handler: probeCatalog.failingTimers });
-export const retryTimers = internal({ args: { machine: v.optional(v.string()) }, handler: probeCatalog.retryTimers });
+export const { deliver: fire, timerWork, timerRun, failingTimers, retryTimers } = probeCatalog.functions();
 export const create = internal({ args: {}, handler: async (ctx) => await counter.create(ctx, {}, { type: "CREATE" }) });
 const send = (type: "KEEP" | "STICK" | "FINISH") =>
   internal({ args: { id: v.id("counters") }, handler: async (ctx, { id }) => await counter.send(ctx, id, { type }) });

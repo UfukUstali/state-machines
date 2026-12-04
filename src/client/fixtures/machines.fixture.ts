@@ -1,9 +1,8 @@
-import { internalMutationGeneric, internalQueryGeneric, makeFunctionReference, mutationGeneric, queryGeneric, type FunctionReference } from "convex/server";
+import { makeFunctionReference, queryGeneric, type FunctionReference } from "convex/server";
 import { v, type GenericId, type ObjectType } from "convex/values";
 import { componentsGeneric } from "convex/server";
 import type { ComponentApi } from "../../component/_generated/component.js";
-import { defineMachine, defineMachines, deliveryArgs, timerRunArgs, timerRunReturns, timerWorkArgs, timerWorkReturns } from "../machine.js";
-import { viewerArgs } from "../viewer.js";
+import { defineMachine, defineMachines, deliveryArgs } from "../machine.js";
 import schema from "./schema.fixture.js";
 
 // The app's components, as an app's generated api would have them.
@@ -407,25 +406,14 @@ export const tester = defineMachine(
   },
 );
 
-// The fixtures' catalog, and its builders, as an app's are made, with its timers delivered by the component's one Batch Worker loop.
+// The fixtures' catalog, as an app's is made, with its timers delivered by the component's one Batch Worker loop.
 type DeliveryRef = FunctionReference<"mutation", "internal", ObjectType<typeof deliveryArgs>>;
 const ref = (name: string) => makeFunctionReference(`fixtures/machines.fixture:${name}`) as never;
 export const machines = defineMachines(schema, [power, color, job, poll, room, guest, ping, kit, part, tester], {
-  mutation: mutationGeneric,
-  internalMutation: internalMutationGeneric,
-  internalQuery: internalQueryGeneric,
-  deliver: makeFunctionReference("fixtures/machines.fixture:deliver") as unknown as DeliveryRef,
   component: components.stateMachines,
-  timers: { work: ref("timerWork"), run: ref("timerRun") },
+  functions: { deliver: makeFunctionReference("fixtures/machines.fixture:deliver") as unknown as DeliveryRef, timerWork: ref("timerWork"), timerRun: ref("timerRun") },
 });
-export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver });
-export const timerWork = machines.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: machines.timerWork });
-export const timerRun = machines.internalMutation({ args: timerRunArgs, returns: timerRunReturns, handler: machines.timerRun });
-export const retryTimers = machines.internalMutation({
-  args: { machine: v.optional(v.string()), state: v.optional(v.string()), event: v.optional(v.string()) },
-  handler: machines.retryTimers,
-});
-export const wakeTimers = machines.internalMutation({ args: {}, handler: machines.wakeTimers });
+export const { deliver, timerWork, timerRun, failingTimers, retryTimers, wakeTimers, pruneHistory } = machines.functions();
 
 // A kit's BUILD through the app's builder, which fails the mutation when a create failed, caught or not.
 export const buildKit = machines.mutation({
@@ -433,9 +421,16 @@ export const buildKit = machines.mutation({
   handler: async (ctx, { kitId, count, retry }) => await kit.send(ctx, kitId, { type: "BUILD", count, retry }),
 });
 
-// The operator's view of failing timers, live: a page watches this query.
-export const failingTimersLive = machines.internalQuery({ args: {}, handler: machines.failingTimers });
-
-// An operator's survey of a job, from the app's internalQuery. And the viewer's row as a page asks for it: a public query, behind the app's check.
+// An operator's survey of a job, from the app's internalQuery.
 export const surveyJob = machines.internalQuery({ args: { id: v.id("jobs") }, handler: (ctx, { id }) => job.survey(ctx, id) });
-export const viewerRow = queryGeneric({ args: viewerArgs.row, handler: machines.viewer({ read: () => true }).row });
+
+// The viewer's functions as a page calls them: public, behind the app's checks, which a test turns off.
+export const viewerChecks = { read: true, send: true };
+const viewer = machines.viewer({ read: () => viewerChecks.read, send: () => viewerChecks.send });
+export const { overview: viewerOverview, counts: viewerCounts, rows: viewerRows, row: viewerRow, send: viewerSend, create: viewerCreate } = viewer.functions();
+// With an app's own query builder (one that counts its calls here), a page reads through it.
+export const ownQueryCalls = { count: 0 };
+type Definition = { args: object; handler: (ctx: unknown, args: unknown) => unknown };
+const ownQuery = ((definition: Definition) =>
+  queryGeneric({ ...definition, handler: (ctx: unknown, args: unknown) => (ownQueryCalls.count++, definition.handler(ctx, args)) } as never)) as unknown as typeof queryGeneric;
+export const { overview: viewerOverviewOwn } = viewer.functions({ query: ownQuery });

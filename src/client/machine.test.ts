@@ -4,6 +4,7 @@ import { validate } from "convex-helpers/validators";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { color, guest, HEARTBEAT_MS, job, kit, KIT_MS, machines, MAX_RUN_MS, part, ping, poll, power, probe, room, tester, TICK_MS } from "./fixtures/machines.fixture.js";
+import * as fixture from "./fixtures/machines.fixture.js";
 import schema from "./fixtures/schema.fixture.js";
 import { defineMachine, defineMachines, deliveryArgs, missingDescriptions, type AppCtx } from "./machine.js";
 import { duration, explainTransitions, linkedDiagram, stateDiagram } from "./mermaid.js";
@@ -34,6 +35,12 @@ const thrown = (run: () => unknown) => {
   }
 };
 
+// How Convex registered a function: "internal query", "public mutation".
+const kindOf = (fn: unknown) => {
+  const it = fn as { isQuery?: boolean; isMutation?: boolean; isInternal?: boolean; isPublic?: boolean };
+  return `${it.isInternal ? "internal" : it.isPublic ? "public" : "?"} ${it.isQuery ? "query" : it.isMutation ? "mutation" : "?"}`;
+};
+
 type T = ReturnType<typeof initFixtureTest>;
 type Ctx = Parameters<Parameters<T["run"]>[0]>[0];
 type Loosely = (...args: unknown[]) => Promise<unknown>;
@@ -47,7 +54,7 @@ const timers = (t: T, machine: { survey(ctx: never, id: never): Promise<{ timers
 // The app's own scheduled functions: a timer schedules none.
 const appJobs = (t: T) => t.run(async (ctx) => await ctx.db.system.query("_scheduled_functions").collect());
 type Failure = { machine: string; subject: string; state: string; event: string; dueAt: number; error: string; attempts: number; retryAt: number };
-const failing = (t: T) => t.query(makeFunctionReference<"query", Record<string, never>, Failure[]>("fixtures/machines.fixture:failingTimersLive"), {});
+const failing = (t: T) => t.query(makeFunctionReference<"query", Record<string, never>, Failure[]>("fixtures/machines.fixture:failingTimers"), {});
 const retryTimers = makeFunctionReference<"mutation", { machine?: string; state?: string; event?: string }, number>("fixtures/machines.fixture:retryTimers");
 const ledger = (t: T) => t.run(async (ctx) => (await ctx.db.query("ledger").collect()).map((row) => row.note));
 async function created<R>(result: Promise<R>) {
@@ -69,7 +76,7 @@ const makeTesters = (t: T, count: number) =>
   });
 const testerState = (t: T, id: GenericId<"testers">) => t.run(async (ctx) => (await ctx.db.get("testers", id))!.state);
 const poke = (t: T, id: GenericId<"testers">) => t.run((ctx) => tester.send(ctx, id, { type: "POKE" }));
-// What an app passes the catalog: Convex's raw builders.
+// Builders an app passes the catalog when it has its own: here, Convex's generic ones, which are also the defaults.
 const builders = { mutation: mutationGeneric, internalMutation: internalMutationGeneric, internalQuery: internalQueryGeneric };
 // A tiny schema and machine, for the definition checks.
 const tiny = defineSchema({
@@ -876,6 +883,23 @@ describe("purge and the operator's functions", () => {
     for (const call of calls) expect(await codeOf(t.run((ctx) => call(ctx)))).toBe("INTERNAL_ONLY");
     expect(await codeOf(t.run(async (ctx) => machines.deliver(await internal(ctx), { machine: "nope", id, event: "DUE" })))).toContain(`No machine "nope" in the catalog.`);
   });
+
+  test("functions() registers the catalog's seven, all internal, and an operator runs them as they are", async () => {
+    const names = ["deliver", "timerWork", "timerRun", "failingTimers", "retryTimers", "wakeTimers", "pruneHistory"] as const;
+    expect(Object.fromEntries(names.map((name) => [name, kindOf(fixture[name])]))).toEqual({
+      ...{ deliver: "internal mutation", timerWork: "internal query", timerRun: "internal mutation", failingTimers: "internal query" },
+      ...{ retryTimers: "internal mutation", wakeTimers: "internal mutation", pruneHistory: "internal mutation" },
+    });
+    const t = initFixtureTest();
+    const [id] = await makeTesters(t, 1);
+    vi.spyOn(probe, "due").mockRejectedValueOnce(new Error("payments service unavailable"));
+    await advance(t, 61_000);
+    expect(await failing(t)).toEqual([expect.objectContaining({ machine: "tester", subject: id, event: "DUE" })]);
+    expect(await t.mutation(retryTimers, { machine: "tester" })).toBe(1);
+    expect(await t.mutation(makeFunctionReference<"mutation", Record<string, never>, null>("fixtures/machines.fixture:wakeTimers"), {})).toBeNull();
+    const prune = makeFunctionReference<"mutation", { before: number }, { deleted: number; more: boolean }>("fixtures/machines.fixture:pruneHistory");
+    expect(await t.mutation(prune, { before: 0 })).toEqual({ deleted: 0, more: false });
+  });
 });
 
 describe("an operator's survey, and the viewer's functions", () => {
@@ -1031,6 +1055,37 @@ describe("an operator's survey, and the viewer's functions", () => {
   });
 });
 
+describe("the viewer's functions, registered", () => {
+  const query = (name: string) => makeFunctionReference<"query", Record<string, unknown>, unknown>(`fixtures/machines.fixture:${name}`);
+  const mutation = (name: string) => makeFunctionReference<"mutation", Record<string, unknown>, unknown>(`fixtures/machines.fixture:${name}`);
+  afterEach(() => Object.assign(fixture.viewerChecks, { read: true, send: true }));
+
+  test("viewer.functions() registers the reads as public queries, and send and create as public mutations, behind the app's checks", async () => {
+    const names = ["viewerOverview", "viewerCounts", "viewerRows", "viewerRow", "viewerSend", "viewerCreate"] as const;
+    expect(names.map((name) => kindOf(fixture[name]))).toEqual([...Array(4).fill("public query"), "public mutation", "public mutation"]);
+    const t = initFixtureTest();
+    const made = (await t.mutation(mutation("viewerCreate"), { machine: "job", fields: { owner: "mia" }, event: { type: "SUBMIT" } })) as { status: string; id: GenericId<"jobs"> };
+    expect(made).toMatchObject({ status: "done", to: "queued" });
+    expect(await t.mutation(mutation("viewerSend"), { machine: "job", id: made.id, event: { type: "START" } })).toMatchObject({ status: "done", to: "running" });
+    expect(((await t.query(query("viewerOverview"), {})) as { machines: unknown }).machines).toEqual(machines.manifests);
+    expect(await t.query(query("viewerCounts"), { machine: "job" })).toMatchObject({ counts: { queued: 0, running: 1 } });
+    expect(await t.query(query("viewerRows"), { table: "jobs" })).toMatchObject({ rows: [{ id: made.id, states: { job: { kind: "running" } } }] });
+    expect(await t.query(query("viewerRow"), { table: "jobs", id: made.id })).toMatchObject({ doc: { _id: made.id, owner: "mia" } });
+    // The app's checks still decide: with sending off, send and create refuse, and with reading off, every read is null.
+    fixture.viewerChecks.send = false;
+    expect(await codeOf(t.mutation(mutation("viewerSend"), { machine: "job", id: made.id, event: { type: "FINISH" } }))).toBe("VIEWER_SEND_OFF");
+    fixture.viewerChecks.read = false;
+    expect(await t.query(query("viewerOverview"), {})).toBeNull();
+  });
+
+  test("an app's own query builder is the one its reads run through", async () => {
+    const t = initFixtureTest();
+    const before = fixture.ownQueryCalls.count;
+    expect(await t.query(query("viewerOverviewOwn"), {})).toMatchObject({ send: true });
+    expect(fixture.ownQueryCalls.count).toBe(before + 1);
+  });
+});
+
 describe("the checks at definition and in the catalog", () => {
   const rest = [color, job, poll, room, guest, ping, kit, part, tester];
 
@@ -1049,9 +1104,9 @@ describe("the checks at definition and in the catalog", () => {
       { callers: { anyone: () => true } },
     );
     expect(thrown(() => defineMachines(schema, [power, rival, ...rest], builders))).toContain("lamps.powerState belongs to power and rival: a state field has one machine.");
-    // A machine that keeps history needs the component, and machines with timers the loop that delivers them.
+    // A machine that keeps history needs the component, and machines with timers or ignore links the app's functions the library calls back.
     expect(thrown(() => defineMachines(schema, [power, ...rest], builders))).toContain("power keeps history, so install the stateMachines component and pass `component`");
-    expect(thrown(() => defineMachines(schema, [power, ...rest], builders))).toContain("job, poll, kit, tester have timers, which the stateMachines component's loop delivers by calling two of the app's functions.");
+    expect(thrown(() => defineMachines(schema, [power, ...rest], builders))).toContain("power, job, poll, room, guest, ping, kit, tester have timers or ignore links, which run through three of the app's functions");
     // The fixtures' catalog has them all already.
     expect(thrown(() => defineMachines(schema, [power, ...rest], builders))).toContain("power is already in a catalog");
   });

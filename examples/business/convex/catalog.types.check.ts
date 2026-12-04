@@ -47,5 +47,7 @@ defineMachine(
   { links: { "other.HOP": () => [] } },
 );
 
-// @ts-expect-error catalogs require Convex's raw builders
+// A catalog's builders default to Convex's own. Its functions, when it names them, are all three.
 defineMachines(probeSchema, [counter], {});
+// @ts-expect-error `functions` without timerRun
+defineMachines(probeSchema, [counter], { functions: { deliver: internal.machines.deliver, timerWork: internal.machines.timerWork } });

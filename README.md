@@ -127,28 +127,19 @@ A timer comes in two forms, and they differ in who sets the field:
 
 ### 3. Wiring it up
 
-Every machine goes in one catalog, which checks them together when the app loads and makes the app's builders. With timers it takes `timers`: the app's two functions the component's loop calls, as only the app's own functions can read its tables.
+Every machine goes in one catalog, which checks them together when the app loads and makes the app's builders. With timers or `ignore` links it takes `functions`: the app's three functions the library calls back, as only the app's own functions can read its tables. `machines.functions()` registers them, and an operator's four, for the file to export in one line.
 
 ```ts
 // convex/machines.ts
-import { defineMachines, deliveryArgs, timerRunArgs, timerRunReturns, timerWorkArgs, timerWorkReturns, type Machines } from "@convex-dev/state-machines";
+import { defineMachines, type Machines } from "@convex-dev/state-machines";
 
 export const machines: Machines<typeof schema> = defineMachines(schema, [order], {
-  mutation, internalMutation, internalQuery, // Convex's raw builders, from ./_generated/server
-  deliver: internal.machines.deliver,
   component: components.stateMachines,
-  timers: { work: internal.machines.timerWork, run: internal.machines.timerRun },
+  functions: internal.machines, // deliver, timerWork and timerRun, exported below
 });
-export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver }); // timers and `ignore` links
-export const timerWork = machines.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: machines.timerWork });
-export const timerRun = machines.internalMutation({ args: timerRunArgs, returns: timerRunReturns, handler: machines.timerRun });
-// For an operator: the timers whose step is failing, trying them again, and waking the loop.
-export const failingTimers = machines.internalQuery({ args: {}, handler: machines.failingTimers });
-export const retryTimers = machines.internalMutation({
-  args: { machine: v.optional(v.string()), state: v.optional(v.string()), event: v.optional(v.string()) },
-  handler: machines.retryTimers,
-});
-export const wakeTimers = machines.internalMutation({ args: {}, handler: machines.wakeTimers });
+// deliver (timers and `ignore` links), the timers' loop, and for an operator:
+// the timers whose step is failing, trying them again, waking the loop, and pruning history.
+export const { deliver, timerWork, timerRun, failingTimers, retryTimers, wakeTimers, pruneHistory } = machines.functions();
 
 // convex/functions.ts: what app code imports instead of ./_generated/server
 export const { mutation, internalMutation, internalQuery } = machines;
@@ -258,17 +249,15 @@ They're optional, and the manifest carries them, so a page that draws the machin
 
 ### 7. The viewer, in your own admin page
 
-The viewer draws every machine from its rules, with live counts on each state, the rows in a state, and one row's state, history, parent and children. It ships in the package as a React component. Wrap the catalog's `machines.viewer(...)` handlers in queries of your own, with your app's own admin check as `read` (every query answers null when it says no), and leave out `send` for a read-only page:
+The viewer draws every machine from its rules, with live counts on each state, the rows in a state, and one row's state, history, parent and children. It ships in the package as a React component. Export the catalog's `machines.viewer(...)` functions, with your app's own admin check as `read` (every query answers null when it says no), and leave out `send` for a read-only page:
 
 ```ts
 // convex/viewer.ts
-import { viewerArgs } from "@convex-dev/state-machines";
 const viewer = machines.viewer({ read: async (ctx) => await isAdmin(ctx) });
-export const overview = query({ args: viewerArgs.overview, handler: viewer.overview });
-export const counts = query({ args: viewerArgs.counts, handler: viewer.counts });
-export const rows = query({ args: viewerArgs.rows, handler: viewer.rows });
-export const row = query({ args: viewerArgs.row, handler: viewer.row });
+export const { overview, counts, rows, row } = viewer.functions();
 ```
+
+`viewer.functions()` registers the reads as public queries, and `send` and `create` (an operator's, behind a `send` check) with the catalog's `mutation`. An app with its own wrapped `query` or `mutation` passes them, `viewer.functions({ query })`. The handlers are on `viewer` too, with their args in `viewerArgs`, for an app that wraps one.
 
 ```tsx
 // The admin page. React is a peer dependency, like convex.
@@ -314,7 +303,6 @@ The catalog takes any field named `state` or `<name>State` that holds a union ta
 
 ```ts
 export const machines: Machines<typeof schema, "renewals.state"> = defineMachines(schema, [approval], {
-  ...{ mutation, internalMutation, internalQuery },
   component: components.stateMachines,
   notMachines: ["renewals.state"], // a state union with no machine yet
 });
@@ -329,13 +317,13 @@ Those fields are then the app's, as before: the catalog's builders insert, patch
 - **Effects** return the whole next state, typed as the state the transition enters. They can write your tables (the refund), never a machine's state. A transition into a state with no data of its own can leave `effect` out.
 - **A row is born by an event.** `create(ctx, fields, event)` runs the `start` transition. A transition can also `creates` rows of another machine, as a project's BUILD creates a version.
 - **Links** tell another machine about a step, once it's saved. `rollback` means both steps happen or neither does. `ignore` means a refusal over there doesn't undo this step, and history records why. A bug over there fails this step either way, so it gets retried once it's fixed.
-- **Timers** are events the clock sends, at a deadline that's a field of the state: `{ at: "startBy", after: ms }` has the library set it on entering the state, and `{ at: "countBy" }` has the effect write it. Each needs an index on `["state.kind", "state.<at>"]`. Nothing else is kept: no job per row, and nothing to cancel, as leaving the state takes the deadline with it. A transition with no `to` keeps the deadline. One loop delivers them, on the component's own Batch Worker, by calling the app's `timerWork` and `timerRun` (the catalog's `timers`). A timer fires at or after its deadline, never before, and once. The loop delivers up to 25 rows a run, the most overdue first, so in a burst of thousands due together the last ones can be seconds late. With nothing due it sleeps until the next deadline (at most 7 days at a time), and with no deadline anywhere nothing is scheduled at all.
+- **Timers** are events the clock sends, at a deadline that's a field of the state: `{ at: "startBy", after: ms }` has the library set it on entering the state, and `{ at: "countBy" }` has the effect write it. Each needs an index on `["state.kind", "state.<at>"]`. Nothing else is kept: no job per row, and nothing to cancel, as leaving the state takes the deadline with it. A transition with no `to` keeps the deadline. One loop delivers them, on the component's own Batch Worker, by calling the app's `timerWork` and `timerRun` (from the catalog's `functions`). A timer fires at or after its deadline, never before, and once. The loop delivers up to 25 rows a run, the most overdue first, so in a burst of thousands due together the last ones can be seconds late. With nothing due it sleeps until the next deadline (at most 7 days at a time), and with no deadline anywhere nothing is scheduled at all.
 - **A timer whose step throws** is recorded in the component with one line of its error, and the row stays in its state, overdue. The loop tries it again after 1 minute, then 5, 25 and 125, then every 6 hours, and the other rows go on meanwhile. `failingTimers` lists them. Once 50 rows are failing on one timer in one state, the loop stops scanning that timer until `retryTimers`, which, once the bug is fixed, tries them straight away.
 - **The component**, `stateMachines`, keeps history and the failing timers, and runs the timers' loop on its own Batch Worker, at `stateMachines/batchWorker` in the dashboard. In an app with no timers that Batch Worker stays empty: no rows, nothing scheduled. The loop logs at Batch Worker's default level; `app.use(stateMachines, { env: { TIMERS_LOG_LEVEL: "DEBUG" } })` shows its pings and sleeps.
 - **History** is a fact per step, kept by the component and read with `machine.history(ctx, id, { paginationOpts })`. Each step makes one call to it. Turn it off per machine with `history: false`: then nothing is recorded, the machine never calls the component, and its refusals go to the logs.
 - **Deleting** a row is a transition into a final state. `purge` is for operators, and `ctx.db.delete` on a machine's table is refused.
 - **Refusals.** `send` and `create` return a refusal rather than throw, and leave the row as it was. `NOT_ALLOWED`: the caller's role check said no. `NOT_ACCEPTED`: the row's state doesn't take that event (COLLECT while the order is still waiting). `GUARD_BLOCKED`: the state takes it, and a guard said no; `reasons` has the guard's sentence.
-- **`deliver`** is the internal mutation that delivers each due timer and runs `ignore` links, so a refusal over there can roll back on its own without undoing this step. The catalog won't load without it once a machine has a timer or an `ignore` link. `timerWork` and `timerRun` are what the timers' loop calls in the app: the query that finds the rows due, and the mutation that delivers each in a sub-transaction of its own. They live in the app because a component can't read the app's tables.
+- **`deliver`** is the internal mutation that delivers each due timer and runs `ignore` links, so a refusal over there can roll back on its own without undoing this step. The catalog won't load without its `functions` once a machine has a timer or an `ignore` link. `timerWork` and `timerRun` are what the timers' loop calls in the app: the query that finds the rows due, and the mutation that delivers each in a sub-transaction of its own. They live in the app because a component can't read the app's tables.
 - **Field names.** The catalog takes any field named `state` or `<name>State`, holding a union tagged with `kind`, as a machine's. One lifecycle on a table uses `state`; two use names like `paymentState` and `fulfillmentState`, each with its own machine.
 - **The write guard.** The app's mutation builders give a `ctx.db` that can't write a machine's state: a type error, an error at runtime, and a lint rule for casts. `server` events and `purge` need the `internalMutation` builder's ctx. The `internalQuery` builder carries the same brand, for what an operator's page reads live.
 
@@ -358,8 +346,9 @@ await order.purge(ctx, id, { force? })       // internal ctx only: deletes a row
 await order.history(ctx, id, { paginationOpts, order? }) // its history, oldest first, from the component
 order.events.customer, order.startEvents.customer // validators for an endpoint's args
 order.results.send                           // validators for its `returns`: create, send and inspect
-defineMachines(schema, machines, { mutation, internalMutation, internalQuery, deliver?, component?, timers?: { work, run }, notMachines?: ["table.field"] })
-machines.timerWork, machines.timerRun        // the timers' loop: with timerWorkArgs/Returns and timerRunArgs/Returns
+defineMachines(schema, machines, { component?, functions?: { deliver, timerWork, timerRun }, notMachines?: ["table.field"], mutation?, internalMutation?, internalQuery? })
+machines.functions()                         // { deliver, timerWork, timerRun, failingTimers, retryTimers, wakeTimers, pruneHistory }, registered
+machines.viewer({ read, send? }).functions({ query?, mutation? }) // { overview, counts, rows, row, send, create }, registered
 machines.failingTimers(ctx)                  // internal ctx only, a query's too: timers whose step threw, with the error and the next try
 machines.retryTimers(ctx, { machine?, state?, event? }) // internal ctx only: forgets those failures, so the loop tries them straight away
 machines.wakeTimers(ctx)                     // internal ctx only: after code writes deadlines itself, so the loop sees them
@@ -410,7 +399,7 @@ Its field is required, and Convex refuses a deploy that adds a required field wh
 The loop only hears of a deadline from the library's own steps, and may be asleep until a later one, or fully asleep with none. A migration, an import or a seed that writes deadlines with the raw `db` calls `machines.wakeTimers(ctx)` after, as the tea example's `seed.ts` does.
 
 **Why does the app export `timerWork` and `timerRun`, when the component runs the loop?**
-They read the app's tables, to find the rows due and step them, and a component can't read an app's tables. So the loop runs in the component, on its own Batch Worker, and calls those two in the app by handle, and the app installs one package and one component.
+They read the app's tables, to find the rows due and step them, and a component can't read an app's tables. So the loop runs in the component, on its own Batch Worker, and calls those two in the app by handle, and the app installs one package and one component. `machines.functions()` registers both, and `functions: internal.machines` hands the catalog their references.
 
 **How do I migrate a machine's rows?**
 With a migration, like any Convex data ([the migrations component](https://www.convex.dev/components/migrations) helps). A migration that sets `state` goes round the machine on purpose: no guards, no effects, no history. Build it with Convex's own `internalMutation`, as the catalog's refuses that write, and give the lint rule's `eslint-disable` a reason. A row that lands in a state with a timer needs its deadline in the same write, and `wakeTimers` after. [Using it in an existing app](#using-it-in-an-existing-app) walks through it.

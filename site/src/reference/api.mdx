@@ -19,8 +19,9 @@ await order.purge(ctx, id, { force? })       // internal ctx only: deletes a row
 await order.history(ctx, id, { paginationOpts, order? }) // its history, oldest first, from the component
 order.events.customer, order.startEvents.customer // validators for an endpoint's args
 order.results.send                           // validators for its `returns`: create, send and inspect
-defineMachines(schema, machines, { mutation, internalMutation, internalQuery, deliver?, component?, timers?: { work, run }, notMachines?: ["table.field"] })
-machines.timerWork, machines.timerRun        // the timers' loop: with timerWorkArgs/Returns and timerRunArgs/Returns
+defineMachines(schema, machines, { component?, functions?: { deliver, timerWork, timerRun }, notMachines?: ["table.field"], mutation?, internalMutation?, internalQuery? })
+machines.functions()                         // { deliver, timerWork, timerRun, failingTimers, retryTimers, wakeTimers, pruneHistory }, registered
+machines.viewer({ read, send? }).functions({ query?, mutation? }) // { overview, counts, rows, row, send, create }, registered
 machines.failingTimers(ctx)                  // internal ctx only, a query's too: timers whose step threw, with the error and the next try
 machines.retryTimers(ctx, { machine?, state?, event? }) // internal ctx only: forgets those failures, so the loop tries them straight away
 machines.wakeTimers(ctx)                     // internal ctx only: after code writes deadlines itself, so the loop sees them

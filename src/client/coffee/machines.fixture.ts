@@ -1,7 +1,7 @@
-import { componentsGeneric, internalMutationGeneric, internalQueryGeneric, makeFunctionReference, mutationGeneric } from "convex/server";
+import { componentsGeneric, makeFunctionReference } from "convex/server";
 import { v } from "convex/values";
 import type { ComponentApi } from "../../component/_generated/component.js";
-import { defineMachine, defineMachines, deliveryArgs, timerRunArgs, timerRunReturns, timerWorkArgs, timerWorkReturns } from "../machine.js";
+import { defineMachine, defineMachines } from "../machine.js";
 import { order } from "./order.fixture.js";
 import schema from "./schema.fixture.js";
 
@@ -129,19 +129,7 @@ export const relay = defineMachine(
 // The shop's catalog, as an app's is made, with its timers delivered from deadlines.
 const ref = (name: string) => makeFunctionReference(`coffee/machines.fixture:${name}`) as never;
 export const machines = defineMachines(schema, [order, grinder, till, jug, relay], {
-  mutation: mutationGeneric,
-  internalMutation: internalMutationGeneric,
-  internalQuery: internalQueryGeneric,
-  deliver: ref("deliver"),
   component: components.stateMachines,
-  timers: { work: ref("timerWork"), run: ref("timerRun") },
+  functions: { deliver: ref("deliver"), timerWork: ref("timerWork"), timerRun: ref("timerRun") },
 });
-export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver });
-export const timerWork = machines.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: machines.timerWork });
-export const timerRun = machines.internalMutation({ args: timerRunArgs, returns: timerRunReturns, handler: machines.timerRun });
-export const failingTimers = machines.internalQuery({ args: {}, handler: machines.failingTimers });
-export const retryTimers = machines.internalMutation({
-  args: { machine: v.optional(v.string()), state: v.optional(v.string()), event: v.optional(v.string()) },
-  handler: machines.retryTimers,
-});
-export const wakeTimers = machines.internalMutation({ args: {}, handler: machines.wakeTimers });
+export const { deliver, timerWork, timerRun, failingTimers, retryTimers, wakeTimers, pruneHistory } = machines.functions();

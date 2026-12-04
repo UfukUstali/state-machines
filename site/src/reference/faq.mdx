@@ -29,7 +29,7 @@ Its field is required, and Convex refuses a deploy that adds a required field wh
 The loop only hears of a deadline from the library's own steps, and may be asleep until a later one, or fully asleep with none. A migration, an import or a seed that writes deadlines with the raw `db` calls `machines.wakeTimers(ctx)` after, as the tea example's `seed.ts` does.
 
 **Why does the app export `timerWork` and `timerRun`, when the component runs the loop?**
-They read the app's tables, to find the rows due and step them, and a component can't read an app's tables. So the loop runs in the component, on its own Batch Worker, and calls those two in the app by handle, and the app installs one package and one component.
+They read the app's tables, to find the rows due and step them, and a component can't read an app's tables. So the loop runs in the component, on its own Batch Worker, and calls those two in the app by handle, and the app installs one package and one component. `machines.functions()` registers both, and `functions: internal.machines` hands the catalog their references.
 
 **How do I migrate a machine's rows?**
 With a migration, like any Convex data ([the migrations component](https://www.convex.dev/components/migrations) helps). A migration that sets `state` goes round the machine on purpose: no guards, no effects, no history. Build it with Convex's own `internalMutation`, as the catalog's refuses that write, and give the lint rule's `eslint-disable` a reason. A row that lands in a state with a timer needs its deadline in the same write, and `wakeTimers` after. [Using it in an existing app](/existing-apps) walks through it.

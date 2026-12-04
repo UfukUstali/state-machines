@@ -40,7 +40,7 @@ cd ../../viewer && npm install && npm run dev   # http://localhost:5191
 
 - `convex/states.ts`, `convex/schema.ts`: the order's states as a union, and the `orders` table it's on. Each timer's deadline is a field in its state (`startBy`, `steepUntil`, `collectBy`), with an index the timers' loop reads.
 - `convex/order.ts`: the machine, its rules then the code behind them, and the sugar limit and durations as constants.
-- `convex/machines.ts`: the catalog, the delivery mutation, the timers' loop (`timerWork` and `timerRun`, which the component's loop calls), and the operator's `failingTimers`, `retryTimers`, `wakeTimers` and `pruneHistory`.
+- `convex/machines.ts`: the catalog, and in one line from `machines.functions()`, the delivery mutation, the timers' loop (`timerWork` and `timerRun`, which the component's loop calls), and the operator's `failingTimers`, `retryTimers`, `wakeTimers` and `pruneHistory`.
 - `convex/functions.ts`: the guarded `mutation` and `internalMutation`, and the branded `internalQuery`, which the app's code imports.
 - `convex/orders.ts`: the shop's functions: place, add a sugar, cancel, start, collect, and what an order can do next.
 - `convex/viewer.ts`: the viewer's functions, behind `MACHINES_VIEWER` and `MACHINES_VIEWER_SEND`.

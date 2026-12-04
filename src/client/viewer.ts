@@ -2,8 +2,9 @@
 // (when the app turns it on) an operator's send. Everything is read off the
 // catalog: the manifests the runtime runs, the schema's validators and
 // indexes, and each row through `survey`, so the page can't drift from the
-// rules. `defineMachines` makes them (`machines.viewer(checks)`), and the app
-// wraps each in a function of its own:
+// rules. `defineMachines` makes them (`machines.viewer(checks)`), and the
+// app exports them registered, from `functions()`, or wraps one in a function
+// of its own (their args are `viewerArgs`):
 //
 //   overview(ctx)                         the manifests, and how the tables relate (projects → versions)
 //   counts(ctx, { machine })              how many rows are in each state
@@ -35,7 +36,7 @@ export type ViewerChecks<DM extends GenericDataModel = GenericDataModel> = {
   send?: (ctx: { db: GenericDatabaseReader<DM>; auth: Auth }) => boolean | Promise<boolean>;
 };
 
-/** The args of the app's functions that wrap the viewer's. An event and a new row's fields are checked by the machine. */
+/** The args of the viewer's functions, for an app that wraps one. An event and a new row's fields are checked by the machine. */
 export const viewerArgs = {
   overview: {},
   counts: { machine: v.string(), limit: v.optional(v.number()) },

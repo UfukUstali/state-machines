@@ -256,6 +256,6 @@ defineMachine(schema, {
   },
 }, { callers: { customer: () => true }, guards: { placeFree: () => true } });
 
-type DeliveryRef = NonNullable<Parameters<typeof defineMachines<typeof schema>>[2]["deliver"]>;
+type DeliveryRef = NonNullable<NonNullable<Parameters<typeof defineMachines<typeof schema>>[2]>["functions"]>["deliver"];
 // @ts-expect-error isolated deliveries must use an internal mutation reference
 export const publicDelivery: DeliveryRef = makeFunctionReference("machines:deliver");

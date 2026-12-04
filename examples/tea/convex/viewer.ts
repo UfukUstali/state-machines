@@ -1,5 +1,4 @@
 import { viewerArgs } from "@convex-dev/state-machines";
-import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { machines } from "./machines";
 
@@ -20,11 +19,8 @@ const viewer = machines.viewer({
   send: () => process.env.MACHINES_VIEWER_SEND === "1",
 });
 
-export const overview = query({ args: viewerArgs.overview, handler: viewer.overview });
-export const counts = query({ args: viewerArgs.counts, handler: viewer.counts });
-export const rows = query({ args: viewerArgs.rows, handler: viewer.rows });
-export const row = query({ args: viewerArgs.row, handler: viewer.row });
-export const send = mutation({ args: viewerArgs.send, handler: viewer.send });
+export const { overview, counts, rows, row, send } = viewer.functions();
+
 // A public demo (the docs site's playground) caps how many orders anyone can make between its resets.
 export const create = mutation({
   args: viewerArgs.create,

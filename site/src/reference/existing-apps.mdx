@@ -29,7 +29,6 @@ The catalog takes any field named `state` or `<name>State` that holds a union ta
 
 ```ts
 export const machines: Machines<typeof schema, "renewals.state"> = defineMachines(schema, [approval], {
-  ...{ mutation, internalMutation, internalQuery },
   component: components.stateMachines,
   notMachines: ["renewals.state"], // a state union with no machine yet
 });

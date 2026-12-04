@@ -1,9 +1,9 @@
 // A timer's step sends HOP with ignore to a receiver, which sends BACK with
 // rollback. The source is done by then and refuses BACK, so the receiver's
 // step rolls back on its own and the timer's step stands.
-import { defineSchema, defineTable, internalMutationGeneric, internalQueryGeneric, makeFunctionReference, mutationGeneric } from "convex/server";
+import { defineSchema, defineTable, makeFunctionReference } from "convex/server";
 import { v } from "convex/values";
-import { defineMachine, defineMachines, deliveryArgs, timerRunArgs, timerRunReturns, timerWorkArgs, timerWorkReturns } from "@convex-dev/state-machines";
+import { defineMachine, defineMachines } from "@convex-dev/state-machines";
 import { components } from "./_generated/api";
 
 const state = v.union(v.object({ kind: v.literal("running") }), v.object({ kind: v.literal("done") }));
@@ -65,23 +65,13 @@ const receiver = defineMachine(
     links: { "source.BACK": async ({ db }) => (await db.query("sources").collect()).map((row) => row._id) },
   },
 );
-const delivery = makeFunctionReference<"mutation">("isolationProbe.fixture:deliver") as unknown as import("convex/server").FunctionReference<
-  "mutation",
-  "internal"
->;
 const ref = (name: string) => makeFunctionReference(`isolationProbe.fixture:${name}`) as never;
 const catalog = defineMachines(isolationSchema, [source, receiver], {
-  mutation: mutationGeneric,
-  internalMutation: internalMutationGeneric,
-  internalQuery: internalQueryGeneric,
-  deliver: delivery,
   component: components.stateMachines,
-  timers: { work: ref("timerWork"), run: ref("timerRun") },
+  functions: { deliver: ref("deliver"), timerWork: ref("timerWork"), timerRun: ref("timerRun") },
 });
 const internal = catalog.internalMutation;
-export const deliver = internal({ args: deliveryArgs, handler: catalog.deliver });
-export const timerWork = catalog.internalQuery({ args: timerWorkArgs, returns: timerWorkReturns, handler: catalog.timerWork });
-export const timerRun = internal({ args: timerRunArgs, returns: timerRunReturns, handler: catalog.timerRun });
+export const { deliver, timerWork, timerRun } = catalog.functions();
 export const create = internal({
   args: {},
   handler: async (ctx) => {

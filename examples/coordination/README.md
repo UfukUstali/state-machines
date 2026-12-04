@@ -20,7 +20,7 @@ Shared files:
 
 - `convex/schema.ts`: every scenario's tables. A timer is due at a deadline field in its state, with an index on the state's kind and that field for the timers' loop (`by_state_holdUntil`, `by_onboardingState_expiresAt`).
 - `convex/convex.config.ts`: installs the package's `stateMachines` component, which keeps every machine's history and failing timers, and runs the timers' loop on its own Batch Worker.
-- `convex/machines.ts`: the catalog, the internal `deliver` mutation, the timers' loop (`timerWork`, `timerRun`), and the operator's `failingTimers`, `retryTimers`, `wakeTimers` and `pruneHistory`.
+- `convex/machines.ts`: the catalog, and in one line from `machines.functions()`, the internal `deliver` mutation, the timers' loop (`timerWork`, `timerRun`), and the operator's `failingTimers`, `retryTimers`, `wakeTimers` and `pruneHistory`.
 - `convex/functions.ts`: the guarded `mutation` and `internalMutation` builders, which refuse a direct write to a machine's state, and the branded `internalQuery`.
 - `convex/scenarios.check.ts`: compile-time probes. `convex/writes.fixture.ts`: the same mistakes at runtime, with casts.
 - `convex/library-rules.test.ts`: the library's timer and definition rules, on a schema of their own.

@@ -23,9 +23,11 @@ syntaxTester.run("no-brand-bypass", rule, {
     `const { deliver } = options;`,
     `export const send = mutation({ args, handler: async (ctx) => null });`,
     `const ref = makeFunctionReference("projects:report");`,
-    // convex/machines.ts registers the delivery.
+    // convex/machines.ts registers the delivery, and hands the catalog its reference.
+    `export const { deliver, timerWork, timerRun } = machines.functions();`,
+    `defineMachines(schema, [project, version], { functions: internal.machines });`,
+    // An app that wraps the delivery does it there too.
     { code: `export const deliver = machines.internalMutation({ args: deliveryArgs, handler: machines.deliver });`, options: [{ deliver: false }] },
-    { code: `defineMachines(schema, [project, version], { mutation, internalMutation, deliver: internal.machines.deliver });`, options: [{ deliver: false }] },
     // A test's way to the brand.
     { code: `const branded = await fn._handler(ctx, {});`, options: [{ handler: false }] },
   ],

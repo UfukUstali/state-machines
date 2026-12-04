@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { componentsGeneric, defineSchema, defineTable, internalMutationGeneric, internalQueryGeneric, makeFunctionReference, mutationGeneric } from "convex/server";
+import { componentsGeneric, defineSchema, defineTable, makeFunctionReference } from "convex/server";
 import { v, type GenericId } from "convex/values";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -527,14 +527,13 @@ describe("the catalog's checks", () => {
     states: { start: { on: { POUR: { to: "full", effect: "pour" } } }, full: { timers: { COLD: timer }, on: { DRINK: { to: "empty" }, ...on } }, empty: {} },
   });
   const code = { callers: { anyone: () => true }, guards: { thirsty: () => true }, effects: { pour: async () => ({ kind: "full", drinkBy: Date.now() + 1_000 }) } };
-  const builders = { mutation: mutationGeneric, internalMutation: internalMutationGeneric, internalQuery: internalQueryGeneric };
   const fake = makeFunctionReference("fake:fn") as never;
   const define = (catalogTimers: boolean) => {
     const mug = defineMachine(shop, rules("mugs", { after: 1_000 }, { COLD: { to: "empty" } }) as never, code as never);
     const cupMachine = defineMachine(shop, rules("cups", { at: "drinkBy" }, { COLD: { to: "empty" } }) as never, code as never);
     const jug = defineMachine(shop, rules("jugs", { at: "drinkBy", after: 1_000 }, { COLD: { to: "empty", guard: "thirsty" } }) as never, code as never);
     try {
-      defineMachines(shop, [mug, cupMachine, jug], { ...builders, deliver: fake, component: fake, ...(catalogTimers ? { timers: { work: fake, run: fake } } : {}) });
+      defineMachines(shop, [mug, cupMachine, jug], { component: fake, ...(catalogTimers ? { functions: { deliver: fake, timerWork: fake, timerRun: fake } } : {}) });
       return "";
     } catch (error) {
       return (error as Error).message;
@@ -549,22 +548,22 @@ describe("the catalog's checks", () => {
     expect(problems).not.toContain("jugs needs an index");
   });
 
-  test("without the catalog's `timers`, a catalog with timers says what to add, once for all its machines", () => {
+  test("without the catalog's `functions`, a catalog with timers says what to add, once for all its machines", () => {
     const problems = define(false);
-    expect(problems).toContain("mug, cup, jug have timers, which the stateMachines component's loop delivers by calling two of the app's functions.");
-    expect(problems).toContain("`timers: { work: internal.machines.timerWork, run: internal.machines.timerRun }`");
-    expect(problems).toContain("export const timerRun = machines.internalMutation({ args: timerRunArgs, returns: timerRunReturns, handler: machines.timerRun });");
+    expect(problems).toContain("mug, cup, jug have timers or ignore links, which run through three of the app's functions: the stateMachines component's loop calls timerWork and timerRun");
+    expect(problems).toContain("Pass the catalog `functions: internal.machines`");
+    expect(problems).toContain("add to convex/machines.ts:\n  export const { deliver, timerWork, timerRun, failingTimers, retryTimers, wakeTimers, pruneHistory } = machines.functions();");
     expect(problems.match(/component's loop/g)).toHaveLength(1);
     // A catalog with no timers needs neither the loop nor its component.
     const plain = defineSchema({ cups: defineTable({ state: v.union(v.object({ kind: v.literal("full") }), v.object({ kind: v.literal("empty") })) }) });
     const still = defineMachine(plain, { name: "cup", table: "cups", history: false, callers: { anyone: "" }, events: { anyone: { POUR: {}, DRINK: {} } }, states: { start: { on: { POUR: { to: "full" } } }, full: { on: { DRINK: { to: "empty" } } }, empty: {} } }, { callers: { anyone: () => true } });
-    expect(() => defineMachines(plain, [still], builders)).not.toThrow();
+    expect(() => defineMachines(plain, [still])).not.toThrow();
   });
 
   test("an app with no timers carries the component's Batch Worker empty: no worker, no rows, nothing scheduled", async () => {
     const plain = defineSchema({ cups: defineTable({ state: v.union(v.object({ kind: v.literal("full") }), v.object({ kind: v.literal("empty") })) }) });
     const still = defineMachine(plain, { name: "cup", table: "cups", callers: { anyone: "" }, events: { anyone: { POUR: {}, DRINK: {} } }, states: { start: { on: { POUR: { to: "full" } } }, full: { on: { DRINK: { to: "empty" } } }, empty: {} } }, { callers: { anyone: () => true } });
-    defineMachines(plain, [still], { ...builders, component: components.stateMachines });
+    defineMachines(plain, [still], { component: components.stateMachines });
     const t = convexTest(plain, modules);
     register(t);
     const id = await t.run(async (ctx) => {

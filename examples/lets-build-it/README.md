@@ -32,7 +32,7 @@ cd ../../viewer && npm install && npm run dev   # http://localhost:5191
 
 - `convex/states.ts`, `convex/schema.ts`: the two state unions, and the tables they're on. A version's watchdog deadline is `timeoutAt` in its `building` state, with the index the timers' loop reads.
 - `convex/project.ts`, `convex/version.ts`: the two machines, their rules then the code behind them.
-- `convex/machines.ts`: the catalog, the delivery mutation, the timers' loop (`timerWork` and `timerRun`, which the component's loop calls), and the operator's `failingTimers`, `retryTimers`, `wakeTimers` and `pruneHistory`.
+- `convex/machines.ts`: the catalog, and in one line from `machines.functions()`, the delivery mutation, the timers' loop (`timerWork` and `timerRun`, which the component's loop calls), and the operator's `failingTimers`, `retryTimers`, `wakeTimers` and `pruneHistory`.
 - `convex/functions.ts`: the guarded `mutation` and `internalMutation`, and the branded `internalQuery`, which the app's code imports.
 - `convex/projects.ts`: the endpoints: create a project, send it an event, the pipeline's reports, what the kid can do next, and its history.
 - `convex/viewer.ts`: the viewer's functions, behind `MACHINES_VIEWER` and `MACHINES_VIEWER_SEND`.

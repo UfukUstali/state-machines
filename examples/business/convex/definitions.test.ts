@@ -1,4 +1,4 @@
-import { defineSchema, defineTable, internalMutationGeneric, internalQueryGeneric, makeFunctionReference, mutationGeneric, type FunctionReference } from "convex/server";
+import { defineSchema, defineTable, makeFunctionReference } from "convex/server";
 import { v } from "convex/values";
 import { expect, test } from "vitest";
 import { defineMachine, defineMachines } from "@convex-dev/state-machines";
@@ -65,16 +65,9 @@ test("definitions refuse self re-entry, machine payloads, empty on or transition
     ).toThrow("finite and above 0");
 });
 
-// A catalog's builders, with its timers on the component's loop.
+// A catalog's options, with its timers on the component's loop.
 const ref = (name: string) => makeFunctionReference(`timerProbe.fixture:${name}`) as never;
-const builders = {
-  mutation: mutationGeneric,
-  internalMutation: internalMutationGeneric,
-  internalQuery: internalQueryGeneric,
-  deliver: makeFunctionReference<"mutation">("timerProbe.fixture:fire") as unknown as FunctionReference<"mutation", "internal">,
-  component: components.stateMachines,
-  timers: { work: ref("timerWork"), run: ref("timerRun") },
-};
+const options = { component: components.stateMachines, functions: { deliver: ref("fire"), timerWork: ref("timerWork"), timerRun: ref("timerRun") } };
 
 test("the catalog accepts rollback below an isolated timer receiver", () => {
   const state = v.union(v.object({ kind: v.literal("running") }), v.object({ kind: v.literal("done") }));
@@ -117,7 +110,7 @@ test("the catalog accepts rollback below an isolated timer receiver", () => {
     },
     { links: { "source.BACK": () => [] } },
   );
-  expect(() => defineMachines(schema, [source, receiver], builders)).not.toThrow();
+  expect(() => defineMachines(schema, [source, receiver], options)).not.toThrow();
 });
 
 test("the catalog refuses a timer that could be refused, one with only `after`, and a deadline with no index", () => {
@@ -135,7 +128,7 @@ test("the catalog refuses a timer that could be refused, one with only `after`, 
   });
   const code = { guards: { never: () => false }, effects: { start: async () => ({ kind: "running", ticks: 0 }) } };
   const load = (timer: object, on: object, schema: unknown = probeSchema) =>
-    defineMachines(schema as typeof probeSchema, [unchecked(schema, rules(timer, on), code) as never], builders);
+    defineMachines(schema as typeof probeSchema, [unchecked(schema, rules(timer, on), code) as never], options);
   expect(() => load({ at: "tickAt", after: 1_000 }, {})).not.toThrow();
   // A refused timer would stay due forever: its event must always have somewhere to go.
   expect(() => load({ at: "tickAt", after: 1_000 }, { guard: "never" })).toThrow("end its choices with one that has no guard");

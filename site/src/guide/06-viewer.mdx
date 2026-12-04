@@ -25,16 +25,7 @@ Expose the viewer's queries behind your own admin check:
 // convex/viewer.ts
 const viewer = machines.viewer({ read: async (ctx) => await isAdmin(ctx) });
 
-export const overview = query({
-  args: viewerArgs.overview,
-  handler: viewer.overview,
-});
-export const counts = query({
-  args: viewerArgs.counts,
-  handler: viewer.counts,
-});
-export const rows = query({ args: viewerArgs.rows, handler: viewer.rows });
-export const row = query({ args: viewerArgs.row, handler: viewer.row });
+export const { overview, counts, rows, row } = viewer.functions();
 ```
 
 Then drop the component on the page:

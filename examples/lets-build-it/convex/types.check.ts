@@ -1,9 +1,10 @@
-import { defineSchema, defineTable, internalMutationGeneric, internalQueryGeneric, mutationGeneric, type Auth, type FunctionReference, type GenericDatabaseReader } from "convex/server";
+import { defineSchema, defineTable, type Auth, type FunctionReference, type GenericDatabaseReader } from "convex/server";
 import { v, type Infer, type ObjectType } from "convex/values";
 import type { DataModel, Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx as RawMutationCtx } from "./_generated/server";
 import type { MutationCtx } from "./functions";
 import { defineMachine, defineMachines, deliveryArgs, type InternalCtx } from "@convex-dev/state-machines";
+import { internal } from "./_generated/api";
 import { machines } from "./machines";
 // @ts-expect-error the library exports what an app uses, not its type machinery
 import type { Validate } from "@convex-dev/state-machines";
@@ -94,7 +95,13 @@ export async function senders() {
 // The delivery mutation is internal: a public one would let a client deliver timers' and links' events.
 declare const publicDelivery: FunctionReference<"mutation", "public", ObjectType<typeof deliveryArgs>, { status: "done"; reasons: string[]; budget: number }>;
 // @ts-expect-error a public mutation can't be the delivery
-defineMachines(schema, [], { mutation: mutationGeneric, internalMutation: internalMutationGeneric, internalQuery: internalQueryGeneric, deliver: publicDelivery });
+defineMachines(schema, [], { functions: { ...internal.machines, deliver: publicDelivery } });
+// `functions` needs all three: at runtime `internal.machines` is a proxy, so a missing export only shows here.
+const { timerRun: _, ...withoutTimerRun } = internal.machines;
+// @ts-expect-error convex/machines.ts didn't export timerRun
+defineMachines(schema, [], { functions: withoutTimerRun });
+// Functions in another file, or under other names, are passed one by one.
+defineMachines(schema, [], { functions: { deliver: internal.machines.deliver, timerWork: internal.machines.timerWork, timerRun: internal.machines.timerRun } });
 
 // The internal query's ctx reads: it can watch failingTimers, but a step needs a mutation's ctx.
 export const watchesTimers = machines.internalQuery({ args: {}, handler: async (ctx) => await machines.failingTimers(ctx) });
