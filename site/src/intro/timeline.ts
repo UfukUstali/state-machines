@@ -1,6 +1,7 @@
 // The loading intro's timeline, as a pure function of the time since its first frame: two board erasers
 // swing in and tap, bounce apart, and clap, which lets the chalk dust out; the bare board over the page
-// fades as a haze of dust fills the screen and clears. `Intro.tsx` draws it, `dust.ts` draws the dust.
+// fades and the page comes up behind the dust, the screen staying as dark as the board throughout.
+// `Intro.tsx` draws it, `dust.ts` draws the dust.
 
 /** The first tap, with a small puff. */
 export const TAP = 240;
@@ -34,8 +35,6 @@ export function stage(width: number, height: number): Stage {
 export type Moment = {
   /** The bare board over the page: 1 hides it, 0 shows it. */
   cover: number;
-  /** The chalk haze over the whole screen. */
-  haze: number;
   /** Half the gap between the erasers' faces, in px. */
   apart: number;
   /** The left eraser's turn, in radians; the right one mirrors it. */
@@ -50,7 +49,7 @@ export type Moment = {
   done: boolean;
 };
 
-export const blank = (): Moment => ({ cover: 1, haze: 0, apart: 0, turn: 0, drop: 0, erasers: 1, tap: -1, clap: -1, done: false });
+export const blank = (): Moment => ({ cover: 1, apart: 0, turn: 0, drop: 0, erasers: 1, tap: -1, clap: -1, done: false });
 
 /** Half a gap wide enough to put both erasers out of sight, turned as they come in. */
 const offstage = (at: Stage) => at.cx + (ERASER.width + 40) * at.s;
@@ -85,7 +84,6 @@ export function moment(t: number, at: Stage, into: Moment = blank()): Moment {
     into.drop = 0.0006 * Math.max(0, clap - 190) ** 2 * s;
     into.erasers = away < 1 ? 1 : 0;
   }
-  into.cover = 1 - out3(clamp((clap - 110) / (SHOWN - CLAP - 110)));
-  into.haze = clap < 0 ? 0 : clap < 130 ? 0.6 * out3(clap / 130) : 0.6 * (1 - inOut3(clamp((clap - 130) / 760)));
+  into.cover = 1 - inOut3(clamp((clap - 110) / (SHOWN - CLAP - 110)));
   return into;
 }

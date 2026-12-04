@@ -1,5 +1,5 @@
 // The loading intro: two board erasers tap together twice, the second lets out a cloud of chalk dust, and the
-// page comes up through it. It plays each time the site loads (a first visit, a refresh, an address opened
+// page comes up behind it. It plays each time the site loads (a first visit, a refresh, an address opened
 // directly) and never on moving between its pages, which don't reload. Never with reduced motion. It only lies
 // over the page, which is there underneath from the start; any press ends it at once and still reaches the page.
 // `timeline.ts` says where everything is when.
@@ -45,7 +45,7 @@ export function Intro() {
     document.addEventListener("visibilitychange", arm);
     for (const press of PRESSES) addEventListener(press, end, { capture: true, passive: true });
     try {
-      const [cover, haze, left, right, puffCanvas, speckCanvas] = [...box.current!.children] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLCanvasElement, HTMLCanvasElement];
+      const [cover, left, right, puffCanvas, speckCanvas] = [...box.current!.children] as [HTMLElement, HTMLElement, HTMLElement, HTMLCanvasElement, HTMLCanvasElement];
       const puffs = puffCanvas.getContext("2d");
       const specks = speckCanvas.getContext("2d");
       if (!puffs || !specks) throw new Error("no canvas");
@@ -82,7 +82,6 @@ export function Intro() {
           moment(time - start, at, scene);
           if (scene.done) return end();
           cover.style.opacity = String(scene.cover);
-          haze.style.opacity = String(scene.haze);
           place(left, -1);
           place(right, 1);
           const seam = 70 * at.s;
@@ -118,7 +117,6 @@ export function Intro() {
   return (
     <div className="intro" ref={box} aria-hidden="true">
       <div className="intro-cover" />
-      <div className="intro-haze" />
       <div className="intro-eraser" />
       <div className="intro-eraser" />
       <canvas className="intro-dust" />

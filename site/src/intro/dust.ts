@@ -9,7 +9,7 @@ const DELAY = 70;
 /** How quickly the dust slows, ms. */
 const SLOW = 210;
 
-export const PUFF: Spec = { speed: [0.3, 2.9], size: [36, 130], life: [520, 1150], alpha: [0.12, 0.42] };
+export const PUFF: Spec = { speed: [0.3, 2.9], size: [36, 130], life: [520, 1150], alpha: [0.07, 0.26] };
 export const SPECK: Spec = { speed: [0.5, 3.2], size: [0.9, 2.4], life: [600, 1300], alpha: [0.5, 0.95] };
 /** The first tap's puff: a small one. */
 export const TAP_PUFF: Spec = { speed: [0.1, 0.9], size: [14, 44], life: [380, 820], alpha: [0.18, 0.5] };

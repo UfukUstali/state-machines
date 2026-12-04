@@ -71,7 +71,36 @@ const introPage = async (options = {}, engine = browser) => {
   const p = await playsIntro.get(engine)({ viewport: { width: 1440, height: 900 }, reducedMotion: "no-preference", ...options });
   p.on("pageerror", (error) => errors.push(error.message));
   await p.addInitScript(() => {
-    const seen = (window.__intro = { at: null, gone: null, again: false, pageFirst: false, first: null });
+    const seen = (window.__intro = { at: null, gone: null, again: false, pageFirst: false, first: null, white: 0, looks: 0 });
+    // How much of the screen the intro whitens, 0 to 1, about ten times a second: its dust's share of the screen,
+    // and any other layer of its that lies over the whole screen, by its opacity. The bare board isn't white.
+    let small;
+    const whiteness = (intro) => {
+      let white = 0;
+      for (const layer of intro.children) {
+        const { width, height } = layer.getBoundingClientRect();
+        if (layer.classList.contains("intro-cover") || width < innerWidth || height < innerHeight) continue;
+        if (!(layer instanceof HTMLCanvasElement)) {
+          white += +getComputedStyle(layer).opacity;
+          continue;
+        }
+        small ??= Object.assign(document.createElement("canvas"), { width: 64, height: 40 }).getContext("2d", { willReadFrequently: true });
+        if (!small || !layer.width) continue;
+        small.clearRect(0, 0, 64, 40);
+        small.drawImage(layer, 0, 0, 64, 40);
+        const { data } = small.getImageData(0, 0, 64, 40);
+        let alpha = 0;
+        for (let i = 3; i < data.length; i += 4) alpha += data[i];
+        white += alpha / 255 / (64 * 40);
+      }
+      return white;
+    };
+    setInterval(() => {
+      const intro = document.querySelector(".intro");
+      if (!intro) return;
+      seen.looks++;
+      seen.white = Math.max(seen.white, whiteness(intro));
+    }, 90);
     new MutationObserver(() => {
       const intro = document.querySelector(".intro");
       if (!intro && !seen.at && document.querySelector(".site h1")) seen.pageFirst = true;
@@ -744,6 +773,17 @@ fresh["intro: plays over the page on every load, goes, and doesn't play on movin
     await playedThrough(p, how === "reload" ? "a reload" : "another page opened by its address");
   }
   await p.close();
+};
+fresh["intro: the screen stays dark through it, with a cloud of dust and no flash of white"] = async () => {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    const p = await introPage({ viewport });
+    await p.goto(base);
+    const seen = await playedThrough(p, `at ${viewport.width}px`);
+    assert.ok(seen.looks >= 6, `the intro was looked at only ${seen.looks} times at ${viewport.width}px`);
+    assert.ok(seen.white > 0.03, `the intro let out no dust at ${viewport.width}px (${seen.white.toFixed(2)} of the screen)`);
+    assert.ok(seen.white < 0.3, `the intro whitened ${Math.round(seen.white * 100)}% of the screen at ${viewport.width}px`);
+    await p.close();
+  }
 };
 fresh["intro: a click, a key or the wheel during it ends it at once and still does what it does"] = async () => {
   const p = await introPage();

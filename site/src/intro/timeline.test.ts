@@ -24,13 +24,21 @@ describe("the loading intro's timeline", () => {
     expect(moment((TAP + CLAP) / 2, at).apart).toBeGreaterThan(40);
   });
 
-  it("keeps the page covered until the clap, with no haze before it", () => {
+  it("keeps the page covered until the clap, then lets it up gently, never back", () => {
     const at = stage(1440, 900);
-    for (const t of every(0, CLAP)) {
-      expect(moment(t, at).cover, `at ${t}ms`).toBe(1);
-      expect(moment(t, at).haze, `at ${t}ms`).toBe(0);
+    for (const t of every(0, CLAP + 110)) expect(moment(t, at).cover, `at ${t}ms`).toBe(1);
+    let before = 1;
+    for (const t of every(CLAP + 110, SHOWN)) {
+      const { cover } = moment(t, at);
+      expect(cover, `at ${t}ms`).toBeLessThanOrEqual(before);
+      // No jump a frame would show: under a tenth of the way in any 5ms.
+      expect(before - cover, `at ${t}ms`).toBeLessThan(0.1);
+      before = cover;
     }
-    expect(moment(CLAP + 130, at).haze).toBeCloseTo(0.6, 6);
+  });
+
+  it("puts nothing over the whole screen but the bare board", () => {
+    expect(Object.keys(moment(CLAP + 130, stage(1440, 900))).sort()).toEqual(["apart", "clap", "cover", "done", "drop", "erasers", "tap", "turn"]);
   });
 
   it("shows the page fully by about 1.1 seconds", () => {
@@ -42,7 +50,7 @@ describe("the loading intro's timeline", () => {
   it("has everything clear at the end, the dust too", () => {
     for (const at of screens) {
       const last = moment(END, at);
-      expect(last).toMatchObject({ cover: 0, haze: 0, erasers: 0, done: true });
+      expect(last).toMatchObject({ cover: 0, erasers: 0, done: true });
       expect(moment(END - 1, at).done).toBe(false);
     }
     expect(TAP + Math.max(lasts(TAP_PUFF), lasts(TAP_SPECK))).toBeLessThanOrEqual(END);
