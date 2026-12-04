@@ -14,7 +14,7 @@ await leapTime(t, COLLECT_WITHIN_MS); // a long wait in one jump, in which the l
 expect(await listWorkerJobs(t)).toEqual([]); // with no deadline pending, nothing is scheduled
 ```
 
-`getInternalCtx(machines, ctx)` gives a test the internal ctx, for `server` events and purge, and `runLoopOnce(t)` runs the loop once at the current instant. [examples/tea](https://github.com/convex/state-machines/blob/main/examples/tea/convex/tea.test.ts) tests each timer at its deadline and not before.
+`getInternalCtx(machines, ctx)` gives a test the internal ctx, for `server` events and purge, and `runLoopOnce(t)` runs the loop once at the current instant. [examples/tea](https://github.com/convex/state-machines/blob/deadline-timers/examples/tea/convex/tea.test.ts) tests each timer at its deadline and not before.
 
 ## Lint rules
 

@@ -13,7 +13,7 @@ For example, say you're building an app for a tea shop. After a session with an 
 ```ts
 // convex/schema.ts (after a few edits with an agent)
 orders: defineTable({
-  customerId: v.id("customers"),
+  customer: v.string(),
   status: v.string(),
   sugars: v.optional(v.number()),
   madeBy: v.optional(v.string()),
@@ -34,7 +34,7 @@ With `@convex-dev/state-machines`, it looks more like this:
 ```ts
 // convex/schema.ts
 orders: defineTable({
-  customerId: v.id("customers"),
+  customer: v.string(),
   state: v.union(
     v.object({ kind: v.literal("waiting"), sugars: v.number(), startBy: v.number() }),
     v.object({

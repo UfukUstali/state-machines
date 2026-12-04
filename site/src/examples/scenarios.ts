@@ -4,7 +4,7 @@
 
 /** The repo on GitHub, and the branch the site's links point at. */
 export const GITHUB = "https://github.com/convex/state-machines";
-export const BRANCH = "main";
+export const BRANCH = "deadline-timers";
 export const githubFolder = (path: string) => `${GITHUB}/tree/${BRANCH}/${path}`;
 export const githubFile = (path: string) => `${GITHUB}/blob/${BRANCH}/${path}`;
 
