@@ -109,10 +109,11 @@ describe("lifting it out of a Shiki block", () => {
 describe("the site's MDX pipeline", () => {
   it("lifts it after Shiki, inside JSX too, and leaves other blocks alone", async () => {
     const page = "<ChalkNotes>\n\n```ts\n// convex/order.ts\n\nconst x = 1;\n```\n\n</ChalkNotes>\n\n```tsx\n// The admin page.\nconst y = 2;\n```\n";
-    const js = String(await compile(page, { rehypePlugins: [[rehypeShiki, { theme: chalk as never }], rehypeCodeFileName] }));
+    // The site's own steps, with only this page's two grammars: loading every one Shiki has takes half a minute on a busy machine.
+    const js = String(await compile(page, { rehypePlugins: [[rehypeShiki, { theme: chalk as never, langs: ["ts", "tsx"] }], rehypeCodeFileName] }));
     expect(js).toContain('"data-file": "convex/order.ts"');
     expect(js).toContain('"data-file-lines": "2"');
     expect(js).not.toContain("// convex/order.ts");
     expect(js).toContain("// The admin page.");
-  }, 30_000); // Shiki loads its grammars first, slowly at background priority.
+  }, 30_000);
 });
