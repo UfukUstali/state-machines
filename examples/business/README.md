@@ -17,21 +17,53 @@ An order with a free cancellation window, shared stock and a payment provider. T
 
 The payment waits for the provider's authorisation and voids itself after 30 unpaid minutes. Once authorised, the customer has 30 minutes to cancel for free before it asks the provider to capture. A return refunds through the provider. The fulfillment packs, ships and delivers, and its guards read the payment's state on the same row: no packing inside the window, no shipping before capture.
 
-It shows two machines on one row, `after` timers (their deadlines, `payBy` and `windowClosesAt`, are the library's to set), guards that read a sibling's state, roles (`customer`, and `warehouse` from a roles claim), server events from the provider, effects that schedule actions, and links both ways. Cancelling and a declined capture tell the fulfillment with `rollback`, so a refusal fails the step. Expiry uses `ignore`, since a timer has no caller to hand a refusal to: a refusal would fail its step every time it's retried.
+It shows:
+
+- Two machines on one row.
+- `after` timers. Their deadlines, `payBy` and `windowClosesAt`, are the library's to set.
+- Guards that read a sibling's state.
+- Roles: `customer`, and `warehouse` from a roles claim.
+- Server events from the provider.
+- Effects that schedule actions.
+- Links both ways.
+
+Cancelling and a declined capture tell the fulfillment with `rollback`, so a refusal fails the step. Expiry uses `ignore`, since a timer has no caller to hand a refusal to: a refusal would fail its step every time it's retried.
 
 The library keeps no request receipts, so the app has its own provider inbox. `lib/webhooks.ts` records each provider event ID in the `providerEvents` table, drops a redelivery, and refuses an ID reused for another event.
 
-Files: `convex/order/`: `states.ts`, `payment.ts`, `fulfillment.ts`, `stock.ts`, the endpoints in `orders.ts`, a stand-in provider in `provider.ts`, `order.test.ts` and `types.check.ts`.
+Files, in `convex/order/`:
+
+- `states.ts`: the two machines' states, as two unions on the row.
+- `payment.ts`: the `payment` machine, its rules then the code behind them.
+- `fulfillment.ts`: the `fulfillment` machine, its rules then the code behind them.
+- `stock.ts`: the stock every order shares, as plain app data.
+- `orders.ts`: the endpoints, for the customer, the warehouse and the provider.
+- `provider.ts`: a stand-in payment provider.
+- `order.test.ts`: the tests.
+- `types.check.ts`: compile-time checks.
 
 ## 2. SaaS subscription
 
 One machine, `subscription`, on `subscriptions.state`. A 14-day trial turns active. A failed payment starts dunning: retries on days 1, 3 and 7 after the failure, then 3 days' grace, then canceled as unpaid. A renewal while it's owing makes it active again. The customer can change plan (prorated while active), pause until a date, resume early, or cancel.
 
-It shows `after` and `at` timers (the trial's end, `trialEndsAt`, is set by the library from its `after`; the retry, grace and resume times are written by the effects), stay-put transitions (a plan change keeps the trial's deadline), guarded alternatives, transitions shared across states by spreading a constant, and a record over every state (`hasAccess`), so a new state is a compile error until it's handled.
+It shows:
 
-It uses the same provider inbox. Webhooks can also arrive out of order, so the row keeps `providerEventAt`, the time of the newest provider event applied, and a `newer` guard on every webhook-driven transition refuses an older one. The effects on those transitions move it on. `plan` is a plain field on the row, so the write guard doesn't cover it.
+- `after` and `at` timers. The library sets the trial's end, `trialEndsAt`, from its `after`. The effects write the retry, grace and resume times.
+- Stay-put transitions: a plan change keeps the trial's deadline.
+- Guarded alternatives.
+- Transitions shared across states by spreading a constant.
+- A record over every state (`hasAccess`), so a new state is a compile error until it's handled.
 
-Files: `convex/subscription/`: `states.ts`, `subscription.ts`, the endpoints in `subscriptions.ts`, a stand-in provider in `provider.ts`, `subscription.test.ts` and `types.check.ts`.
+It uses the order's provider inbox, `lib/webhooks.ts`, which records each provider event ID and drops a redelivery. Webhooks can also arrive out of order, so the row keeps `providerEventAt`, the time of the newest provider event applied, and a `newer` guard on every webhook-driven transition refuses an older one. The effects on those transitions move it on. `plan` is a plain field on the row, so the write guard doesn't cover it.
+
+Files, in `convex/subscription/`:
+
+- `states.ts`: the subscription's states, as one union.
+- `subscription.ts`: the machine, its rules then the code behind them.
+- `subscriptions.ts`: the endpoints, for the customer and the provider's webhooks.
+- `provider.ts`: a stand-in provider that retries an invoice.
+- `subscription.test.ts`: the tests.
+- `types.check.ts`: compile-time checks.
 
 ## 3. Document approval
 
@@ -41,9 +73,22 @@ Each decision tells the review with a `rollback` link. The review approves once 
 
 An approval escalates after 48 hours without a decision (an `at` timer on `overdueAt`) and tells the owner. The owner or an admin can reassign it, which restarts the 48 hours.
 
-It shows `creates`, fan-out links, a join guard over an index, a role that reads another row (`manager`), and an `at` timer that moves with its field.
+It shows:
 
-Files: `convex/approval/`: `states.ts`, `review.ts`, `approval.ts`, the endpoints in `approvals.ts`, `approval.test.ts` and `types.check.ts`.
+- `creates`.
+- Fan-out links.
+- A join guard over an index.
+- A role that reads another row (`manager`).
+- An `at` timer that moves with its field.
+
+Files, in `convex/approval/`:
+
+- `states.ts`: the review's and the approvals' states.
+- `review.ts`: the `review` machine, its rules then the code behind them.
+- `approval.ts`: the `approval` machine, its rules then the code behind them.
+- `approvals.ts`: the endpoints, for the owner and the approvers.
+- `approval.test.ts`: the tests.
+- `types.check.ts`: compile-time checks.
 
 ## 4. Support ticket
 
@@ -51,17 +96,41 @@ Three machines on one `tickets` row: the `lifecycle` that agents and customers m
 
 The lifecycle tells the clocks what happened with links under `ignore`. A clock that has already been met or breached refuses, and the lifecycle's step stands. A bug in a clock fails the step all the same.
 
-It shows three machines on one row, `at` and `after` timers, `ignore` links, roles (`customer`, `agent`), and `purge`, which is internal only and needs `force` while any machine on the row could still move. The row's deadlines go with it.
+It shows:
 
-Files: `convex/ticket/`: `states.ts`, `ticket.ts`, the endpoints in `tickets.ts`, `ticket.test.ts` and `types.check.ts`.
+- Three machines on one row.
+- `at` and `after` timers.
+- `ignore` links.
+- Roles: `customer` and `agent`.
+- `purge`, which is internal only and needs `force` while any machine on the row could still move. The row's deadlines go with it.
+
+Files, in `convex/ticket/`:
+
+- `states.ts`: the three machines' states, on one row.
+- `ticket.ts`: the three machines, their rules then the code behind them.
+- `tickets.ts`: the endpoints, for the customer and the agents.
+- `ticket.test.ts`: the tests.
+- `types.check.ts`: compile-time checks.
 
 ## 5. AI generation jobs
 
 One machine, `job`, on `jobs.state`, for a queue that workers outside Convex drain. A worker claims a queued job (a server START, guarded so a user has at most 3 running), sends heartbeats, and reports success or failure. Each heartbeat stays put and moves the `deadline` field, and the STALLED timer at that field moves with it. A failure or a stall retries after 1, 4 and 16 seconds, and the fourth is final. Every report carries its run's `attempt`, so a worker that lost its job can't touch the next run. The owner can cancel until it finishes.
 
-It shows server events from internal endpoints, a guard that counts other rows in the same transaction, a timer that moves with a field, a timer whose event picks between alternatives, and `history: false`, so heartbeats don't fill the history. It records nothing, and a refused event goes to the logs. A failing timer is still recorded, in the component.
+It shows:
 
-Files: `convex/job/`: `states.ts`, `job.ts`, the endpoints in `jobs.ts`, `job.test.ts` and `types.check.ts`.
+- Server events from internal endpoints.
+- A guard that counts other rows in the same transaction.
+- A timer that moves with a field.
+- A timer whose event picks between alternatives.
+- `history: false`, so heartbeats don't fill the history. It records nothing, and a refused event goes to the logs. A failing timer is still recorded, in the component.
+
+Files, in `convex/job/`:
+
+- `states.ts`: the job's states.
+- `job.ts`: the machine, its rules then the code behind them.
+- `jobs.ts`: the endpoints, for users and for the workers.
+- `job.test.ts`: the tests.
+- `types.check.ts`: compile-time checks.
 
 ## Shared files
 

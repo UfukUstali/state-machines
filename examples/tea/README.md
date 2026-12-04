@@ -2,6 +2,14 @@
 
 The app the root README and the docs site teach with: a little tea shop with one table of orders. An **order** is paid for and waits to be made, steeps, goes on the counter, and is collected. Three timers keep it moving: nobody starts it within 2 minutes and it's refunded, it steeps for 3 minutes, and if nobody collects it within 15 minutes it has gone cold and is poured away. Each timer is a deadline in its state. It installs `@convex-dev/state-machines` the way any app would.
 
+It shows:
+
+- `after` timers: three deadlines in the order's states (`startBy`, `steepUntil`, `collectBy`), which the library sets on entering each state.
+- Two roles, `customer` and `staff`.
+- A guard with a reason: a fifth sugar is refused with "That's already four sugars."
+- A stay-put transition: adding a sugar keeps the order waiting, in its place in the queue.
+- Effects that return the state they enter.
+
 ## Running it
 
 Run `npm install` at the repo root first: this folder's package resolves to the root's. Then, from here:

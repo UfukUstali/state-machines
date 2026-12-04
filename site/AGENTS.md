@@ -117,6 +117,19 @@ day (over whiteboard, a light editorial notebook and blueprint).
   leaves every button usable. Buttons wrap and stay 44px tall down to 320px. The docs check keeps its effect on the shared
   shop net zero (one order placed, then removed), never presses Start again, and fakes the answers for Keep it moving and
   the failures.
+- The Reference has Examples after Patterns (4 Dec 2026, from Mike's picked gallery sketch, cut to five): `/examples` is a
+  card per example, two columns on a wide screen (the grid takes up to 240px of the open board to the right of the prose
+  column), the Tea order across the top with its picture beside its words, one column under 640px. Each card is one link
+  (the name's link stretched over the card); its picture is the real `Diagram` laid out at 960px and scaled to fit,
+  drawn as the card nears the screen, `aria-hidden` and `inert`, so it has no hover cards and no Tab stops. Tags are
+  plain labels, with no filter. Under the cards, one line names what else the repo's examples folder has. Each example
+  has a page at `/examples/<id>`: a crumb, the title, the README's words, a live figure per machine (the `machine`
+  kind of `Figure`, with the guide's figures' behaviour, vertical under 720px, a small `name, on table.field` heading
+  where there's more than one, the hint on the first only), "What it shows" (the README's "It shows:" list, then the
+  section's other paragraphs), "The rules" (each machine's `defineMachine` rules object, read with the TypeScript
+  parser), and "Files" (the README's list, each linked to GitHub), then "See the code on GitHub". Which five is one
+  list, `src/examples/scenarios.ts`; the pages are written by `scripts/examples.ts`, never by hand. GitHub links use
+  the one base there (`convex/state-machines`, branch `main`), and a test checks each path exists in the repo.
 - Step numbers (`1`..`6`) must stay visible beside guide titles at every viewport width
   (laptop, wide screen, and mobile menu).
 - Frame the library from a late-2026 agent-first developer's perspective:

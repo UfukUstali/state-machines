@@ -862,3 +862,68 @@ html:has(.doc-figure.resizing) { overflow-anchor: none; }
 @media (prefers-reduced-motion: reduce) {
   .site .order-story path { transition: none; stroke-dashoffset: 0; }
 }
+
+/* The Examples pages (src/examples/): a card per example, the tea order across the top, and a page per example. */
+.site .prose .example-lede, .site .example-page > h1 + p { font-size: 17.5px; color: #dfe9df; }
+.site .prose .example-cards {
+  list-style: none;
+  width: calc(100% + var(--grid-extra, 0px));
+  margin: 28px 0 24px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.site .prose .example-cards > li { margin: 0; }
+.site .example-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: 1.5px solid var(--c-edge);
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(11, 29, 21, 0.3);
+  transition: border-color 0.15s;
+}
+.site .example-card:hover { border-color: var(--c-yellow); }
+.site .example-card:has(.example-card-link:focus-visible) { border-color: var(--c-yellow); outline: 2px dashed var(--c-yellow); outline-offset: 3px; }
+.site .example-card-pic { position: relative; height: 180px; flex: none; background: #214535; border-bottom: 1px solid var(--c-line); }
+.site .example-pic { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.site .example-pic-drawing { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.site .example-pic .mv { background: none; }
+.site .example-pic .mv-diagram::before { display: none; }
+.site .example-count { position: absolute; right: 10px; bottom: 4px; font: 600 19px var(--c-hand); color: var(--c-yellow); }
+.site .example-card-words { padding: 13px 16px 15px; }
+.site .prose .example-card h2 { margin: 0 0 6px; padding: 0; border: none; font: 700 19px/1.25 var(--c-display); -webkit-mask: none; mask: none; }
+.site .prose .example-card-link { color: var(--c-chalk); text-decoration: none; }
+.site .prose .example-card-link:focus-visible { outline: none; }
+/* The whole card is its one link. */
+.site .example-card-link::after { content: ""; position: absolute; inset: 0; z-index: 1; }
+.site .prose .example-card p { margin: 0 0 11px; font-size: 14.5px; line-height: 1.5; color: #dfe9df; }
+.site .prose .example-tags { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; }
+.site .prose .example-tags li { margin: 0; padding: 5px 9px; font-size: 12.5px; line-height: 1; white-space: nowrap; color: #dfe9df; border: 1px solid rgba(245, 242, 231, 0.3); border-radius: 999px; text-shadow: none; }
+.site .example-card:first-child { grid-column: 1 / -1; flex-direction: row; }
+.site .example-card:first-child .example-card-pic { flex: 1.35 1 0; height: auto; min-height: 220px; border-bottom: none; border-right: 1px solid var(--c-line); }
+.site .example-card:first-child .example-card-words { flex: 1 1 0; align-self: center; padding: 20px 22px; }
+.site .prose .example-card:first-child h2 { font-size: 23px; }
+.site .prose .example-more { font-size: 15px; color: var(--c-muted); }
+.site .example-crumb { margin: 0 0 8px; font-size: 14.5px; color: var(--c-muted); }
+.site .prose .example-crumb a { text-decoration: none; }
+.site .prose .example-crumb a:hover { text-decoration: underline; }
+.site .prose h2.example-machine-name { margin: 30px 0 0; padding: 0; border: none; font: 500 15.5px var(--sans); color: var(--c-muted); -webkit-mask: none; mask: none; }
+.site .example-machine-name + .doc-figure { margin-top: 12px; }
+.site .prose .example-page a code { color: var(--c-yellow); }
+/* Where the hint hangs over the figure's corner, it takes a line of its own under the machine's name. */
+@media (max-width: 1340px) {
+  .site .example-machine-name + .doc-figure:has(.chalk-pointer) { margin-top: 44px; }
+}
+@media (max-width: 640px) {
+  .site .prose .example-cards { grid-template-columns: minmax(0, 1fr); }
+  .site .example-card:first-child { flex-direction: column; }
+  .site .example-card:first-child .example-card-pic { flex: none; height: 180px; min-height: 0; border-right: none; border-bottom: 1px solid var(--c-line); }
+  .site .example-card:first-child .example-card-words { padding: 13px 16px 15px; }
+  .site .prose .example-card:first-child h2 { font-size: 19px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .site .example-card { transition: none; }
+}

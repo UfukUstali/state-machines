@@ -14,10 +14,18 @@ https://convex-state-machines-docs.mikeysee.workers.dev
   `ChalkNotes.tsx`. The `states`, `rules`, `descriptions` and `calling` figure kinds
   and `PlayBoard.tsx` are on no page.
 - `src/reference/*.mdx`: written from the root README by `node site/scripts/reference.mjs`.
-  Edit the README, then run it.
+  Edit the README, then run it. A link to the tea example's README goes to its Examples page; any other link into
+  `examples/` goes to the file or folder on GitHub.
 - `src/data/tea.json`, `src/data/tea-limits.json`: the tea example's order
-  machine and its sugar limit, from `npx tsx site/scripts/manifests.ts`. Rerun when the
+  machine and its sugar limit, from `npx tsx site/scripts/manifests.ts`, which also writes `src/data/examples.json`. Rerun when the
   machine changes. Every figure, and the made-up orders' moves, draw from these.
+- `src/examples/`: the Examples pages (4 Dec 2026). `scenarios.ts` is the list of examples shown, with each card's
+  line and tags, and the GitHub base every link uses. `Gallery.tsx` is `/examples` (`CardPicture.tsx` draws a card's
+  machine small), `Examples.tsx` routes `/examples/<id>` to its page in `pages/*.mdx`, and `Machines.tsx` draws an
+  example's live figures. The pages are written by `npx tsx site/scripts/examples.ts` from each example's README
+  (its "It shows:" and "Files" lists) and its machines' files: edit those, then run it. `src/data/examples.json`
+  holds the shown machines, from `scripts/manifests.ts`. `scripts/examples.test.ts` checks the machines, the files,
+  that the pages are current, and that every GitHub link points at something in the repo.
 - `src/Playground.tsx`: the viewer on the tea example (`examples/tea`), deployed to
   its own Convex project (`mikec:state-machines-playground`, dev deployment
   `disciplined-falcon-742`). It has `MACHINES_VIEWER`, `MACHINES_VIEWER_SEND`,
@@ -50,6 +58,7 @@ reference pages, page 1's made-up orders (they move, pause, wait off screen and 
 hidden tab, step one move a click with reduced motion, and never shift the page), page
 2's tea-order sketch and video (nothing from YouTube before it's played), page 3's chalk
 notes, panning, zooming, opening states and the resize grip on diagram figures, the
-playground and its buttons (net zero on the shared shop: one order placed and removed, Start
+Examples (the nav entry, five drawn cards that are one link each and open their pages, each page's diagrams, rules
+and GitHub links, nothing off the side at 390/320px, WebKit), the playground and its buttons (net zero on the shared shop: one order placed and removed, Start
 again never pressed, failures faked in the browser), and chalkboard-theme isolation against light system/saved preferences.
 `DOCS_URL` and `DOCS_SHOTS` override the URL and screenshot folder.

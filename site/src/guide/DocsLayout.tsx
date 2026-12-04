@@ -2,7 +2,7 @@
 // and the reference pages: numbered Guide nav + Reference nav on the left,
 // focused prose and inline diagrams on the right.
 import { useEffect, useRef, type ReactNode } from "react";
-import { pages as referencePages } from "../Reference";
+import { referenceNav, pages as referencePages } from "../Reference";
 import { Link } from "../router";
 import { guideByPath, guidePages } from "./pages";
 
@@ -34,8 +34,8 @@ function SidebarNav({ path, onPick }: { path: string; onPick?: () => void }) {
           Reference <span className="side-who">(for agents)</span>
         </div>
         <div className="ref-nav">
-          {Object.entries(referencePages).map(([href, { title }]) => (
-            <Link key={href} href={href} className={path === href ? "here" : undefined} aria-current={path === href ? "page" : undefined} onClick={onPick}>
+          {referenceNav.map(({ href, title }) => (
+            <Link key={href} href={href} className={path === href || path.startsWith(`${href}/`) ? "here" : undefined} aria-current={path === href ? "page" : undefined} onClick={onPick}>
               {title}
             </Link>
           ))}
@@ -45,11 +45,12 @@ function SidebarNav({ path, onPick }: { path: string; onPick?: () => void }) {
   );
 }
 
-export function DocsLayout({ path, children, pager }: { path: string; children: ReactNode; pager?: ReactNode }) {
+/** `label`, for a page outside the guide and the Reference's own: its name on the phone's menu button. */
+export function DocsLayout({ path, children, pager, label }: { path: string; children: ReactNode; pager?: ReactNode; label?: string }) {
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const currentGuide = guideByPath[path];
   const currentRef = referencePages[path];
-  const mobileLabel = currentGuide ? `${currentGuide.number}. ${currentGuide.label}` : currentRef ? currentRef.title : "Guide";
+  const mobileLabel = currentGuide ? `${currentGuide.number}. ${currentGuide.label}` : currentRef ? currentRef.title : (label ?? (path === "/examples" ? "Examples" : "Guide"));
 
   useEffect(() => {
     if (detailsRef.current) detailsRef.current.open = false;

@@ -1,10 +1,11 @@
 // Inline figures for the step-by-step guide: the real viewer drawing the real
-// rules of the tea example's order machine.
+// rules of the tea example's order machine. The Examples pages use the `machine`
+// kind for any example's machine.
 import { Diagram } from "@viewer/Diagram";
 import { Mini } from "@viewer/Mini";
 import { WithSettings, type Settings } from "@viewer/settings";
 import type { Manifest } from "@viewer/types";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { ChalkFrame, MarginPointer } from "../Chalk";
 import { machine } from "../data";
 import { Link } from "../router";
@@ -64,7 +65,10 @@ function Drawn({ manifest, all, open = [], onOpenChange, sized, column, grow = 1
   return <Diagram manifest={manifest} all={all} pinned={pins} onPin={setPins} maxGrow={sized ? Math.max(SIZED_GROW, REST_GROW * grow) : REST_GROW * grow} room={sized?.room} wordsFor={column} onOpenChange={onOpenChange} />;
 }
 
-export type FigureKind = "overview" | "orders" | "states" | "rules" | "calling" | "descriptions" | "viewer";
+export type FigureKind = "overview" | "orders" | "states" | "rules" | "calling" | "descriptions" | "viewer" | "machine";
+
+/** For the `machine` kind: the machine it draws, the machines it may name, and whether it carries the hint. */
+type Drawing = { manifest: Manifest; all: Manifest[]; hint?: boolean };
 
 type Scene = {
   title: string;
@@ -77,8 +81,18 @@ type Scene = {
   resizable?: boolean;
 };
 
-function sceneFor(kind: FigureKind, narrow: boolean, onOpenChange: (count: number) => void, sized: Sized | null, bigger: { column?: number; grow: number }): Scene {
+function sceneFor(kind: FigureKind, narrow: boolean, onOpenChange: (count: number) => void, sized: Sized | null, bigger: { column?: number; grow: number }, drawing?: Drawing): Scene {
   switch (kind) {
+    case "machine": {
+      if (!drawing) throw new Error("A machine figure needs its machine");
+      return {
+        title: `${drawing.manifest.name} statechart`,
+        hint: drawing.hint ? "Hover or click any state" : undefined,
+        resizable: true,
+        body: <Drawn key={drawing.manifest.name} sized={sized} manifest={drawing.manifest} all={drawing.all} onOpenChange={onOpenChange} />,
+        settings: { direction: narrow ? "vertical" : "horizontal" },
+      };
+    }
     case "overview":
       return {
         title: "Tea order statechart",
@@ -157,14 +171,38 @@ function sceneFor(kind: FigureKind, narrow: boolean, onOpenChange: (count: numbe
   }
 }
 
-export function Figure({ kind }: { kind: FigureKind }) {
+/**
+ * The prose column's width, and the open chalkboard to its right (less 28px), for an element in the column. Never
+ * the element's own width, so widening it can never feed back into the measurement.
+ */
+export function useBoardRoom(ref: RefObject<HTMLElement | null>) {
+  const [room, setRoom] = useState({ column: 0, right: 0 });
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = ref.current;
+      const prose = el?.parentElement;
+      const board = el?.closest(".board-surface");
+      if (!prose || !board) return setRoom((now) => ({ ...now, right: 0 }));
+      const css = getComputedStyle(prose);
+      setRoom({
+        column: prose.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight),
+        right: Math.max(0, Math.floor(board.getBoundingClientRect().right - prose.getBoundingClientRect().right - 28)),
+      });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [ref]);
+  return room;
+}
+
+export function Figure({ kind, ...drawing }: { kind: FigureKind } & Partial<Drawing>) {
   const narrow = useNarrow();
   const figRef = useRef<HTMLElement>(null);
   const [openCount, setOpenCount] = useState(0);
   // Open chalkboard to the right of the prose column: all of it for a figure sized by hand, some for one that
   // widens on its own as a state opens.
-  const [right, setRight] = useState(0);
-  const [column, setColumn] = useState(0);
+  const { right, column } = useBoardRoom(figRef);
   const extra = Math.min(240, right);
   // A figure that starts wider than the column (page 1's overview): by how much, and how much more its drawing grows.
   const bigger = Math.min(right, Math.round(column * (BIGGER[kind] ?? 0)));
@@ -172,24 +210,7 @@ export function Figure({ kind }: { kind: FigureKind }) {
   const grow = restExtra && column ? (column + restExtra) / column : 1;
   const [sized, setSized] = useState<Sized | null>(null);
   const [resizing, setResizing] = useState(false);
-  const { title, hint, body, settings, steady, resizable } = sceneFor(kind, narrow, setOpenCount, sized, { column: restExtra ? column : undefined, grow });
-
-  // Measure open chalkboard room to the right of the prose column, and the column's width (never the figure's own
-  // width, so widening the figure can never feed back into the measurement).
-  useLayoutEffect(() => {
-    const measure = () => {
-      const fig = figRef.current;
-      const prose = fig?.parentElement;
-      const board = fig?.closest(".board-surface");
-      if (!prose || !board) return setRight(0);
-      const css = getComputedStyle(prose);
-      setColumn(prose.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight));
-      setRight(Math.max(0, Math.floor(board.getBoundingClientRect().right - prose.getBoundingClientRect().right - 28)));
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, []);
+  const { title, hint, body, settings, steady, resizable } = sceneFor(kind, narrow, setOpenCount, sized, { column: restExtra ? column : undefined, grow }, drawing.manifest && drawing.all ? (drawing as Drawing) : undefined);
 
   const wider = Math.max(restExtra, Math.min(sized?.w ?? 0, right));
   const expanded = openCount > 0 && extra > wider;

@@ -22,6 +22,9 @@ export const pages: Record<string, { title: string; Page: MDXContent }> = {
   "/testing": { title: "Testing and lint rules", Page: Testing },
 };
 
+/** The Reference sidebar: its pages, with the Examples after Patterns. */
+export const referenceNav = Object.entries(pages).flatMap(([href, { title }]) => [{ href, title }, ...(href === "/patterns" ? [{ href: "/examples", title: "Examples" }] : [])]);
+
 /** A link in the content: inside the site without a reload, elsewhere in a new tab. */
 export const mdxComponents = {
   a: ({ href = "", ...rest }: { href?: string }) =>

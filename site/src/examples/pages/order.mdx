@@ -1,0 +1,167 @@
+{/* Written by site/scripts/examples.ts from examples/business/README.md and the machines' files. Edit those, then run it. */}
+
+# E-commerce order
+
+An order with a free cancellation window, shared stock and a payment provider. Two machines share the `orders` row: `payment` on `paymentState` and `fulfillment` on `fulfillmentState`. The customer's PLACE starts both, and the payment's start takes the stock, so any code that places an order does.
+
+The payment waits for the provider's authorisation and voids itself after 30 unpaid minutes. Once authorised, the customer has 30 minutes to cancel for free before it asks the provider to capture. A return refunds through the provider. The fulfillment packs, ships and delivers, and its guards read the payment's state on the same row: no packing inside the window, no shipping before capture.
+
+<Machines app="business" names={["payment","fulfillment"]} />
+
+## What it shows
+
+- Two machines on one row.
+- `after` timers. Their deadlines, `payBy` and `windowClosesAt`, are the library's to set.
+- Guards that read a sibling's state.
+- Roles: `customer`, and `warehouse` from a roles claim.
+- Server events from the provider.
+- Effects that schedule actions.
+- Links both ways.
+
+Cancelling and a declined capture tell the fulfillment with `rollback`, so a refusal fails the step. Expiry uses `ignore`, since a timer has no caller to hand a refusal to: a refusal would fail its step every time it's retried.
+
+The library keeps no request receipts, so the app has its own provider inbox. `lib/webhooks.ts` records each provider event ID in the `providerEvents` table, drops a redelivery, and refuses an ID reused for another event.
+
+## The rules
+
+```ts
+// convex/order/payment.ts
+export const payment = defineMachine(schema, {
+  name: "payment",
+  table: "orders",
+  field: "paymentState",
+  description: "The money side of an order: the card is authorised, held for a free cancellation window, then charged, and refunded if the goods come back.",
+  callers: { customer: "Only the customer who placed the order can do that." },
+  events: {
+    customer: { PLACE: {}, CANCEL: {} },
+    // From the provider (webhooks, or the action's own result), with send.
+    server: {
+      AUTHORISED: { authorisationId: v.string() },
+      CAPTURED: { chargeId: v.string() },
+      CAPTURE_FAILED: { reason: v.string() },
+      REFUNDED: {},
+    },
+    fulfillment: { RETURNED: {} },
+  },
+
+  states: {
+    start: { on: { PLACE: { to: "awaiting", effect: "reserve", description: "The customer places an order; its stock is set aside while we wait for the card." } } },
+    awaiting: {
+      description: "The order is placed and its stock held, waiting for the card to be authorised; it has 30 minutes.",
+      timers: { NEVER_PAID: { at: "payBy", after: WINDOW_MS, description: "30 minutes have passed and the card was never authorised." } },
+      on: {
+        AUTHORISED: { to: "authorised", effect: "hold", description: "The payment provider authorises the card; the money is held but not yet taken." },
+        NEVER_PAID: { to: "voided", effect: "expireUnpaid", sends: expired, description: "Nobody paid in time, so the order lapses, its stock goes back, and the order won't be sent." },
+        ...cancellable,
+      },
+    },
+    authorised: {
+      description: "The card is authorised but nothing has been taken yet; for 30 minutes the customer can still cancel free of charge.",
+      // The free window: leaving `authorised` drops the capture.
+      timers: { WINDOW_CLOSED: { at: "windowClosesAt", after: WINDOW_MS, description: "The 30-minute free cancellation window has closed." } },
+      on: {
+        WINDOW_CLOSED: { to: "capturing", effect: "requestCapture", description: "The window is over, so we ask the provider to take the money." },
+        ...cancellable,
+      },
+    },
+    capturing: {
+      description: "We have asked the payment provider to take the money and are waiting for its answer.",
+      on: {
+        CAPTURED: { to: "captured", effect: "recordCapture", description: "The provider confirms the money has been taken." },
+        CAPTURE_FAILED: { to: "voided", effect: "decline", sends: cancelled, description: "The provider declines the charge; the order is called off, its stock goes back, and it won't be sent." },
+      },
+    },
+    captured: {
+      description: "The customer has paid; the money is ours unless the goods come back.",
+      on: { RETURNED: { to: "refunding", effect: "requestRefund", description: "The warehouse has received the goods back, so we ask the provider to refund the customer." } },
+    },
+    refunding: {
+      description: "The goods came back and the refund is with the payment provider.",
+      on: { REFUNDED: { to: "refunded", effect: "recordRefund", description: "The provider confirms the customer has their money back." } },
+    },
+    refunded: { description: "The goods were returned and the customer was refunded in full; nothing more happens." },
+    voided: { description: "No money moved: the order was cancelled in the free window, never paid for, or declined at the charge." },
+  },
+}, {
+  // The code behind the rules: callers, effects and links.
+});
+```
+
+```ts
+// convex/order/fulfillment.ts
+export const fulfillment = defineMachine(schema, {
+  name: "fulfillment",
+  table: "orders",
+  field: "fulfillmentState",
+  description: "The goods side of an order: the warehouse packs it once the free cancellation window has closed, ships it once it's paid for, and takes it back if it's returned.",
+  callers: {
+    customer: "Only the customer who placed the order can do that.",
+    warehouse: "Only the warehouse can do that.",
+  },
+  events: {
+    customer: { PLACE: {} },
+    // From the warehouse and the carrier.
+    warehouse: {
+      PACK: {},
+      SHIP: { carrier: v.string(), trackingNumber: v.string() },
+      DELIVERED: {},
+      RETURN_RECEIVED: {},
+    },
+    payment: { ORDER_CANCELLED: {} },
+  },
+  guards: {
+    windowClosed: "The customer can still cancel for free. Pack it once the 30-minute window has closed.",
+    paymentCaptured: "The payment hasn't been captured, so it can't ship yet.",
+  },
+
+  states: {
+    start: { on: { PLACE: { to: "unfulfilled", description: "The customer places an order; nothing has been done with the goods yet." } } },
+    unfulfilled: {
+      description: "The order is waiting for the warehouse; it can't be packed while the customer can still cancel for free.",
+      on: {
+        PACK: { to: "packed", guard: "windowClosed", effect: "pack", description: "The warehouse packs the order, allowed only once the free cancellation window has closed." },
+        ORDER_CANCELLED: { to: "cancelled", effect: "cancel", description: "The payment side called the order off (cancelled, unpaid or declined), so there is nothing to pack." },
+      },
+    },
+    packed: {
+      description: "The order is packed and waiting to go out; it can't ship until the money has been taken.",
+      on: {
+        SHIP: { to: "shipped", guard: "paymentCaptured", effect: "ship", description: "The warehouse hands the parcel to a carrier, allowed only once the payment has been taken." },
+        ORDER_CANCELLED: { to: "cancelled", effect: "cancel", description: "The charge was declined, so the packed order is called off and won't ship." },
+      },
+    },
+    shipped: {
+      description: "The parcel is with the carrier, on its way to the customer.",
+      on: { DELIVERED: { to: "delivered", effect: "deliver", description: "The carrier reports the parcel delivered." } },
+    },
+    delivered: {
+      description: "The customer has the goods; they can still send them back.",
+      on: {
+        RETURN_RECEIVED: {
+          to: "returned",
+          effect: "receiveReturn",
+          sends: [{ machine: "payment", event: "RETURNED", onRefused: "rollback" }],
+          description: "The warehouse receives the goods back; they go back into stock and the customer is refunded.",
+        },
+      },
+    },
+    returned: { description: "The goods came back and are in stock again; the refund is handled by the payment." },
+    cancelled: { description: "The order was called off before it shipped; nothing was sent." },
+  },
+}, {
+  // The code behind the rules: callers, guards, effects and links.
+});
+```
+
+## Files
+
+- [`states.ts`](https://github.com/convex/state-machines/blob/main/examples/business/convex/order/states.ts): the two machines' states, as two unions on the row.
+- [`payment.ts`](https://github.com/convex/state-machines/blob/main/examples/business/convex/order/payment.ts): the `payment` machine, its rules then the code behind them.
+- [`fulfillment.ts`](https://github.com/convex/state-machines/blob/main/examples/business/convex/order/fulfillment.ts): the `fulfillment` machine, its rules then the code behind them.
+- [`stock.ts`](https://github.com/convex/state-machines/blob/main/examples/business/convex/order/stock.ts): the stock every order shares, as plain app data.
+- [`orders.ts`](https://github.com/convex/state-machines/blob/main/examples/business/convex/order/orders.ts): the endpoints, for the customer, the warehouse and the provider.
+- [`provider.ts`](https://github.com/convex/state-machines/blob/main/examples/business/convex/order/provider.ts): a stand-in payment provider.
+- [`order.test.ts`](https://github.com/convex/state-machines/blob/main/examples/business/convex/order/order.test.ts): the tests.
+- [`types.check.ts`](https://github.com/convex/state-machines/blob/main/examples/business/convex/order/types.check.ts): compile-time checks.
+
+[See the code on GitHub](https://github.com/convex/state-machines/tree/main/examples/business/convex/order)

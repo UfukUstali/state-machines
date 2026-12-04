@@ -1,13 +1,19 @@
 import { WithSettings } from "@viewer/settings";
-import { StrictMode, useEffect } from "react";
+import { StrictMode, Suspense, lazy, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { ChalkDefs, Tray } from "./Chalk";
 import { Guide } from "./guide/Guide";
 import { guideByPath } from "./guide/pages";
 import { Playground } from "./Playground";
+import { scenarios } from "./examples/scenarios";
+import { DocsLayout } from "./guide/DocsLayout";
 import { Reference, pages } from "./Reference";
 import { Link, applyLegacyRedirect, usePath } from "./router";
 import "./site.css";
+
+// The Examples pages carry every example's rules as highlighted code, so they load on the way there.
+const Examples = lazy(() => import("./examples/Examples"));
+const isExamples = (path: string) => path === "/examples" || path.startsWith("/examples/");
 
 function ConvexMark() {
   return (
@@ -31,7 +37,7 @@ function ConvexMark() {
 
 function Header({ path }: { path: string }) {
   const isGuide = path === "/" || path in guideByPath;
-  const isReference = path in pages;
+  const isReference = path in pages || isExamples(path);
   return (
     <header className="site-head">
       <Link href="/" className="site-name" aria-label="Convex State Machines">
@@ -69,6 +75,9 @@ function App() {
       document.title = "Playground · State machines for Convex";
     } else if (path in pages) {
       document.title = `${pages[path].title} · State machines for Convex`;
+    } else if (isExamples(path)) {
+      const scenario = scenarios.find((each) => path === `/examples/${each.id}`);
+      document.title = `${scenario ? `${scenario.name} · Examples` : "Examples"} · State machines for Convex`;
     } else {
       const guide = guideByPath[path];
       document.title = guide && guide.number > 1 ? `${guide.number}. ${guide.title} · State machines for Convex` : "State machines for Convex";
@@ -89,7 +98,15 @@ function App() {
           <div className="board-shell">
             <div className="board-surface">
               <Header path={path} />
-              {path in pages ? <Reference path={path} /> : <Guide path={path} />}
+              {path in pages ? (
+                <Reference path={path} />
+              ) : isExamples(path) ? (
+                <Suspense fallback={<DocsLayout path={path}>{null}</DocsLayout>}>
+                  <Examples path={path} />
+                </Suspense>
+              ) : (
+                <Guide path={path} />
+              )}
             </div>
             <Tray />
           </div>

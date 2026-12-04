@@ -2,6 +2,7 @@
 // and the README say the same thing. Run after editing the README:
 //   node site/scripts/reference.mjs   (from the repo root)
 import { readFileSync, writeFileSync } from "node:fs";
+import { githubFile, githubFolder, scenarios } from "../src/examples/scenarios.ts";
 
 const readme = readFileSync(new URL("../../README.md", import.meta.url), "utf8").split("\n");
 const section = (heading) => {
@@ -16,7 +17,13 @@ const links = (text) =>
     .replaceAll("(#lint-rules)", "(/testing#lint-rules)")
     .replace(/\[([^\]]+)\]\(docs\/[^)]+\)/g, "$1")
     .replace(/\[([^\]]+)\]\(src\/eslint\/README\.md\)/g, "the rules' own README")
-    .replace(/\[([^\]]+)\]\(examples\/[^)]+\)/g, "$1");
+    .replace(/\]\((examples\/[^)]+)\)/g, (_, path) => `](${exampleLink(path)})`);
+/** A link into examples/: an example's README to its page on the site where it has one, anything else to GitHub. */
+const exampleLink = (path) => {
+  const page = scenarios.find((scenario) => !scenario.section && path === `examples/${scenario.app}/README.md`);
+  if (page) return `/examples/${page.id}`;
+  return /\.[a-z]+$/.test(path) ? githubFile(path) : githubFolder(path);
+};
 const pages = {
   setup: { title: "Setting it up, in full", body: [section("How to use it")] },
   "existing-apps": { title: "Using it in an existing app", body: [section("Using it in an existing app")] },

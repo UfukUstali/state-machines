@@ -2,7 +2,7 @@
 
 # Setting it up, in full
 
-The walkthrough is examples/tea: a little tea shop with one table of orders. An **order** is paid for and waits to be made, steeps, goes on the counter, and is collected. Nobody starts it within 2 minutes and it's refunded, it steeps for 3 minutes, and if nobody collects it within 15 minutes it has gone cold and is poured away.
+The walkthrough is [examples/tea](/examples/tea): a little tea shop with one table of orders. An **order** is paid for and waits to be made, steeps, goes on the counter, and is collected. Nobody starts it within 2 minutes and it's refunded, it steeps for 3 minutes, and if nobody collects it within 15 minutes it has gone cold and is poured away.
 
 ### 1. The states, in your schema
 
@@ -140,7 +140,7 @@ A fifth sugar doesn't throw. `send` returns the refusal, and the order stays as 
 
 ### 5. The diagram
 
-`stateDiagram(manifest)` draws one machine as Mermaid, and `linkedDiagram(manifests)` draws every machine and the links between them, from `machines.manifests`. The example's `npm run diagrams` writes them to docs/diagrams.md, and its check fails if they're out of date. Here's the order:
+`stateDiagram(manifest)` draws one machine as Mermaid, and `linkedDiagram(manifests)` draws every machine and the links between them, from `machines.manifests`. The example's `npm run diagrams` writes them to [docs/diagrams.md](https://github.com/convex/state-machines/blob/main/examples/tea/docs/diagrams.md), and its check fails if they're out of date. Here's the order:
 
 ```mermaid
 stateDiagram-v2

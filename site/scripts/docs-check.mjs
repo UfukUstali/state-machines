@@ -354,6 +354,180 @@ const fresh = {
   },
 };
 
+// The Examples pages: the gallery's cards, and each example's page. As src/examples/scenarios.ts lists them.
+const GITHUB = "https://github.com/convex/state-machines";
+const EXAMPLES = [
+  { id: "tea", name: "Tea order", folder: "examples/tea", machines: ["order"] },
+  { id: "subscription", name: "SaaS subscription", folder: "examples/business/convex/subscription", machines: ["subscription"] },
+  { id: "order", name: "E-commerce order", folder: "examples/business/convex/order", machines: ["payment", "fulfillment"] },
+  { id: "jobs", name: "AI generation jobs", folder: "examples/business/convex/job", machines: ["job"] },
+  { id: "lobby", name: "Game lobby and match", folder: "examples/coordination/convex/lobby", machines: ["match", "player"] },
+];
+/** Every card scrolled past, so each draws its picture, and back to the top. */
+const showCards = async (p) => {
+  for (const card of await p.locator(".example-card").all()) {
+    await card.scrollIntoViewIfNeeded();
+    await p.waitForTimeout(80);
+  }
+  await p.waitForFunction(() => [...document.querySelectorAll(".example-pic-drawing")].filter((d) => d.style.visibility !== "hidden" && d.querySelector(".mv-map")).length === document.querySelectorAll(".example-card").length);
+  await p.evaluate(() => scrollTo(0, 0));
+};
+/** A whole page's screenshot, the window made as tall as the page first, so what draws as it comes on screen is drawn. */
+const wholePage = async (p, name, width) => {
+  await p.setViewportSize({ width, height: Math.min(12000, await p.evaluate(() => document.documentElement.scrollHeight)) });
+  await p.waitForTimeout(500);
+  await p.screenshot({ path: `${output}/${name}.png` });
+  await p.setViewportSize({ width, height: 900 });
+};
+/** Sideways: how far the page and anything on it runs past the window. */
+const sideways = (p) =>
+  p.evaluate(() => ({
+    page: document.documentElement.scrollWidth - innerWidth,
+    out: [...document.querySelectorAll(".prose *")]
+      .filter((el) => !el.closest(".mv-diagram, .example-pic, pre, .chalk-frame") && getComputedStyle(el).position !== "absolute")
+      .map((el) => [el.tagName + "." + el.className, Math.round(el.getBoundingClientRect().right - innerWidth)])
+      .filter(([, past]) => past > 0)
+      .slice(0, 3),
+  }));
+fresh["examples: the Reference's nav has Examples after Patterns, and its gallery draws a card per example"] = async () => {
+  const p = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
+  p.on("pageerror", (error) => errors.push(error.message));
+  await p.goto(`${base}/api`);
+  const nav = await p.locator(".docs-side .ref-nav a").allTextContents();
+  assert.equal(nav[nav.indexOf("Patterns") + 1], "Examples", `the Reference nav: ${nav.join(", ")}`);
+  await p.locator(".docs-side .ref-nav a", { hasText: "Examples" }).click();
+  await p.waitForURL(`${base}/examples`);
+  await p.getByRole("heading", { level: 1, name: "Examples" }).waitFor();
+  assert.equal(await p.locator(".docs-side .ref-nav a.here").textContent(), "Examples");
+  assert.deepEqual(await p.locator(".example-card h2").allTextContents(), EXAMPLES.map((each) => each.name));
+  await showCards(p);
+  const cards = await p.evaluate(() =>
+    [...document.querySelectorAll(".example-card")].map((card) => {
+      const pic = card.querySelector(".example-pic");
+      const r = pic.querySelector(".mv-map").getBoundingClientRect();
+      const box = pic.getBoundingClientRect();
+      const reachable = [...card.querySelectorAll("a[href], button, [tabindex]")].filter((el) => !el.closest("[inert]"));
+      return {
+        href: card.querySelector(".example-card-link").getAttribute("href"),
+        states: pic.querySelectorAll(".mv-state").length,
+        inside: r.width > 40 && r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1,
+        hidden: pic.getAttribute("aria-hidden") === "true" && pic.inert,
+        links: reachable.length,
+        count: card.querySelector(".example-count")?.textContent ?? "",
+      };
+    }),
+  );
+  for (const [index, card] of cards.entries()) {
+    const example = EXAMPLES[index];
+    assert.equal(card.href, `/examples/${example.id}`);
+    assert.ok(card.states >= 4 && card.inside, `${example.id}'s card didn't draw its machine inside its picture (${JSON.stringify(card)})`);
+    assert.ok(card.hidden, `${example.id}'s picture should be hidden from screen readers and inert`);
+    assert.equal(card.links, 1, `${example.id}'s card should be one link`);
+    assert.equal(card.count, example.machines.length > 1 ? `${example.machines.length} machines` : "");
+  }
+  // Tea spans the grid with its picture beside its words; the others sit two by two.
+  const tops = await p.locator(".example-card").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+  assert.ok(tops[1] > tops[0] && tops[1] === tops[2] && tops[3] === tops[4] && tops[3] > tops[1], `the cards' rows: ${tops}`);
+  assert.equal(await p.locator(".example-more a").getAttribute("href"), `${GITHUB}/tree/main/examples`);
+  // Over the picture, nothing of the diagram answers: no hover card, and a click opens the example.
+  const pic = p.locator(".example-card").nth(1).locator(".example-pic");
+  const box = await pic.boundingBox();
+  await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+  await p.waitForTimeout(700);
+  assert.equal(await p.locator(".example-pic .mv-state.open, .example-pic .mv-float").count(), 0, "a card's picture answered the pointer");
+  await p.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await p.waitForURL(`${base}/examples/subscription`);
+  await p.getByRole("heading", { level: 1, name: "SaaS subscription" }).waitFor();
+  // Keyboard: one stop per card, the link.
+  await p.goBack();
+  await p.getByRole("heading", { level: 1, name: "Examples" }).waitFor();
+  await p.locator(".example-card-link").first().focus();
+  await p.keyboard.press("Tab");
+  assert.equal(await p.evaluate(() => document.activeElement?.textContent), EXAMPLES[1].name, "Tab from one card should go to the next");
+  await p.keyboard.press("Enter");
+  await p.waitForURL(`${base}/examples/${EXAMPLES[1].id}`);
+  await p.goto(`${base}/examples`);
+  await showCards(p);
+  await wholePage(p, "examples-gallery-1440", 1440);
+  await p.close();
+};
+fresh["examples: each example's page draws its machines, its rules and its links to GitHub"] = async () => {
+  const p = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
+  p.on("pageerror", (error) => errors.push(error.message));
+  for (const example of EXAMPLES) {
+    await p.goto(`${base}/examples/${example.id}`);
+    await p.getByRole("heading", { level: 1, name: example.name }).waitFor();
+    assert.equal(await p.title(), `${example.name} · Examples · State machines for Convex`);
+    assert.equal(await p.locator(".example-crumb a").getAttribute("href"), "/examples");
+    await p.waitForFunction((count) => document.querySelectorAll(".example-page .doc-figure .mv-map").length === count, example.machines.length);
+    const page = await p.evaluate(() => ({
+      order: [...document.querySelectorAll(".example-page > :is(h1, h2), .example-page > .example-machine")].map((el) => (el.matches(".example-machine") ? "diagram" : el.textContent)),
+      named: [...document.querySelectorAll(".example-machine-name code:first-child")].map((el) => el.textContent),
+      rules: [...document.querySelectorAll(".example-page pre")].map((pre) => pre.textContent),
+      files: [...document.querySelectorAll(".example-page h2 ~ ul a")].map((a) => a.href),
+      code: [...document.querySelectorAll(".example-page a")].find((a) => a.textContent === "See the code on GitHub")?.href,
+    }));
+    assert.deepEqual(page.order.filter((each, index, all) => each !== all[index - 1]), [example.name, "diagram", "What it shows", "The rules", "Files"], `${example.id}'s sections`);
+    assert.deepEqual(page.named, example.machines.length > 1 ? example.machines : [], `${example.id}'s machines' headings`);
+    assert.equal(page.rules.length, example.machines.length, `${example.id}'s rules blocks`);
+    for (const [index, name] of example.machines.entries()) assert.match(page.rules[index], new RegExp(`export const \\w+ = defineMachine\\(schema, \\{\\s*name: "${name}"`), `${example.id}'s rules for ${name}`);
+    assert.equal(page.code, `${GITHUB}/tree/main/${example.folder}`);
+    assert.ok(page.files.length >= 4 && page.files.every((href) => href.startsWith(`${GITHUB}/blob/main/${example.folder}/`)), `${example.id}'s files: ${page.files.join(" ")}`);
+    if (["subscription", "lobby", "tea"].includes(example.id)) await wholePage(p, `examples-${example.id}-1440`, 1440);
+    // Its diagram opens a state as the guide's do.
+    await p.locator(".example-page .doc-figure").first().scrollIntoViewIfNeeded();
+    await p.locator(".example-page .doc-figure .mv-state").first().click();
+    await p.waitForSelector(".example-page .doc-figure .mv-state.picked");
+  }
+  // The Reference's link to the tea example goes to its page.
+  await p.goto(`${base}/setup`);
+  await p.locator(".prose a[href='/examples/tea']").first().click();
+  await p.getByRole("heading", { level: 1, name: "Tea order" }).waitFor();
+  await p.close();
+};
+fresh["examples: nothing runs off the side at 390 and 320px, and the rules scroll inside their block"] = async () => {
+  const p = await browser.newPage({ viewport: { width: 390, height: 900 }, reducedMotion: "reduce" });
+  p.on("pageerror", (error) => errors.push(error.message));
+  for (const width of [390, 320]) {
+    await p.setViewportSize({ width, height: 900 });
+    for (const target of ["/examples", "/examples/subscription", "/examples/lobby", "/examples/tea"]) {
+      await p.goto(`${base}${target}`);
+      await p.getByRole("heading", { level: 1 }).waitFor();
+      if (target === "/examples") {
+        await showCards(p);
+        const lefts = await p.locator(".example-card").evaluateAll((els) => new Set(els.map((el) => Math.round(el.getBoundingClientRect().left))).size);
+        assert.equal(lefts, 1, `the cards should be one column at ${width}px`);
+      } else {
+        await p.waitForSelector(".example-page .doc-figure .mv-map");
+        const rules = await p.locator(".example-page pre").first().evaluate((pre) => ({ scrolls: pre.scrollWidth > pre.clientWidth, right: pre.getBoundingClientRect().right }));
+        assert.ok(rules.scrolls && rules.right <= width, `the rules should scroll inside their block at ${width}px on ${target} (${JSON.stringify(rules)})`);
+        assert.equal(await p.locator(".example-page .doc-figure .mv-drawing.vertical").count(), await p.locator(".example-page .doc-figure").count(), `the diagrams should be vertical at ${width}px on ${target}`);
+      }
+      const over = await sideways(p);
+      assert.ok(over.page <= 0 && over.out.length === 0, `${target} runs off the side at ${width}px: ${JSON.stringify(over)}`);
+      if (width === 390) await wholePage(p, `examples-${target === "/examples" ? "gallery" : target.split("/")[2]}-390`, 390);
+    }
+  }
+  await p.close();
+};
+fresh["examples: WebKit draws the gallery's pictures and an example's diagrams"] = async () => {
+  const engine = await webkit.launch();
+  try {
+    const p = await engine.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
+    p.on("pageerror", (error) => errors.push(error.message));
+    await p.goto(`${base}/examples`);
+    await p.getByRole("heading", { level: 1, name: "Examples" }).waitFor();
+    await showCards(p);
+    await p.locator(".example-card-link", { hasText: "E-commerce order" }).click();
+    await p.getByRole("heading", { level: 1, name: "E-commerce order" }).waitFor();
+    await p.waitForFunction(() => document.querySelectorAll(".example-page .doc-figure .mv-map").length === 2);
+    assert.equal(await p.locator(".example-page pre").count(), 2);
+    await p.close();
+  } finally {
+    await engine.close();
+  }
+};
+
 const only = process.env.DOCS_ONLY?.split(",").filter(Boolean);
 if (only) {
   let failed = 0;
@@ -1162,7 +1336,7 @@ for (const width of [390, 1440]) {
   await moving.close();
 }
 
-console.log("PASS: 6 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects (the diagrams page to the viewer's), unified Reference layout, page 1's made-up orders (moves every 1 to 2s on the drawing and in the list, lit arrow and row flash, pause and play, waits off screen and in a hidden tab, no layout shift, steps one move a click under reduced motion, fits 320/390px, static label, no live region), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), page 2's video (nothing from YouTube before the click, local poster, title link, the nocookie player at once after it), page 3's chalk notes with the descriptions note, diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), opening a state widens a figure into the margin, the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), page 1's figure starting wider at 1440px with its hint showing (column width at 390px), diagram zoom (wheel when armed, page scroll when not, ctrl+wheel and two-finger touch pinch, one finger scrolls, 0.5x to 3x limits, drag distance when zoomed, Back to the middle, no reflow, WebKit wheel and synthetic Safari gestures), copy that says when it failed, Playground, the playground's buttons (all there at 1440/390px, 44px tall, no sideways overflow; New order adds one and says so, its order offers Remove this order and Skip its wait, and removing it takes the count back; Keep it moving shows it's on, stops on a click and in a hidden tab; working at once; a failed call and an out-of-date backend each said, with every button usable), and chalkboard-theme isolation.");
+console.log("PASS: 6 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects (the diagrams page to the viewer's), unified Reference layout, page 1's made-up orders (moves every 1 to 2s on the drawing and in the list, lit arrow and row flash, pause and play, waits off screen and in a hidden tab, no layout shift, steps one move a click under reduced motion, fits 320/390px, static label, no live region), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), page 2's video (nothing from YouTube before the click, local poster, title link, the nocookie player at once after it), page 3's chalk notes with the descriptions note, diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), opening a state widens a figure into the margin, the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), page 1's figure starting wider at 1440px with its hint showing (column width at 390px), diagram zoom (wheel when armed, page scroll when not, ctrl+wheel and two-finger touch pinch, one finger scrolls, 0.5x to 3x limits, drag distance when zoomed, Back to the middle, no reflow, WebKit wheel and synthetic Safari gestures), copy that says when it failed, the Examples (in the Reference's nav after Patterns; five cards, each drawn from its machine, hidden from screen readers, inert, one link and one Tab stop; tea across the top and two by two under it; the examples folder link; each page's sections in order, a live diagram per machine that opens a state, its rules from defineMachine, its files and folder on GitHub; one column, vertical diagrams, rules scrolling inside their block and nothing off the side at 390/320px; WebKit), Playground, the playground's buttons (all there at 1440/390px, 44px tall, no sideways overflow; New order adds one and says so, its order offers Remove this order and Skip its wait, and removing it takes the count back; Keep it moving shows it's on, stops on a click and in a hidden tab; working at once; a failed call and an out-of-date backend each said, with every button usable), and chalkboard-theme isolation.");
 } finally {
   await browser.close();
 }

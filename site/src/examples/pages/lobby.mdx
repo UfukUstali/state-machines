@@ -1,0 +1,124 @@
+{/* Written by site/scripts/examples.ts from examples/coordination/README.md and the machines' files. Edit those, then run it. */}
+
+# Game lobby and match
+
+A match (the parent) and its players (child rows with a machine of their own). The match goes `empty`, `waiting` with a host, `countdown` for 10 seconds once everyone's ready and the host starts it, `in_progress`, then `finished` or `abandoned`. A player goes `joined`, `ready`, `playing`, then `won` or `left`.
+
+<Machines app="coordination" names={["match","player"]} />
+
+## What it shows
+
+- `creates`: the match's JOIN step creates the player with its SEAT start event, and returns the new ID.
+- An `after` timer: GO, at `startsAt`.
+- A `host` role.
+- Stay-put transitions.
+- Links both ways: GO sends MATCH_STARTED to every ready player (ignore), the finishing step sends WON to the winner its state names (rollback), and LEAVE sends PLAYER_LEFT to the match.
+
+A start transition can't create rows, so `createMatch` creates the empty match and then sends the host's JOIN, in one mutation. LEAVE picks its link policy with a `matchActive` guard: rollback while the match is active, so the leave and the winner always agree, and ignore once it's finished or gone, so a player can always leave. The host role re-reads the match by ID to see the current host.
+
+## The rules
+
+```ts
+// convex/lobby/match.ts
+export const match = defineMachine(schema, {
+  name: "match",
+  table: "matches",
+  description: "A game lobby that fills with players, counts down once everyone's ready and the host starts it, and runs until one player is left.",
+  // Nobody signs in to a lobby: its events are public, and the host role
+  // reads the identity's subject as the player's ID.
+  callers: { anyone: "Anyone can.", host: "Only the host can start the match." },
+  events: {
+    anyone: { CREATE: {}, JOIN: { name: v.string() } },
+    host: { START: {} },
+    player: { PLAYER_LEFT: {} },
+  },
+  guards: {
+    hasRoom: "The match is full.",
+    enoughPlayers: "There aren't enough players yet.",
+    everyoneReady: "Not everyone is ready.",
+    nobodyLeft: "Players are still in the match.",
+    oneLeft: "More than one player is still playing.",
+  },
+  states: {
+    start: { on: { CREATE: { to: "empty", description: "Someone opens a new lobby; it stays empty until the first player joins." } } },
+    empty: {
+      description: "A new lobby with nobody in it yet; the first player to join becomes the host.",
+      on: { JOIN: { to: "waiting", effect: "seatHost", creates: { machine: "player", event: "SEAT" }, description: "The first player joins and becomes the host." } },
+    },
+    waiting: {
+      description: "The lobby is open: players join and get ready, and the host starts the match once enough of them are ready.",
+      on: {
+        // No `to`: stays waiting, with a player more.
+        JOIN: { guard: "hasRoom", effect: "seatPlayer", creates: { machine: "player", event: "SEAT" }, description: "Another player joins, as long as the lobby isn't full." },
+        START: { to: "countdown", guard: ["enoughPlayers", "everyoneReady"], effect: "startCountdown", description: "The host starts the match once there are enough players and all of them are ready, which begins a 10-second countdown." },
+        PLAYER_LEFT: [
+          { to: "abandoned", guard: "nobodyLeft", effect: "abandon", description: "The last player in the lobby leaves, so it's abandoned." },
+          { effect: "passHost", description: "A player leaves but others are still in the lobby; if the host left, whoever has been in the lobby longest becomes host." },
+        ],
+      },
+    },
+    countdown: {
+      description: "The match is about to begin; any player leaving now calls it off.",
+      timers: { GO: { at: "startsAt", after: COUNTDOWN_MS, description: "Ten seconds have passed since the host started the countdown." } },
+      on: {
+        GO: { to: "in_progress", effect: "startMatch", sends: [{ machine: "player", event: "MATCH_STARTED", onRefused: "ignore" }], description: "The countdown ends, so the match begins and every ready player starts playing." },
+        PLAYER_LEFT: [
+          { to: "abandoned", guard: "nobodyLeft", effect: "abandon", description: "The last player leaves during the countdown, so the lobby is abandoned." },
+          // Leaving the state leaves its deadline behind.
+          { to: "waiting", effect: "passHost", description: "A player leaves during the countdown, so it's called off and the lobby goes back to waiting; if the host left, whoever has been in the lobby longest becomes host." },
+        ],
+      },
+    },
+    in_progress: {
+      description: "The match is being played, with no host, until only one player is left.",
+      on: {
+        PLAYER_LEFT: [
+          { to: "finished", guard: "oneLeft", effect: "finish", sends: [{ machine: "player", event: "WON", onRefused: "rollback" }], description: "A player drops out and only one is still playing, so the match ends and that player is told they won." },
+          // It writes no row (a step that changes nothing writes nothing),
+          // only history.
+          { description: "A player drops out but others are still playing, so the match carries on." },
+        ],
+      },
+    },
+    finished: { description: "The match is over; the last player standing won." },
+    abandoned: { description: "Everyone left before the match got going." },
+  },
+}, {
+  // The code behind the rules: callers, guards, effects and links.
+});
+```
+
+```ts
+// convex/lobby/player.ts
+export const player = defineMachine(schema, {
+  name: "player",
+  table: "players",
+  description: "One player in one match, from joining the lobby through getting ready and playing, until they leave or win.",
+  callers: { anyone: "Anyone can." },
+  events: {
+    anyone: { READY: {}, LEAVE: {} },
+    match: { SEAT: {}, MATCH_STARTED: {}, WON: {} },
+  },
+  guards: { matchActive: "The match has ended or been removed." },
+  states: {
+    start: { on: { SEAT: { to: "joined", description: "Someone joins a match's lobby, and the match seats them as a new player." } } },
+    joined: { description: "The player is in the lobby but not ready yet.", on: { READY: { to: "ready", description: "The player says they're ready to play." }, LEAVE: leave } },
+    ready: { description: "The player is ready and waiting for the match to start.", on: { MATCH_STARTED: { to: "playing", description: "The countdown ended and the match began, so the player starts playing." }, LEAVE: leave } },
+    playing: { description: "The player is in the running match.", on: { WON: { to: "won", effect: "win", description: "Everyone else has dropped out, so the match names this player the winner." }, LEAVE: leave } },
+    won: { description: "The player was the last one standing." },
+    left: { description: "The player left the lobby or the match." },
+  },
+}, {
+  // The code behind the rules: callers, guards, effects and links.
+});
+```
+
+## Files
+
+- [`states.ts`](https://github.com/convex/state-machines/blob/main/examples/coordination/convex/lobby/states.ts): the match's and the players' states.
+- [`match.ts`](https://github.com/convex/state-machines/blob/main/examples/coordination/convex/lobby/match.ts): the `match` machine, the parent, its rules then the code behind them.
+- [`player.ts`](https://github.com/convex/state-machines/blob/main/examples/coordination/convex/lobby/player.ts): the `player` machine, the child, its rules then the code behind them.
+- [`functions.ts`](https://github.com/convex/state-machines/blob/main/examples/coordination/convex/lobby/functions.ts): the endpoints.
+- [`lobby.test.ts`](https://github.com/convex/state-machines/blob/main/examples/coordination/convex/lobby/lobby.test.ts): the tests.
+
+[See the code on GitHub](https://github.com/convex/state-machines/tree/main/examples/coordination/convex/lobby)

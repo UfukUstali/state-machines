@@ -3,5 +3,5 @@ import { fileURLToPath } from "node:url";
 
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
-  test: { name: "site", include: ["src/**/*.test.ts"], environment: "node" },
+  test: { name: "site", include: ["src/**/*.test.ts", "scripts/**/*.test.ts"], environment: "node" },
 });

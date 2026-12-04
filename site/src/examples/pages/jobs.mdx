@@ -1,0 +1,92 @@
+{/* Written by site/scripts/examples.ts from examples/business/README.md and the machines' files. Edit those, then run it. */}
+
+# AI generation jobs
+
+One machine, `job`, on `jobs.state`, for a queue that workers outside Convex drain. A worker claims a queued job (a server START, guarded so a user has at most 3 running), sends heartbeats, and reports success or failure. Each heartbeat stays put and moves the `deadline` field, and the STALLED timer at that field moves with it. A failure or a stall retries after 1, 4 and 16 seconds, and the fourth is final. Every report carries its run's `attempt`, so a worker that lost its job can't touch the next run. The owner can cancel until it finishes.
+
+<Machines app="business" names={["job"]} />
+
+## What it shows
+
+- Server events from internal endpoints.
+- A guard that counts other rows in the same transaction.
+- A timer that moves with a field.
+- A timer whose event picks between alternatives.
+- `history: false`, so heartbeats don't fill the history. It records nothing, and a refused event goes to the logs. A failing timer is still recorded, in the component.
+
+## The rules
+
+```ts
+// convex/job/job.ts
+export const job = defineMachine(schema, {
+  name: "job",
+  table: "jobs",
+  description: "A user's AI generation job, run by outside workers: queued, claimed by a worker, retried with a growing wait if it fails or goes quiet, and given up after four runs.",
+  // No job-history reader, and a row per heartbeat: record nothing. A
+  // refused event goes to the logs instead.
+  history: false,
+  callers: { owner: "Only the job's owner can do that." },
+  events: {
+    owner: { ENQUEUE: {}, CANCEL: {} },
+    // From workers. Every report names its run, so a worker that lost the
+    // job can't move the next run.
+    server: {
+      START: { workerId: v.string() },
+      HEARTBEAT: { attempt: v.number() },
+      SUCCEEDED: { attempt: v.number(), output: v.string() },
+      FAILED: { attempt: v.number(), error: v.string() },
+    },
+  },
+  guards: {
+    underLimit: `${MAX_RUNNING} of this user's jobs are already running.`,
+    currentRun: "That report is from an earlier run of this job.",
+    retriesLeft: "No retries left.",
+  },
+
+  states: {
+    start: { on: { ENQUEUE: { to: "queued", effect: "enqueue", description: "The user asks for a generation; the job joins the queue for its first run." } } },
+    queued: {
+      description: "The job is waiting for a worker to pick it up; a user can have at most 3 jobs running at once.",
+      on: { START: { to: "running", guard: "underLimit", effect: "claim", description: "A worker claims the job, allowed only while fewer than 3 of the user's jobs are running." }, ...cancellable },
+    },
+    running: {
+      description: "A worker is running the job and must check in at least every 30 seconds to show it is still alive.",
+      timers: { STALLED: { at: "deadline", description: "30 seconds have passed without a heartbeat from the worker." } },
+      on: {
+        // Stays running, with a later deadline: the timer moves with it.
+        HEARTBEAT: { guard: "currentRun", effect: "beat", description: "The worker checks in to say it is still working, which gives it another 30 seconds." },
+        SUCCEEDED: { to: "succeeded", guard: "currentRun", effect: "succeed", description: "The worker reports the job finished, with its output." },
+        FAILED: [
+          { to: "retrying", guard: ["currentRun", "retriesLeft"], effect: "backOff", description: "The worker reports an error and the job has runs left, so it will be retried after a short wait." },
+          { to: "failed", guard: "currentRun", effect: "giveUp", description: "The worker reports an error on the fourth and last run, so the job gives up." },
+        ],
+        STALLED: [
+          { to: "retrying", guard: "retriesLeft", effect: "backOff", description: "The worker went quiet, so the job is treated as failed and retried after a short wait." },
+          { to: "failed", effect: "giveUp", description: "The worker went quiet on the fourth and last run, so the job gives up." },
+        ],
+        ...cancellable,
+      },
+    },
+    retrying: {
+      description: "The last run failed or went quiet; the job waits before its next run, 1, 4, then 16 seconds.",
+      timers: { RETRY_DUE: { at: "retryAt", description: "The wait before the next run is over." } },
+      on: { RETRY_DUE: { to: "queued", effect: "requeue", description: "The wait is over, so the job goes back in the queue for its next run." }, ...cancellable },
+    },
+    succeeded: { description: "The job finished and its output is ready." },
+    failed: { description: "Every run failed or went quiet, four in all, so the job has given up." },
+    cancelled: { description: "The user cancelled the job." },
+  },
+}, {
+  // The code behind the rules: callers, guards and effects.
+});
+```
+
+## Files
+
+- [`states.ts`](https://github.com/convex/state-machines/blob/main/examples/business/convex/job/states.ts): the job's states.
+- [`job.ts`](https://github.com/convex/state-machines/blob/main/examples/business/convex/job/job.ts): the machine, its rules then the code behind them.
+- [`jobs.ts`](https://github.com/convex/state-machines/blob/main/examples/business/convex/job/jobs.ts): the endpoints, for users and for the workers.
+- [`job.test.ts`](https://github.com/convex/state-machines/blob/main/examples/business/convex/job/job.test.ts): the tests.
+- [`types.check.ts`](https://github.com/convex/state-machines/blob/main/examples/business/convex/job/types.check.ts): compile-time checks.
+
+[See the code on GitHub](https://github.com/convex/state-machines/tree/main/examples/business/convex/job)
