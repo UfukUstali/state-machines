@@ -10,6 +10,30 @@ import { openOrder } from "./openOrder";
 type Said = { ok: boolean; said: string; failed?: true };
 type Name = "place" | "nextMove" | "skipWait" | "remove" | "clearFinished" | "startAgain";
 
+// Little chalk-line icons, one per button, drawn in the button's own colour.
+const ICONS: Record<Name, string> = {
+  // A cup with steam.
+  place: "M5 10h11v4a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5zM16 11.5h1.5a2.2 2.2 0 0 1 0 4.4H16M8.5 3.5c-.8 1 .8 2 0 3M12 3.5c-.8 1 .8 2 0 3",
+  // A step forward.
+  nextMove: "M4 12h13M12 6.5l5.5 5.5-5.5 5.5M20.5 6v12",
+  // Fast forward.
+  skipWait: "M3.5 6.5 11 12l-7.5 5.5zM12.5 6.5 20 12l-7.5 5.5z",
+  // A board eraser wiping.
+  clearFinished: "M4 13.5 12.5 5l6.5 6.5-8.5 8.5H6.5L4 17.5zM8.5 9l6.5 6.5M11 20h9",
+  // Round again.
+  startAgain: "M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4 4v4h4",
+  // A bin.
+  remove: "M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10.5 10.5v6M13.5 10.5v6",
+};
+
+function Icon({ d }: { d: string }) {
+  return (
+    <svg className="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d={d} />
+    </svg>
+  );
+}
+
 const MOVE_EVERY_MS = 2_500;
 const MOVE_FOR_MS = 2 * 60_000;
 /** A call that hasn't answered by then counts as unreachable, so no button stays working. */
@@ -103,6 +127,7 @@ export function PlaygroundControls() {
     const on = working.includes(key);
     return (
       <button type="button" className={`pg-button${on ? " working" : ""}`} aria-busy={on} data-action={key} onClick={() => void press(key, name, args)}>
+        <Icon d={ICONS[name]} />
         {label}
         {on && <span className="pg-dots" aria-hidden="true" />}
       </button>
