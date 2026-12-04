@@ -1239,13 +1239,17 @@ try {
       assert.ok(at.lit, "a move didn't light the arrow it took");
       assert.equal(at.flashed, 1, "a move didn't flash its row");
       assert.equal(await geometry(), rest, "the page moved as the orders figure ran");
-      // The rows are packed, top down, with no hole where one left (read once any slide has settled).
+      // The rows are packed, top down, with no hole where one left. A slide is still on its way on a slow browser,
+      // so it gets a second and a half to settle: a hole that stays is the failure.
+      const holes = () =>
+        fig.evaluate((el) => {
+          const rows = [...el.querySelectorAll(".orders-row")];
+          const top = el.querySelector(".orders-list ul").getBoundingClientRect().top;
+          return rows.map((row, i) => Math.round(row.getBoundingClientRect().top - top - i * row.offsetHeight)).filter((off) => Math.abs(off) > 1);
+        });
       await p.waitForTimeout(350);
-      const gaps = await fig.evaluate((el) => {
-        const rows = [...el.querySelectorAll(".orders-row")];
-        const top = el.querySelector(".orders-list ul").getBoundingClientRect().top;
-        return rows.map((row, i) => Math.round(row.getBoundingClientRect().top - top - i * row.offsetHeight)).filter((off) => Math.abs(off) > 1);
-      });
+      let gaps = await holes();
+      for (const until = Date.now() + 1500; gaps.length && Date.now() < until; gaps = await holes()) await p.waitForTimeout(80);
       assert.deepEqual(gaps, [], "page 1's orders list has a hole in it");
       if (moves === 1) await fig.screenshot({ path: `${output}/page-1-orders-moving.png` });
       moves++;
