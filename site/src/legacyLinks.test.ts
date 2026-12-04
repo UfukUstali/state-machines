@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { legacyRedirect } from "./router";
+import { legacyRedirect } from "./legacyLinks";
 
 describe("legacy docs links", () => {
   it("maps old #step-1..7 links to the new guide pages", () => {
