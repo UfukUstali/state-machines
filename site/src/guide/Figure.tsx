@@ -10,16 +10,9 @@ import { ChalkFrame, MarginPointer } from "../Chalk";
 import { machine } from "../data";
 import { Link } from "../router";
 import { LiveOrders } from "./LiveOrders";
-import { PlayBoard } from "./PlayBoard";
 
 const order = machine("order");
 const all = [order];
-// The states and their data, joined by plain arrows: the events and timers come on page 3.
-const statesOnly: Manifest = {
-  ...order,
-  transitions: order.transitions.map((t) => ({ ...t, guards: [], effect: undefined, description: undefined })),
-  states: order.states.map((state) => ({ ...state, timers: [] })),
-};
 
 function useNarrow() {
   const [narrow, setNarrow] = useState(() => (typeof matchMedia === "function" ? matchMedia("(max-width: 720px)").matches : false));
@@ -60,12 +53,12 @@ type Sized = { w: number; h: number; room: number };
  * `column`, for a figure that starts wider than the prose column: the column's width, which its word size is worked
  * out for, so the whole drawing grows with the figure, and `grow`, how much more than `REST_GROW` it may grow at rest.
  */
-function Drawn({ manifest, all, open = [], onOpenChange, sized, column, grow = 1 }: { manifest: Manifest; all: Manifest[]; open?: string[]; onOpenChange?: (count: number) => void; sized: Sized | null; column?: number; grow?: number }) {
-  const [pins, setPins] = useState(open);
+function Drawn({ manifest, all, onOpenChange, sized, column, grow = 1 }: { manifest: Manifest; all: Manifest[]; onOpenChange?: (count: number) => void; sized: Sized | null; column?: number; grow?: number }) {
+  const [pins, setPins] = useState<string[]>([]);
   return <Diagram manifest={manifest} all={all} pinned={pins} onPin={setPins} maxGrow={sized ? Math.max(SIZED_GROW, REST_GROW * grow) : REST_GROW * grow} room={sized?.room} wordsFor={column} onOpenChange={onOpenChange} />;
 }
 
-export type FigureKind = "overview" | "orders" | "states" | "rules" | "calling" | "descriptions" | "viewer" | "machine";
+export type FigureKind = "overview" | "orders" | "viewer" | "machine";
 
 /** For the `machine` kind: the machine it draws, the machines it may name, and whether it carries the hint. */
 type Drawing = { manifest: Manifest; all: Manifest[]; hint?: boolean };
@@ -109,45 +102,6 @@ function sceneFor(kind: FigureKind, narrow: boolean, onOpenChange: (count: numbe
         steady: true,
         body: <LiveOrders manifest={order} all={all} maxGrow={sized ? SIZED_GROW : REST_GROW} room={sized?.room} onOpenChange={onOpenChange} />,
         settings: { direction: "vertical" },
-      };
-    case "states":
-      return {
-        title: "Tea order states",
-        resizable: true,
-        body: <Drawn key="states" sized={sized} manifest={statesOnly} all={[statesOnly]} onOpenChange={onOpenChange} />,
-        settings: { detail: "detailed", direction: narrow ? "vertical" : "horizontal" },
-      };
-    case "rules":
-      return {
-        title: "Tea order rules",
-        hint: "Hover or click a state or arrow",
-        resizable: true,
-        body: <Drawn key="rules" sized={sized} manifest={order} all={all} open={["waiting"]} onOpenChange={onOpenChange} />,
-        settings: { direction: "horizontal" },
-      };
-    case "calling":
-      return {
-        title: "A tea order's moves while it waits",
-        hint: "Tap an arrow to send it",
-        steady: true,
-        body: (
-          <>
-            <PlayBoard />
-            <div className="doc-figure-bar">
-              <Link className="doc-figure-link" href="/playground">
-                Try it on a live deployment →
-              </Link>
-            </div>
-          </>
-        ),
-      };
-    case "descriptions":
-      return {
-        title: "Tea order with descriptions open",
-        hint: "Click any state to pin or unpin",
-        resizable: true,
-        body: <Drawn key="descriptions" sized={sized} manifest={order} all={all} open={["waiting", "cold"]} onOpenChange={onOpenChange} />,
-        settings: { direction: "horizontal" },
       };
     case "viewer":
       return {

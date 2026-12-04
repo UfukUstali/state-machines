@@ -5,9 +5,9 @@
 // measure.ts). Fewer is fine: rewrite the file with `UPDATE_LAYOUT_BASELINE=1 npm test`.
 import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import business from "../../../prototypes/machine-viz/data/business.manifests.json";
-import coordination from "../../../prototypes/machine-viz/data/coordination.manifests.json";
-import letsBuildIt from "../../../prototypes/machine-viz/data/lets-build-it.manifests.json";
+import business from "../data/business.manifests.json";
+import coordination from "../data/coordination.manifests.json";
+import letsBuildIt from "../data/lets-build-it.manifests.json";
 import blog from "./fixtures/blog.manifests.json";
 import { layout } from "./layout";
 import { measure, type Score } from "./measure";

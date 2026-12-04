@@ -1,7 +1,7 @@
 // Counts what makes a drawing hard to read (crossings, arrows behind boxes or doors, arrows on one line),
 // for every machine in some manifest files, both ways round. See src/viewer/measure.ts.
 //
-//   npx tsx scripts/measure.ts ../prototypes/machine-viz/data/*.manifests.json [more.json] [--json]
+//   npx tsx scripts/measure.ts src/data/*.manifests.json [more.json] [--json]
 //
 // A file is a list of manifests, or a viewer `overview` result (its `machines`).
 import { readFileSync } from "node:fs";

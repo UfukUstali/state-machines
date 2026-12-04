@@ -156,7 +156,7 @@ function useRows(ctx: Ctx, refs: Ref[], deep = false) {
   const tables = [...new Set(refs.map((ref) => ref.table))].filter((table) => listable(ctx, table)).sort();
   // useQueries wants the same object while the queries are the same, or it subscribes again every render.
   const listKey = tables.join("|");
-  const lists = useQueries(useMemo(() => Object.fromEntries(tables.map((table) => [table, { query: ctx.functions.rows, args: { table, limit: 200 } }])), [listKey, ctx.functions.rows])); // eslint-disable-line react-hooks/exhaustive-deps
+  const lists = useQueries(useMemo(() => Object.fromEntries(tables.map((table) => [table, { query: ctx.functions.rows, args: { table, limit: 200 } }])), [listKey, ctx.functions.rows]));
   const found = new Map<string, RowSummary>();
   for (const table of tables) {
     const list = lists[table] as Rows | null | undefined | Error;
@@ -164,7 +164,7 @@ function useRows(ctx: Ctx, refs: Ref[], deep = false) {
   }
   const missing = deep ? [...new Map(refs.filter((ref) => !found.has(ref.id) && infoOf(ctx, ref.table) && lists[ref.table] !== undefined).map((ref) => [ref.id, ref])).values()].slice(0, 20) : [];
   const oneKey = missing.map((ref) => `${ref.table}:${ref.id}`).join("|");
-  const ones = useQueries(useMemo(() => Object.fromEntries(missing.map((ref) => [ref.id, { query: ctx.functions.row, args: ref }])), [oneKey, ctx.functions.row])); // eslint-disable-line react-hooks/exhaustive-deps
+  const ones = useQueries(useMemo(() => Object.fromEntries(missing.map((ref) => [ref.id, { query: ctx.functions.row, args: ref }])), [oneKey, ctx.functions.row]));
   for (const ref of missing) {
     const one = ones[ref.id] as RowView | null | undefined | Error;
     if (one && !(one instanceof Error)) found.set(ref.id, one.summary);
@@ -455,7 +455,7 @@ function RowList({ ctx, table, pins }: { ctx: Ctx; table: TableInfo; pins: Pin[]
   const key = `${table.table}:${pins.map((pin) => `${pin.machine}.${pin.kind}`).join(",")}`;
   useEffect(() => setLimit(25), [key]);
   const asks = pins.length ? pins : [undefined];
-  const lists = useQueries(useMemo(() => Object.fromEntries(asks.map((pin, index) => [String(index), { query: ctx.functions.rows, args: { table: table.table, ...(pin ?? {}), limit } }])), [key, limit, ctx.functions.rows])); // eslint-disable-line react-hooks/exhaustive-deps
+  const lists = useQueries(useMemo(() => Object.fromEntries(asks.map((pin, index) => [String(index), { query: ctx.functions.rows, args: { table: table.table, ...(pin ?? {}), limit } }])), [key, limit, ctx.functions.rows]));
   const answers = asks.map((_, index) => lists[String(index)] as Rows | null | undefined | Error);
   // Each row with the machine whose pinned state it was found in, for the state it shows.
   const found = answers.some((answer) => answer === undefined) ? undefined : answers.some((answer) => answer === null) ? null : merge(answers as Rows[], asks.map((pin) => pin?.machine ?? table.machines[0]), limit);
@@ -463,14 +463,14 @@ function RowList({ ctx, table, pins }: { ctx: Ctx; table: TableInfo; pins: Pin[]
   const [last, setLast] = useState<{ key: string; rows: Merged } | null>(null);
   useEffect(() => {
     if (found) setLast({ key, rows: found });
-  }, [found?.rows.map(({ row }) => row.id).join(","), key]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [found?.rows.map(({ row }) => row.id).join(","), key]);
   const rows = found ?? (last?.key === key ? last.rows : undefined);
   const machines = [...new Set(pins.length ? pins.map((pin) => pin.machine) : [table.machines[0]])];
   const manifestOf = (machine: string) => ctx.overview.machines.find((item) => item.name === machine);
   const manifest = manifestOf(machines[0]);
   const name = namer(ctx, useRows(ctx, (rows?.rows ?? []).flatMap(({ row }) => borrowsFrom(ctx, row))));
   // How many: in the pinned states, or in all of them. The same numbers as on the drawing.
-  const countsBy = useQueries(useMemo(() => Object.fromEntries(machines.map((machine) => [machine, { query: ctx.functions.counts, args: { machine } }])), [machines.join(","), ctx.functions.counts])); // eslint-disable-line react-hooks/exhaustive-deps
+  const countsBy = useQueries(useMemo(() => Object.fromEntries(machines.map((machine) => [machine, { query: ctx.functions.counts, args: { machine } }])), [machines.join(","), ctx.functions.counts]));
   const counted = machines.map((machine) => countsBy[machine] as Counts | null | undefined | Error);
   const ready = counted.every((counts): counts is Counts => !!counts && !(counts instanceof Error));
   const count = !ready ? undefined : pins.length ? pins.reduce((sum, pin) => sum + ((countsBy[pin.machine] as Counts).counts[pin.kind] ?? 0), 0) : total(counted[0] as Counts);

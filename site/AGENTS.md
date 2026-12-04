@@ -13,8 +13,7 @@ day (over whiteboard, a light editorial notebook and blueprint).
   prose for crisp text contrast, inside a beveled oak wood frame on a dark studio wall,
   hand-printed `Shantell Sans` chalk headings, chalk-scribble number badges with dark
   numerals, an oak chalk tray bottom rail, real-pixel `<ChalkFrame>` outlines on code
-  and figures, chalk underlines (`<Mark>`), margin notes (`<Note>`), pink crosses on
-  refusal lists (`<Refusals>`), copy buttons on code, and a chalk Shiki theme
+  and figures, chalk underlines (`<Mark>`), copy buttons on code, and a chalk Shiki theme
   (`chalk-theme.json`). Top bar uses the Convex logo mark + `State Machines` on the left
   with right-aligned short `Guide` / `Playground` / `Reference` links, while the sidebar
   headings carry `Guide (for humans)` and `Reference (for agents)`. Keep the top bar clean (no "Early preview, not released
@@ -49,7 +48,7 @@ day (over whiteboard, a light editorial notebook and blueprint).
   waits in chalk yellow on their arrows. Names, the shape of the journey and the waits come from the order
   machine's manifest; only the drawings are picked by state name. Under 560px it restacks top to bottom.
   Screen readers get it as one image with a sentence. The owner's words go above it in the .mdx.
-- Diagram figures (`overview`, `orders`, and the unused `states`, `rules`, `descriptions`) have a chalk resize grip in their bottom
+- Diagram figures (`overview`, `orders`, and the Examples pages' `machine`) have a chalk resize grip in their bottom
   right corner (3 Dec 2026): drag it (mouse, pen or touch) or use the arrow keys to make the figure wider,
   into the open board to the right of the prose column (up to the board's edge less 28px), and taller (up to
   85% of the window), and the drawing grows with it (`room` and a larger `maxGrow` on the `Diagram`). Never
@@ -73,19 +72,11 @@ day (over whiteboard, a light editorial notebook and blueprint).
   at most about 40px), the wheel swallowed at a limit. The drawing is redrawn at each zoom, so it's sharp, inside a
   box that keeps its fitted size: nothing on the page moves, and the board clips it as it does a pan. Back to the
   middle puts the zoom back too.
-- The `calling` figure is `PlayBoard.tsx` (on no page, see below): the tea order's moves out of `waiting` (Add sugar,
-  Start, Cancel, and the 2 minute NOBODY_STARTED timer, both of whose arrows end in
-  `refunded`), built from the real manifest (events, guard reason, timer and its duration,
-  refusal messages), that you can poke. The sugar limit is the example's own `MAX_SUGARS`,
-  which `scripts/manifests.ts` writes to `src/data/tea-limits.json`. The timer counts the
-  real 2 minutes down as m:ss, and a chalk "skip ahead" control (or the timer's own label)
-  fires it at once. Keep it reading the manifest rather than hard-coding the rules.
 - The guide is six pages (3 Dec 2026, Mike's own rewrite of the prose): Why state machines, The states, The rules,
   Putting it together, Calling it, The live viewer. The guide shows no Mermaid, and the old `/guide/diagrams`
   link redirects to the viewer's page. The pages use the
   `overview` and `orders` figures (page 1), the `OrderStory` sketch and a `Video` (page 2), `ChalkNotes` (page 3)
-  and the `viewer` figure (page 6). The `states`, `rules`, `descriptions` and `calling` figure kinds (and
-  `PlayBoard.tsx`) are on no page: kept in the code until Mike decides whether they go. The prose in the `.mdx` is
+  and the `viewer` figure (page 6). The prose in the `.mdx` is
   Mike's: don't reword it.
 - Page 1's second figure, `orders` (`LiveOrders.tsx`, 3 Dec 2026), is a small picture of what the live viewer shows,
   with made-up orders moving on their own: the order machine drawn top to bottom with a count on each state, and the

@@ -1,6 +1,7 @@
 // The chalkboard's hand-drawn pieces: the SVG chalk filters every drawn stroke
-// uses, rough chalk frames around code and figures, chalk underlines and margin
-// notes for the prose, code blocks with a copy button, and the oak chalk tray.
+// uses, rough chalk frames around code and figures, chalk underlines for the
+// prose, a figure's hint in the margin, code blocks with a copy button, and the
+// oak chalk tray.
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -123,22 +124,6 @@ export function Mark({ children, color = "yellow" }: { children: ReactNode; colo
   );
 }
 
-/** A short handwritten note in the right margin on wide screens, inline below the text on narrow ones. */
-export function Note({ children }: { children: ReactNode }) {
-  const [ref, drawn] = useDrawn<HTMLElement>();
-  return (
-    <aside ref={ref} className={`chalk-note ${drawn ? "in" : ""}`}>
-      <svg width="46" height="26" viewBox="0 0 46 26" aria-hidden="true">
-        <g filter="url(#chalk)">
-          <path pathLength={1} d="M44 22 C 30 24, 14 19, 5 6" />
-          <path pathLength={1} d="M3 14 L4.5 5 L12.5 8" />
-        </g>
-      </svg>
-      {children}
-    </aside>
-  );
-}
-
 /**
  * A chalk note in the right margin beside a figure, its arrow running from the words into the figure; `corner`, just
  * above the figure's top right corner instead, without its arrow, where there's no room beside it.
@@ -157,9 +142,6 @@ export function MarginPointer({ children, hidden, corner }: { children: ReactNod
     </aside>
   );
 }
-
-/** Wraps a list so its bullets are pink chalk crosses: for things that get refused. */
-export const Refusals = ({ children }: { children: ReactNode }) => <div className="chalk-crosses">{children}</div>;
 
 /** A code block on a slate tablet, with a copy button that says whether it worked. */
 export function Pre(props: ComponentProps<"pre">) {
@@ -201,7 +183,7 @@ function copyBySelection(el: HTMLElement) {
   range.selectNodeContents(el);
   selection.removeAllRanges();
   selection.addRange(range);
-  let done = false;
+  let done: boolean;
   try {
     done = document.execCommand("copy");
   } catch {

@@ -323,7 +323,7 @@ body {
   text-shadow: none;
 }
 
-/* Chalk underlines and margin notes (Chalk.tsx) */
+/* Chalk underlines (Chalk.tsx) */
 .site .chalk-mark { position: relative; white-space: nowrap; color: var(--c-chalk); font-weight: 600; }
 .site .chalk-mark svg { position: absolute; left: -3px; bottom: -9px; overflow: visible; pointer-events: none; }
 .site .chalk-mark path { fill: none; stroke: var(--mark, var(--c-yellow)); stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 0.8s cubic-bezier(0.6, 0.1, 0.3, 1); }
@@ -332,18 +332,6 @@ body {
 .site .chalk-mark.pink { --mark: var(--c-pink); }
 .site .chalk-mark.green { --mark: var(--c-green); }
 .site .chalk-mark.blue { --mark: var(--c-blue); }
-.site .chalk-note {
-  position: absolute;
-  left: calc(100% + 26px);
-  width: 166px;
-  font: 600 21px/1.15 var(--c-hand);
-  color: var(--c-yellow);
-  transform: rotate(-2.5deg);
-}
-.site .chalk-note code { font: inherit !important; background: none !important; border: none !important; padding: 0 !important; color: var(--c-pink) !important; }
-.site .chalk-note svg { display: block; margin: 0 0 2px -34px; overflow: visible; }
-.site .chalk-note path { fill: none; stroke: var(--c-yellow); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 0.7s ease; }
-.site .chalk-note.in path { stroke-dashoffset: 0; }
 /* A figure's hint, chalked in the right margin with its arrow running from the words into the figure (wide screens only). */
 .site .chalk-pointer {
   position: absolute;
@@ -371,9 +359,6 @@ body {
 .site .chalk-pointer.corner.hide { transform: translateY(6px) rotate(-1.5deg); }
 .site .chalk-pointer.corner svg { display: none; }
 .site .chalk-pointer.corner span { padding-top: 0; max-width: none; }
-.site .chalk-crosses ul { list-style: none; padding: 0; }
-.site .chalk-crosses li { position: relative; padding-left: 30px; }
-.site .chalk-crosses li::before { content: ""; position: absolute; left: 2px; top: 5px; width: 18px; height: 18px; background: url("./chalk/cross.svg") center / contain no-repeat; }
 
 /* Rough chalk-drawn box overlay (ChalkFrame: 1:1 CSS pixels with 4px filter bleed) */
 .site .chalk-boxed { position: relative; }
@@ -559,71 +544,6 @@ html:has(.doc-figure.resizing) { overflow-anchor: none; }
 .site .doc-video-disc { fill: rgba(11, 29, 21, 0.82); }
 .site .doc-video figcaption { margin-top: 10px; font-size: 14.5px; }
 
-/* Page 5's playable board (PlayBoard.tsx) */
-.site .board { position: relative; overflow: hidden; }
-.site .board-chart { display: block; width: 100%; height: auto; padding: 14px 14px 0; box-sizing: border-box; overflow: visible; }
-.site .board-chart text { text-anchor: middle; }
-.site .board-edge { fill: none; stroke: var(--c-chalk); stroke-width: 2.3; stroke-linecap: round; opacity: 0.88; }
-.site .board-edge.no { stroke: var(--c-pink); }
-.site .board-edge.ok { stroke: var(--c-green); }
-.site .board-edge.timer { stroke: var(--c-yellow); }
-.site .board-ah { fill: none; stroke: context-stroke; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
-.site .board-start { fill: var(--c-chalk); }
-.site .board-node { fill: rgba(11, 29, 21, 0.24); stroke: var(--c-chalk); stroke-width: 2.3; transition: fill 0.3s; }
-.site .board-node.lit { fill: rgba(247, 220, 121, 0.14); }
-.site .board-name { font: 650 14.5px var(--c-display); fill: var(--c-chalk); transition: fill 0.3s; pointer-events: none; }
-.site .board-name.lit { fill: var(--c-yellow); font-weight: 700; }
-.site .board-sub { font: 11px var(--mono); fill: var(--c-muted); pointer-events: none; }
-.site .board-label { cursor: pointer; outline: none; }
-.site .board-label rect { fill: #1b3d2f; stroke: rgba(245, 242, 231, 0.34); stroke-dasharray: 3 3; transition: stroke 0.2s, fill 0.2s; }
-.site .board-label text { font: 600 12.5px var(--sans); fill: var(--c-chalk); }
-.site .board-label.no text { fill: var(--c-pink); }
-.site .board-label.ok text { fill: var(--c-green); }
-.site .board-label.timer text { fill: var(--c-yellow); }
-.site .board-clock { font: 500 11px var(--mono) !important; }
-.site .board-label:hover rect, .site .board-label:focus-visible rect { stroke: var(--c-chalk); stroke-dasharray: none; fill: #244f3d; }
-.site .board-chart.busy .board-label { cursor: progress; }
-.site .board-ring { fill: none; stroke: var(--c-yellow); stroke-width: 2.6; stroke-linecap: round; stroke-dasharray: 1; animation: board-draw 0.55s cubic-bezier(0.6, 0.1, 0.3, 1) both; }
-@keyframes board-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-.site .board-puff circle { fill: var(--c-chalk); }
-.site .board-dot { fill: var(--c-chalk); }
-.site .board-refused { font: 600 22px var(--c-hand); fill: var(--c-pink); animation: board-shake 1.5s both; pointer-events: none; }
-@keyframes board-shake {
-  0% { transform: translateX(0); opacity: 0; }
-  12% { transform: translateX(-5px); opacity: 1; }
-  24% { transform: translateX(5px); }
-  36% { transform: translateX(-3px); }
-  48%, 80% { transform: translateX(0); opacity: 1; }
-  100% { opacity: 0; }
-}
-.site .board-foot { display: flex; align-items: center; gap: 16px; padding: 12px 18px; border-top: 1.5px dashed var(--c-line); }
-.site .board-readout { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.site .board-readout code { background: none !important; border: none !important; padding: 0 !important; font: 12.5px/1.5 var(--mono); color: var(--c-muted); overflow-wrap: anywhere; }
-.site .board-readout code b { font-weight: 500; color: var(--c-chalk); }
-.site .board-readout .ok { color: var(--c-green); }
-.site .board-readout .no { color: var(--c-pink); }
-.site .board-readout > span { font-size: 13.5px; line-height: 1.45; color: var(--c-text); }
-.site .board-rub {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-  font: 600 18px var(--c-hand);
-  color: var(--c-chalk);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1.5px dashed rgba(245, 242, 231, 0.36);
-  border-radius: 6px;
-  padding: 2px 12px 2px 8px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.site .board-rub:hover:not(:disabled) { border-color: var(--c-chalk); background: rgba(255, 255, 255, 0.1); }
-.site .board-rub:disabled { opacity: 0.4; cursor: default; }
-.site .mini-eraser { width: 26px; height: 13px; border-radius: 3px; background: linear-gradient(#c8a072 0 45%, #3b3f45 45%); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.3); }
-.site .board-eraser { position: absolute; top: 22%; left: -120px; z-index: 3; width: 110px; height: 52px; border-radius: 7px; background: linear-gradient(#d7b07f, #b78d5c 44%, #2f3338 44%, #43484f); box-shadow: 0 8px 16px rgba(0, 0, 0, 0.4); pointer-events: none; transform: rotate(-8deg); }
-.site .board-eraser::after { content: ""; position: absolute; left: 10px; right: 10px; top: 8px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.18); }
-.site .board-smear { position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: 0; background: radial-gradient(60% 40% at 50% 50%, rgba(245, 242, 231, 0.18), transparent 70%); }
-
 /* Previous / Next */
 .site .page-pager { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 52px; }
 .site .pager-card {
@@ -731,8 +651,6 @@ html:has(.doc-figure.resizing) { overflow-anchor: none; }
   .site .chalk-pointer svg { display: none; }
   .site .chalk-pointer span { padding-top: 0; max-width: none; }
   .site .docs-shell { gap: 56px; }
-  .site .chalk-note { position: static; width: auto; margin: -4px 0 18px; transform: rotate(-1deg); }
-  .site .chalk-note svg { display: none; }
 }
 @media (max-width: 960px) {
   .site.site-board { padding: 12px 12px 18px; }
@@ -764,7 +682,6 @@ html:has(.doc-figure.resizing) { overflow-anchor: none; }
   .site .prose h1 .step-n { width: 42px; height: 42px; font-size: 20px; }
   .site .prose h2 { font-size: 21px; }
     .site .doc-figure-cards { grid-template-columns: minmax(0, 1fr); }
-  .site .board-foot { align-items: flex-start; }
   .site .code-block pre { padding-top: 38px; padding-right: 16px; }
   .site .page-pager { grid-template-columns: minmax(0, 1fr); }
   .site .pager-next { text-align: left; }
@@ -784,11 +701,8 @@ html:has(.doc-figure.resizing) { overflow-anchor: none; }
   .site .playground { --mv-top: 76px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .site .chalk-mark path, .site .chalk-note path, .site .doc-figure, .site .chalk-pointer, .site .fig-grip { transition: none; }
-  .site .chalk-mark path, .site .chalk-note path { stroke-dashoffset: 0; }
-  .site .board-ring { animation: none; }
-  .site .board-refused { animation-duration: 1.5s; animation-name: board-fade; }
-  @keyframes board-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+  .site .chalk-mark path, .site .doc-figure, .site .chalk-pointer, .site .fig-grip { transition: none; }
+  .site .chalk-mark path { stroke-dashoffset: 0; }
 }
 
 /* Chalk notes beside a code block (page 3): each part's lines light up and a brace and note draw in */
@@ -833,14 +747,6 @@ html:has(.doc-figure.resizing) { overflow-anchor: none; }
 /* After the chalk-notes rules, so it wins over their transitions at the same specificity. */
 @media (prefers-reduced-motion: reduce) {
   .site .chalk-lines, .site .chalk-brace path, .site .chalk-brace-label { transition: none; }
-}
-
-/* Page 5's board: its skip-ahead and rub-out controls */
-.site .board-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex: none; }
-.site .board-skip { color: var(--c-yellow); font-variant-numeric: tabular-nums; }
-@media (max-width: 560px) {
-  .site .board-foot { flex-wrap: wrap; }
-  .site .board-actions { width: 100%; justify-content: flex-start; }
 }
 
 /* Page 2's sketch of the example (OrderStory.tsx): a tea order's journey chalked straight onto the board. */

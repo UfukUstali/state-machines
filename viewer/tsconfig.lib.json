@@ -6,7 +6,8 @@
     "declaration": true,
     "emitDeclarationOnly": true,
     "rootDir": "src/viewer",
-    "outDir": "../dist/viewer"
+    "outDir": "../dist/viewer",
+    "types": ["vite/client"]
   },
   "include": ["src/viewer"],
   "exclude": ["src/**/*.test.ts"]

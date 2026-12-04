@@ -1,0 +1,623 @@
+[
+  {
+    "name": "project",
+    "description": "A kid's game: its stage follows its builds, from no app, through building, to a working game the kid can change by asking for edits.",
+    "table": "projects",
+    "field": "state",
+    "history": true,
+    "states": [
+      {
+        "kind": "noApp",
+        "description": "Created, and nothing built yet.",
+        "data": [],
+        "fields": [],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "building",
+        "description": "The first version is building; the kid waits to see whether it works.",
+        "data": [
+          "building"
+        ],
+        "fields": [
+          {
+            "name": "building",
+            "type": "Id<\"versions\">",
+            "optional": false
+          }
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "failed",
+        "description": "The first build failed or timed out, and its credits came back; the kid can try again.",
+        "data": [
+          "lastBuild"
+        ],
+        "fields": [
+          {
+            "name": "lastBuild",
+            "type": "Id<\"versions\">",
+            "optional": false
+          }
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "ready",
+        "description": "A working game, and nothing building.",
+        "data": [
+          "current"
+        ],
+        "fields": [
+          {
+            "name": "current",
+            "type": "Id<\"versions\">",
+            "optional": false
+          }
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "editing",
+        "description": "A change the kid asked for is building; the current version still works meanwhile.",
+        "data": [
+          "current",
+          "building"
+        ],
+        "fields": [
+          {
+            "name": "current",
+            "type": "Id<\"versions\">",
+            "optional": false
+          },
+          {
+            "name": "building",
+            "type": "Id<\"versions\">",
+            "optional": false
+          }
+        ],
+        "final": false,
+        "timers": []
+      },
+      {
+        "kind": "deleted",
+        "description": "Deleted. Nothing more can happen.",
+        "data": [
+          "deletedAt"
+        ],
+        "fields": [
+          {
+            "name": "deletedAt",
+            "type": "number",
+            "optional": false
+          }
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "CREATE",
+        "from": "owner",
+        "fields": [],
+        "payload": []
+      },
+      {
+        "type": "BUILD",
+        "from": "owner",
+        "fields": [],
+        "payload": []
+      },
+      {
+        "type": "EDIT",
+        "from": "owner",
+        "fields": [
+          "prompt"
+        ],
+        "payload": [
+          {
+            "name": "prompt",
+            "type": "string",
+            "optional": false
+          }
+        ]
+      },
+      {
+        "type": "RETRY",
+        "from": "owner",
+        "fields": [],
+        "payload": []
+      },
+      {
+        "type": "PROMOTE",
+        "from": "owner",
+        "fields": [],
+        "payload": []
+      },
+      {
+        "type": "DELETE",
+        "from": "owner",
+        "fields": [],
+        "payload": []
+      },
+      {
+        "type": "IMPORT",
+        "from": "server",
+        "fields": [],
+        "payload": []
+      },
+      {
+        "type": "BUILD_SUCCEEDED",
+        "from": "version",
+        "fields": [],
+        "payload": []
+      },
+      {
+        "type": "BUILD_FAILED",
+        "from": "version",
+        "fields": [],
+        "payload": []
+      }
+    ],
+    "callers": {
+      "owner": "Only the kid who owns this project can do that."
+    },
+    "guards": {
+      "canAffordBuild": "A build costs 9 credits, and there aren't enough. Add some credits first.",
+      "canAffordEdit": "An edit costs 5 credits, and there aren't enough. Add some credits first.",
+      "hasEarlierVersion": "There's no earlier working version to go back to.",
+      "isItsBuild": "That isn't the version this project is building."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "CREATE",
+        "to": "noApp",
+        "guards": [],
+        "sends": [],
+        "creates": [],
+        "description": "A kid starts a new project; there's no game in it yet."
+      },
+      {
+        "from": "start",
+        "event": "IMPORT",
+        "to": "noApp",
+        "guards": [],
+        "sends": [],
+        "creates": [],
+        "description": "The server makes a project for a kid, from an import or the seed; there's no game in it yet."
+      },
+      {
+        "from": "noApp",
+        "event": "BUILD",
+        "to": "building",
+        "guards": [
+          "canAffordBuild"
+        ],
+        "effect": "startBuild",
+        "sends": [],
+        "creates": [
+          {
+            "machine": "version",
+            "event": "BUILD"
+          }
+        ],
+        "description": "The kid asks for their game to be made; it costs credits, and starts its first version building."
+      },
+      {
+        "from": "noApp",
+        "event": "DELETE",
+        "to": "deleted",
+        "guards": [],
+        "effect": "markDeleted",
+        "sends": [],
+        "creates": [],
+        "description": "The kid deletes the project before anything was built."
+      },
+      {
+        "from": "building",
+        "event": "BUILD_SUCCEEDED",
+        "to": "ready",
+        "guards": [
+          "isItsBuild"
+        ],
+        "effect": "useBuild",
+        "sends": [],
+        "creates": [],
+        "description": "The version it was building finished; the project has a working game."
+      },
+      {
+        "from": "building",
+        "event": "BUILD_FAILED",
+        "to": "failed",
+        "guards": [
+          "isItsBuild"
+        ],
+        "effect": "keepFailedBuild",
+        "sends": [],
+        "creates": [],
+        "description": "The version it was building failed or timed out; its credits have already come back."
+      },
+      {
+        "from": "building",
+        "event": "DELETE",
+        "to": "deleted",
+        "guards": [],
+        "effect": "markDeleted",
+        "sends": [
+          {
+            "machine": "version",
+            "event": "CANCEL",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": [],
+        "description": "The kid deletes the project mid-build; the build is cancelled, and its credits come back."
+      },
+      {
+        "from": "failed",
+        "event": "RETRY",
+        "to": "building",
+        "guards": [
+          "canAffordBuild"
+        ],
+        "effect": "startBuild",
+        "sends": [],
+        "creates": [
+          {
+            "machine": "version",
+            "event": "BUILD"
+          }
+        ],
+        "description": "The kid tries again; it costs credits, and starts a new version building."
+      },
+      {
+        "from": "failed",
+        "event": "DELETE",
+        "to": "deleted",
+        "guards": [],
+        "effect": "markDeleted",
+        "sends": [],
+        "creates": [],
+        "description": "The kid gives up on the project and deletes it."
+      },
+      {
+        "from": "ready",
+        "event": "EDIT",
+        "to": "editing",
+        "guards": [
+          "canAffordEdit"
+        ],
+        "effect": "startEdit",
+        "sends": [],
+        "creates": [
+          {
+            "machine": "version",
+            "event": "BUILD"
+          }
+        ],
+        "description": "The kid asks for a change to their game; it costs credits, and builds a new version while the current one keeps working."
+      },
+      {
+        "from": "ready",
+        "event": "PROMOTE",
+        "to": null,
+        "guards": [
+          "hasEarlierVersion"
+        ],
+        "effect": "useEarlierVersion",
+        "sends": [],
+        "creates": [],
+        "description": "The kid goes back to the working version before the current one."
+      },
+      {
+        "from": "ready",
+        "event": "DELETE",
+        "to": "deleted",
+        "guards": [],
+        "effect": "markDeleted",
+        "sends": [],
+        "creates": [],
+        "description": "The kid deletes their game."
+      },
+      {
+        "from": "editing",
+        "event": "BUILD_SUCCEEDED",
+        "to": "ready",
+        "guards": [
+          "isItsBuild"
+        ],
+        "effect": "useBuild",
+        "sends": [],
+        "creates": [],
+        "description": "The edit's version finished; the game switches to it."
+      },
+      {
+        "from": "editing",
+        "event": "BUILD_FAILED",
+        "to": "ready",
+        "guards": [
+          "isItsBuild"
+        ],
+        "effect": "keepCurrent",
+        "sends": [],
+        "creates": [],
+        "description": "The edit's version failed or timed out; the game stays on the version that worked, and the credits have come back."
+      },
+      {
+        "from": "editing",
+        "event": "DELETE",
+        "to": "deleted",
+        "guards": [],
+        "effect": "markDeleted",
+        "sends": [
+          {
+            "machine": "version",
+            "event": "CANCEL",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": [],
+        "description": "The kid deletes the project mid-edit; the edit is cancelled, and its credits come back."
+      }
+    ]
+  },
+  {
+    "name": "version",
+    "description": "One attempt to build a kid's game from their prompt: it tries the models in turn, and ends once, giving the credits back if no game came of it.",
+    "table": "versions",
+    "field": "state",
+    "history": true,
+    "states": [
+      {
+        "kind": "building",
+        "description": "A model is generating this version; it has 20 seconds before the watchdog gives up.",
+        "data": [
+          "model",
+          "timeoutAt"
+        ],
+        "fields": [
+          {
+            "name": "model",
+            "type": "\"primary\" | \"fallback\" | \"last-resort\"",
+            "optional": false
+          },
+          {
+            "name": "timeoutAt",
+            "type": "number",
+            "optional": false
+          }
+        ],
+        "final": false,
+        "timers": [
+          {
+            "event": "TIMED_OUT",
+            "at": "timeoutAt",
+            "after": 20000,
+            "description": "The watchdog: 20 seconds have passed since the build began, with no finished game."
+          }
+        ]
+      },
+      {
+        "kind": "ready",
+        "description": "The build worked: this version is a playable game.",
+        "data": [
+          "model",
+          "builtAt"
+        ],
+        "fields": [
+          {
+            "name": "model",
+            "type": "\"primary\" | \"fallback\" | \"last-resort\"",
+            "optional": false
+          },
+          {
+            "name": "builtAt",
+            "type": "number",
+            "optional": false
+          }
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "failed",
+        "description": "The pipeline gave up with an error, and the credits came back. Nothing more happens.",
+        "data": [
+          "model",
+          "error",
+          "refunded"
+        ],
+        "fields": [
+          {
+            "name": "model",
+            "type": "\"primary\" | \"fallback\" | \"last-resort\"",
+            "optional": false
+          },
+          {
+            "name": "error",
+            "type": "string",
+            "optional": false
+          },
+          {
+            "name": "refunded",
+            "type": "number",
+            "optional": false
+          }
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "timedOut",
+        "description": "No game arrived within 20 seconds, and the credits came back. Nothing more happens.",
+        "data": [
+          "model",
+          "refunded"
+        ],
+        "fields": [
+          {
+            "name": "model",
+            "type": "\"primary\" | \"fallback\" | \"last-resort\"",
+            "optional": false
+          },
+          {
+            "name": "refunded",
+            "type": "number",
+            "optional": false
+          }
+        ],
+        "final": true,
+        "timers": []
+      },
+      {
+        "kind": "cancelled",
+        "description": "Its project was deleted while it was building, and the credits came back.",
+        "data": [
+          "refunded"
+        ],
+        "fields": [
+          {
+            "name": "refunded",
+            "type": "number",
+            "optional": false
+          }
+        ],
+        "final": true,
+        "timers": []
+      }
+    ],
+    "events": [
+      {
+        "type": "SUCCEEDED",
+        "from": "server",
+        "fields": [],
+        "payload": []
+      },
+      {
+        "type": "FAILED",
+        "from": "server",
+        "fields": [
+          "error"
+        ],
+        "payload": [
+          {
+            "name": "error",
+            "type": "string",
+            "optional": false
+          }
+        ]
+      },
+      {
+        "type": "TRY_FALLBACK",
+        "from": "server",
+        "fields": [],
+        "payload": []
+      },
+      {
+        "type": "BUILD",
+        "from": "project",
+        "fields": [],
+        "payload": []
+      },
+      {
+        "type": "CANCEL",
+        "from": "project",
+        "fields": [],
+        "payload": []
+      }
+    ],
+    "callers": {},
+    "guards": {
+      "hasFallbackModel": "There's no other model left to try."
+    },
+    "transitions": [
+      {
+        "from": "start",
+        "event": "BUILD",
+        "to": "building",
+        "guards": [],
+        "effect": "firstModel",
+        "sends": [],
+        "creates": [],
+        "description": "Its project starts a build, for a new game, a retry or an edit; it begins with the first model."
+      },
+      {
+        "from": "building",
+        "event": "SUCCEEDED",
+        "to": "ready",
+        "guards": [],
+        "effect": "finish",
+        "sends": [
+          {
+            "machine": "project",
+            "event": "BUILD_SUCCEEDED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": [],
+        "description": "The generation pipeline reports a finished game; the project switches to it."
+      },
+      {
+        "from": "building",
+        "event": "FAILED",
+        "to": "failed",
+        "guards": [],
+        "effect": "refundFailure",
+        "sends": [
+          {
+            "machine": "project",
+            "event": "BUILD_FAILED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": [],
+        "description": "The pipeline reports an error it can't recover from; the credits go back, and the project hears the build failed."
+      },
+      {
+        "from": "building",
+        "event": "TIMED_OUT",
+        "to": "timedOut",
+        "guards": [],
+        "effect": "refundTimeout",
+        "sends": [
+          {
+            "machine": "project",
+            "event": "BUILD_FAILED",
+            "onRefused": "ignore"
+          }
+        ],
+        "creates": [],
+        "description": "The watchdog gives up on the build; the credits go back, and the project hears it failed."
+      },
+      {
+        "from": "building",
+        "event": "TRY_FALLBACK",
+        "to": null,
+        "guards": [
+          "hasFallbackModel"
+        ],
+        "effect": "tryNextModel",
+        "sends": [],
+        "creates": [],
+        "description": "The current model couldn't make the game, so the pipeline moves on to the next one; the build carries on within the same 20 seconds."
+      },
+      {
+        "from": "building",
+        "event": "CANCEL",
+        "to": "cancelled",
+        "guards": [],
+        "effect": "refundCancel",
+        "sends": [],
+        "creates": [],
+        "description": "Its project was deleted mid-build; the build stops and the credits go back."
+      }
+    ]
+  }
+]

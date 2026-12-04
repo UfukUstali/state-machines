@@ -21,7 +21,6 @@ function useInView<T extends Element>() {
     const io = new IntersectionObserver(([entry]) => entry.isIntersecting && (setSeen(true), io.disconnect()), { rootMargin: "0px 0px -30% 0px" });
     io.observe(el);
     return () => io.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return [ref, seen] as const;
 }
@@ -111,7 +110,6 @@ export function ChalkNotes({ notes, children }: { notes: ChalkNoteSpec[]; childr
       ro.disconnect();
       pre?.removeEventListener("scroll", measure);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(notes)]);
 
   return (

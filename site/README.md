@@ -11,13 +11,11 @@ https://convex-state-machines-docs.mikeysee.workers.dev
   `LiveOrders.tsx`, its made-up crowd `orderCrowd.ts`), the `viewer` figure on page 6.
   Page 2 has `OrderStory.tsx` and the migrations `Video.tsx` (its poster is
   `migrations-poster.jpg`; nothing loads from YouTube until it's played), page 3
-  `ChalkNotes.tsx`. The `states`, `rules`, `descriptions` and `calling` figure kinds
-  and `PlayBoard.tsx` are on no page.
+  `ChalkNotes.tsx`. The Examples pages use the `machine` figure.
 - `src/reference/*.mdx`: written from the root README by `node site/scripts/reference.mjs`.
   Edit the README, then run it. A link to the tea example's README goes to its Examples page; any other link into
   `examples/` goes to the file or folder on GitHub.
-- `src/data/tea.json`, `src/data/tea-limits.json`: the tea example's order
-  machine and its sugar limit, from `npx tsx site/scripts/manifests.ts`, which also writes `src/data/examples.json`. Rerun when the
+- `src/data/tea.json`: the tea example's order machine, from `npx tsx site/scripts/manifests.ts`, which also writes `src/data/examples.json`. Rerun when the
   machine changes. Every figure, and the made-up orders' moves, draw from these.
 - `src/examples/`: the Examples pages (4 Dec 2026). `scenarios.ts` is the list of examples shown, with each card's
   line and tags, and the GitHub base every link uses. `Gallery.tsx` is `/examples` (`CardPicture.tsx` draws a card's

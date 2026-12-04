@@ -411,7 +411,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
   // closed drawing a remembered scale was for.
   const lay = sized(k);
   const shut = laidList.length ? sized(k, true) : lay;
-  const said = useMemo(() => detailsAt(k), [manifest, token, laidKey, detailed, k]); // eslint-disable-line react-hooks/exhaustive-deps
+  const said = useMemo(() => detailsAt(k), [manifest, token, laidKey, detailed, k]);
   const ownAbout = tokenAbout(k, dataWOf(k));
   // Where the token's data starts: under its description, if that's shown.
   const dataTop = ownAbout.lines.length * DETAIL_LINE * k;
@@ -655,7 +655,7 @@ export function Diagram({ manifest, all, details, path, counts, pinned, onPin, r
       out.push({ key: `rest:${edge.id}`, edges: group.edges, lines: group.lines, at: clear, rect: around(clear, w, h) });
     }
     return out;
-  }, [detailed, lay, doors, k, token]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [detailed, lay, doors, k, token]);
   const hoverNamed = new Set(labels.flatMap((label) => (label.key.startsWith("hub:") ? [] : [label.key.slice(label.key.indexOf(":") + 1)])));
   const restShown = resting.filter((label) => !label.edges.some((edge) => hoverNamed.has(edge.id) || named.some((item) => item.edge === edge)) && !labels.some((other) => overlap(label.rect, other.rect) > 0));
   // A name's element is known by its arrow, not its role: hovering a pill makes its arrow "lit", and a key
