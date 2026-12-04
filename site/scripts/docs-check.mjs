@@ -430,6 +430,7 @@ const fresh = {
 
 // The Examples pages: the gallery's cards, and each example's page. As src/examples/scenarios.ts lists them.
 const GITHUB = "https://github.com/convex/state-machines";
+const BRANCH = "deadline-timers";
 const EXAMPLES = [
   { id: "tea", name: "Tea order", folder: "examples/tea", machines: ["order"] },
   { id: "subscription", name: "SaaS subscription", folder: "examples/business/convex/subscription", machines: ["subscription"] },
@@ -502,7 +503,7 @@ fresh["examples: the Reference's nav has Examples after Patterns, and its galler
   // Tea spans the grid with its picture beside its words; the others sit two by two.
   const tops = await p.locator(".example-card").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
   assert.ok(tops[1] > tops[0] && tops[1] === tops[2] && tops[3] === tops[4] && tops[3] > tops[1], `the cards' rows: ${tops}`);
-  assert.equal(await p.locator(".example-more a").getAttribute("href"), `${GITHUB}/tree/main/examples`);
+  assert.equal(await p.locator(".example-more a").getAttribute("href"), `${GITHUB}/tree/${BRANCH}/examples`);
   // Over the picture, nothing of the diagram answers: no hover card, and a click opens the example.
   const pic = p.locator(".example-card").nth(1).locator(".example-pic");
   const box = await pic.boundingBox();
@@ -545,8 +546,8 @@ fresh["examples: each example's page draws its machines, its rules and its links
     assert.deepEqual(page.named, example.machines.length > 1 ? example.machines : [], `${example.id}'s machines' headings`);
     assert.equal(page.rules.length, example.machines.length, `${example.id}'s rules blocks`);
     for (const [index, name] of example.machines.entries()) assert.match(page.rules[index], new RegExp(`export const \\w+ = defineMachine\\(schema, \\{\\s*name: "${name}"`), `${example.id}'s rules for ${name}`);
-    assert.equal(page.code, `${GITHUB}/tree/main/${example.folder}`);
-    assert.ok(page.files.length >= 4 && page.files.every((href) => href.startsWith(`${GITHUB}/blob/main/${example.folder}/`)), `${example.id}'s files: ${page.files.join(" ")}`);
+    assert.equal(page.code, `${GITHUB}/tree/${BRANCH}/${example.folder}`);
+    assert.ok(page.files.length >= 4 && page.files.every((href) => href.startsWith(`${GITHUB}/blob/${BRANCH}/${example.folder}/`)), `${example.id}'s files: ${page.files.join(" ")}`);
     if (["subscription", "lobby", "tea"].includes(example.id)) await wholePage(p, `examples-${example.id}-1440`, 1440);
     // Its diagram opens a state as the guide's do.
     await p.locator(".example-page .doc-figure").first().scrollIntoViewIfNeeded();
