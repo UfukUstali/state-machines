@@ -50,6 +50,56 @@ const executablePath = existsSync(chromium.executablePath()) ? undefined : findC
 const browser = await chromium.launch(executablePath ? { executablePath } : {});
 const errors = [];
 
+// The loading intro plays once a browser session. Every page the checks open has had its session's intro
+// already, so they meet the page at once; the intro's own checks open theirs with `introPage`, which lets it play.
+const INTRO_SEEN = "state-machines:intro-seen";
+const playsIntro = new WeakMap();
+const skipIntro = (engine) => {
+  const newPage = engine.newPage.bind(engine);
+  playsIntro.set(engine, newPage);
+  engine.newPage = async (options) => {
+    const p = await newPage(options);
+    await p.addInitScript((key) => {
+      try {
+        sessionStorage.setItem(key, "1");
+      } catch {}
+    }, INTRO_SEEN);
+    return p;
+  };
+  return engine;
+};
+skipIntro(browser);
+const launchWebkit = webkit.launch.bind(webkit);
+webkit.launch = async (options) => skipIntro(await launchWebkit(options));
+/** A page whose first visit plays the intro, watched from before the page's first script. */
+const introPage = async (options = {}, engine = browser) => {
+  const p = await playsIntro.get(engine)({ viewport: { width: 1440, height: 900 }, reducedMotion: "no-preference", ...options });
+  p.on("pageerror", (error) => errors.push(error.message));
+  await p.addInitScript(() => {
+    const seen = (window.__intro = { at: null, gone: null, again: false, pageFirst: false, first: null });
+    new MutationObserver(() => {
+      const intro = document.querySelector(".intro");
+      if (!intro && !seen.at && document.querySelector(".site h1")) seen.pageFirst = true;
+      if (intro && seen.gone !== null) seen.again = true;
+      if (intro && !seen.at) {
+        seen.at = performance.now();
+        const style = getComputedStyle(intro);
+        seen.first = {
+          heading: document.querySelector(".site h1")?.textContent ?? null,
+          cover: getComputedStyle(intro.querySelector(".intro-cover")).opacity,
+          hidden: intro.getAttribute("aria-hidden"),
+          position: style.position,
+          pointer: style.pointerEvents,
+          focusable: intro.querySelectorAll("a, button, input, [tabindex]").length,
+        };
+      }
+      if (!intro && seen.at && seen.gone === null) seen.gone = performance.now();
+    }).observe(document, { childList: true, subtree: true });
+  });
+  return p;
+};
+const introNow = (p) => p.evaluate(() => ({ ...window.__intro, there: !!document.querySelector(".intro") }));
+
 // Zooming a diagram, and page 1's figure starting bigger. Each check opens its own pages. DOCS_ONLY=zoom,page-1
 // runs just the checks whose names start with those, each said to pass or fail (to see them fail on an older
 // deploy), and nothing else.
@@ -526,6 +576,155 @@ fresh["examples: WebKit draws the gallery's pictures and an example's diagrams"]
   } finally {
     await engine.close();
   }
+};
+
+// The loading intro: there over the page on a first visit's first frame, gone by 2.5 seconds, out of the way of
+// any press, once a session, never with reduced motion, and again with ?intro=1.
+const playedThrough = async (p, what) => {
+  await p.waitForFunction(() => window.__intro.gone !== null, null, { timeout: 4000 });
+  const seen = await introNow(p);
+  assert.ok(seen.at && !seen.pageFirst, `${what}: the page showed before the intro's cover (${JSON.stringify(seen)})`);
+  assert.deepEqual(
+    { ...seen.first, heading: !!seen.first.heading },
+    { heading: true, cover: "1", hidden: "true", position: "fixed", pointer: "none", focusable: 0 },
+    `${what}: the intro's first frame`,
+  );
+  assert.ok(seen.gone - seen.at < 2500, `${what}: the intro took ${Math.round(seen.gone - seen.at)}ms to go`);
+  return seen;
+};
+fresh["intro: plays over the first page of a visit, goes, and doesn't play again that session"] = async () => {
+  const p = await introPage();
+  await p.goto(base);
+  const seen = await playedThrough(p, "first visit");
+  assert.ok(seen.gone - seen.at > 1500, `the intro ended early, at ${Math.round(seen.gone - seen.at)}ms`);
+  assert.equal(await p.locator("canvas").count(), 0, "the intro's canvas stayed");
+  await p.locator(".docs-side a", { hasText: "The states" }).click();
+  await p.getByRole("heading", { level: 1, name: /The states/ }).waitFor();
+  await p.waitForTimeout(600);
+  assert.equal((await introNow(p)).again, false, "the intro played again on moving to page 2");
+  for (const how of ["reload", "another page"]) {
+    if (how === "reload") await p.reload();
+    else await p.goto(`${base}/guide/rules`);
+    await p.waitForTimeout(700);
+    const again = await introNow(p);
+    assert.ok(!again.at && !again.there, `the intro played again on ${how} in the same session`);
+  }
+  await p.goto(`${base}/guide/rules?intro=1`);
+  await playedThrough(p, "?intro=1");
+  await p.close();
+};
+fresh["intro: a click, a key or the wheel during it ends it at once and still does what it does"] = async () => {
+  const p = await introPage();
+  await p.goto(base, { waitUntil: "commit" });
+  await p.locator(".intro").waitFor({ state: "attached" });
+  await p.waitForTimeout(250);
+  await p.locator(".docs-side a", { hasText: "The rules" }).click();
+  assert.equal(await p.locator(".intro").count(), 0, "a click didn't end the intro");
+  await p.getByRole("heading", { level: 1, name: /The rules/ }).waitFor();
+  assert.equal(new URL(p.url()).pathname, "/guide/rules", "the click during the intro didn't follow its link");
+  const clicked = await introNow(p);
+  assert.ok(clicked.gone - clicked.at < 1200, "the click ended the intro late");
+  await p.close();
+  const keyed = await introPage();
+  await keyed.goto(base, { waitUntil: "commit" });
+  await keyed.locator(".intro").waitFor({ state: "attached" });
+  await keyed.waitForTimeout(250);
+  await keyed.keyboard.press("Tab");
+  assert.equal(await keyed.locator(".intro").count(), 0, "a key didn't end the intro");
+  assert.ok(await keyed.evaluate(() => !!document.activeElement?.closest(".site")), "Tab during the intro didn't move focus into the page");
+  await keyed.close();
+  const rolled = await introPage();
+  await rolled.goto(base, { waitUntil: "commit" });
+  await rolled.locator(".intro").waitFor({ state: "attached" });
+  await rolled.getByRole("heading", { level: 1 }).waitFor();
+  await rolled.mouse.move(700, 500);
+  await rolled.mouse.wheel(0, 400);
+  await rolled.waitForTimeout(300);
+  assert.equal(await rolled.locator(".intro").count(), 0, "the wheel didn't end the intro");
+  assert.ok((await rolled.evaluate(() => scrollY)) > 100, "the wheel during the intro didn't scroll the page");
+  await rolled.close();
+};
+fresh["intro: none with reduced motion, even with ?intro=1, and it goes if the canvas can't draw"] = async () => {
+  const p = await introPage({ reducedMotion: "reduce" });
+  for (const target of ["/", "/?intro=1"]) {
+    await p.goto(`${base}${target}`);
+    await p.getByRole("heading", { level: 1 }).waitFor();
+    await p.waitForTimeout(400);
+    const seen = await introNow(p);
+    assert.ok(!seen.at && !seen.there, `the intro played with reduced motion on ${target}`);
+  }
+  await p.close();
+  const blind = await introPage();
+  await blind.addInitScript(() => (HTMLCanvasElement.prototype.getContext = () => null));
+  await blind.goto(base);
+  await blind.getByRole("heading", { level: 1 }).waitFor();
+  await blind.waitForTimeout(300);
+  // It may go before it's ever seen.
+  const seen = await introNow(blind);
+  assert.ok(!seen.there && (!seen.at || seen.gone - seen.at < 300), `without a canvas the intro stayed (${JSON.stringify(seen)})`);
+  await blind.close();
+};
+fresh["intro: nothing off the side at 390px while it plays"] = async () => {
+  const p = await introPage({ viewport: { width: 390, height: 844 } });
+  await p.goto(base, { waitUntil: "commit" });
+  await p.locator(".intro").waitFor({ state: "attached" });
+  for (let i = 0; i < 12; i++) {
+    const over = await p.evaluate(() => ({ page: document.documentElement.scrollWidth - innerWidth, scrollX }));
+    assert.ok(over.page <= 0 && over.scrollX === 0, `the page runs off the side during the intro at 390px: ${JSON.stringify(over)}`);
+    await p.waitForTimeout(120);
+  }
+  await playedThrough(p, "390px");
+  await p.close();
+};
+fresh["intro: WebKit plays it over the page and it goes"] = async () => {
+  const engine = await webkit.launch();
+  try {
+    const p = await introPage({}, engine);
+    await p.goto(base);
+    await playedThrough(p, "WebKit");
+    await p.close();
+  } finally {
+    await engine.close();
+  }
+};
+fresh["intro: its moments, held still, and how smoothly it runs at 1440 by 900"] = async () => {
+  const moments = { "1440": [["1-tap", 250], ["2-bounce", 360], ["3-clap", 490], ["4-cloud", 610], ["5-page", 860]], "390": [["3-clap", 490], ["4-cloud", 610]] };
+  for (const [width, shots] of Object.entries(moments)) {
+    for (const [name, t] of shots) {
+      const p = await introPage({ viewport: width === "390" ? { width: 390, height: 844 } : { width: 1440, height: 900 } });
+      await p.clock.install({ time: 0 });
+      await p.clock.pauseAt(1000);
+      await p.goto(`${base}/?intro=1`);
+      await p.getByRole("heading", { level: 1 }).waitFor();
+      await p.evaluate(() => document.fonts.ready);
+      // The intro's clock starts on its first frame, one frame in.
+      await p.clock.runFor(t + 16);
+      await p.screenshot({ path: `${output}/intro-${width}-${name}.png` });
+      await p.close();
+    }
+  }
+  // How smoothly the page's first 2.2 seconds run with the intro and without it (the page alone is busy as it
+  // loads): the gaps between frames, and the main thread's busy time, from Chrome's own counters.
+  const measure = async (p) => {
+    await p.addInitScript(() => {
+      const at = (window.__frameAt = []);
+      const tick = (now) => (at.push(now), now < 2200 && requestAnimationFrame(tick));
+      requestAnimationFrame(tick);
+    });
+    const cdp = await p.context().newCDPSession(p);
+    await cdp.send("Performance.enable");
+    await p.goto(base);
+    await p.waitForTimeout(2400);
+    const busy = (await cdp.send("Performance.getMetrics")).metrics.find((metric) => metric.name === "TaskDuration").value * 1000;
+    const at = await p.evaluate(() => window.__frameAt);
+    await p.close();
+    const gaps = at.slice(1).map((t, i) => t - at[i]).sort((a, b) => a - b);
+    const pick = (share) => gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * share))].toFixed(1);
+    return `${at.length} frames, gaps median ${pick(0.5)}ms, 95th ${pick(0.95)}ms, main thread busy ${Math.round(busy)}ms`;
+  };
+  const playing = await measure(await introPage());
+  const still = await measure(await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "no-preference" }));
+  console.log(`      first 2.2s at 1440x900 with the intro: ${playing}\n      and without it: ${still}`);
 };
 
 const only = process.env.DOCS_ONLY?.split(",").filter(Boolean);
@@ -1336,7 +1535,7 @@ for (const width of [390, 1440]) {
   await moving.close();
 }
 
-console.log("PASS: 6 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects (the diagrams page to the viewer's), unified Reference layout, page 1's made-up orders (moves every 1 to 2s on the drawing and in the list, lit arrow and row flash, pause and play, waits off screen and in a hidden tab, no layout shift, steps one move a click under reduced motion, fits 320/390px, static label, no live region), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), page 2's video (nothing from YouTube before the click, local poster, title link, the nocookie player at once after it), page 3's chalk notes with the descriptions note, diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), opening a state widens a figure into the margin, the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), page 1's figure starting wider at 1440px with its hint showing (column width at 390px), diagram zoom (wheel when armed, page scroll when not, ctrl+wheel and two-finger touch pinch, one finger scrolls, 0.5x to 3x limits, drag distance when zoomed, Back to the middle, no reflow, WebKit wheel and synthetic Safari gestures), copy that says when it failed, the Examples (in the Reference's nav after Patterns; five cards, each drawn from its machine, hidden from screen readers, inert, one link and one Tab stop; tea across the top and two by two under it; the examples folder link; each page's sections in order, a live diagram per machine that opens a state, its rules from defineMachine, its files and folder on GitHub; one column, vertical diagrams, rules scrolling inside their block and nothing off the side at 390/320px; WebKit), Playground, the playground's buttons (all there at 1440/390px, 44px tall, no sideways overflow; New order adds one and says so, its order offers Remove this order and Skip its wait, and removing it takes the count back; Keep it moving shows it's on, stops on a click and in a hidden tab; working at once; a failed call and an out-of-date backend each said, with every button usable), and chalkboard-theme isolation.");
+console.log("PASS: 6 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects (the diagrams page to the viewer's), unified Reference layout, page 1's made-up orders (moves every 1 to 2s on the drawing and in the list, lit arrow and row flash, pause and play, waits off screen and in a hidden tab, no layout shift, steps one move a click under reduced motion, fits 320/390px, static label, no live region), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), page 2's video (nothing from YouTube before the click, local poster, title link, the nocookie player at once after it), page 3's chalk notes with the descriptions note, diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), opening a state widens a figure into the margin, the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), page 1's figure starting wider at 1440px with its hint showing (column width at 390px), diagram zoom (wheel when armed, page scroll when not, ctrl+wheel and two-finger touch pinch, one finger scrolls, 0.5x to 3x limits, drag distance when zoomed, Back to the middle, no reflow, WebKit wheel and synthetic Safari gestures), copy that says when it failed, the Examples (in the Reference's nav after Patterns; five cards, each drawn from its machine, hidden from screen readers, inert, one link and one Tab stop; tea across the top and two by two under it; the examples folder link; each page's sections in order, a live diagram per machine that opens a state, its rules from defineMachine, its files and folder on GitHub; one column, vertical diagrams, rules scrolling inside their block and nothing off the side at 390/320px; WebKit), the loading intro (over the page from its first frame, gone within 2.5s, ended at once by a click, a key or the wheel that still does its job, once a session, none with reduced motion, again with ?intro=1, gone without a canvas, nothing off the side at 390px, WebKit), Playground, the playground's buttons (all there at 1440/390px, 44px tall, no sideways overflow; New order adds one and says so, its order offers Remove this order and Skip its wait, and removing it takes the count back; Keep it moving shows it's on, stops on a click and in a hidden tab; working at once; a failed call and an out-of-date backend each said, with every button usable), and chalkboard-theme isolation.");
 } finally {
   await browser.close();
 }

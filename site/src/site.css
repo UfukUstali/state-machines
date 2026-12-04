@@ -927,3 +927,35 @@ html:has(.doc-figure.resizing) { overflow-anchor: none; }
 @media (prefers-reduced-motion: reduce) {
   .site .example-card { transition: none; }
 }
+
+/* The loading intro (src/intro/): the bare board over the page, a chalk haze, two erasers and two canvases of dust.
+   It never takes a press or a Tab stop, and never makes the page wider. */
+.intro { position: fixed; inset: 0; z-index: 1000; overflow: hidden; pointer-events: none; contain: strict; --s: 1; }
+.intro > * { position: absolute; }
+.intro-cover {
+  inset: 0;
+  background-color: var(--c-board);
+  background-image: radial-gradient(120% 80% at 50% 35%, rgba(11, 29, 21, 0.45), rgba(0, 0, 0, 0.3)), url("./chalk/green-board.jpg");
+  background-size: 100% 100%, 1024px 1024px;
+  will-change: opacity;
+}
+/* An eraser stood on end, its felt facing right: an oak back, dark felt, and a face white with chalk. */
+.intro-eraser {
+  left: 0;
+  top: 0;
+  width: calc(58px * var(--s));
+  height: calc(156px * var(--s));
+  opacity: 0;
+  border-radius: calc(9px * var(--s)) calc(3px * var(--s)) calc(3px * var(--s)) calc(9px * var(--s));
+  background:
+    linear-gradient(90deg, rgba(255, 236, 205, 0.5), rgba(255, 236, 205, 0) 10%, rgba(0, 0, 0, 0) 38%, rgba(40, 22, 8, 0.5) 52%, transparent 52%),
+    linear-gradient(transparent 2%, rgba(0, 0, 0, 0) 90%, rgba(40, 22, 8, 0.35)),
+    linear-gradient(90deg, transparent 52%, #2a2d31 52%, #34383d 60%, #33373c 80%, #6f6e68 85%, #cdc9bd 89%, #e9e5d9),
+    linear-gradient(90deg, rgba(215, 169, 116, 0.55), rgba(173, 124, 72, 0.35)),
+    url("./chalk/oak-v.jpg") 0 0 / calc(36px * var(--s)) 512px,
+    #ad7c48;
+  box-shadow: 0 calc(10px * var(--s)) calc(22px * var(--s)) rgba(0, 0, 0, 0.45), 0 2px 4px rgba(0, 0, 0, 0.35);
+  will-change: transform, opacity;
+}
+.intro-haze { inset: 0; opacity: 0; background: radial-gradient(90% 80% at 50% 46%, #faf8f0, #e6e3d6); will-change: opacity; }
+.intro-dust { inset: 0; width: 100%; height: 100%; }

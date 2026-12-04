@@ -7,6 +7,7 @@ import { guideByPath } from "./guide/pages";
 import { Playground } from "./Playground";
 import { scenarios } from "./examples/scenarios";
 import { DocsLayout } from "./guide/DocsLayout";
+import { Intro } from "./intro/Intro";
 import { Reference, pages } from "./Reference";
 import { Link, applyLegacyRedirect, usePath } from "./router";
 import "./site.css";
@@ -119,5 +120,6 @@ function App() {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />
+    <Intro />
   </StrictMode>,
 );

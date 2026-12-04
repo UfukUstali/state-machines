@@ -130,6 +130,18 @@ day (over whiteboard, a light editorial notebook and blueprint).
   parser), and "Files" (the README's list, each linked to GitHub), then "See the code on GitHub". Which five is one
   list, `src/examples/scenarios.ts`; the pages are written by `scripts/examples.ts`, never by hand. GitHub links use
   the one base there (`convex/state-machines`, branch `main`), and a test checks each path exists in the repo.
+- A loading intro (`src/intro/`, 4 Dec 2026, from Mike's two-taps sketch): the bare chalkboard covers the page, two board
+  erasers (oak backs, dark felt, chalky faces, like the tray's) swing in and tap at 240ms with a small puff, bounce apart,
+  and clap at 480ms, letting out a cloud of chalk dust; a haze fills the screen, the erasers fly back out, and the page
+  comes up through the dust, fully there by 1110ms, the last of it gone by 1850ms. It only lies over the page (fixed,
+  `aria-hidden`, no pointer events, nothing to Tab to), so the page is in the DOM from the start. Once a browser session
+  (`sessionStorage`), on the first page opened, never on moving between pages; `?intro=1` on any address plays it again.
+  None at all with reduced motion. Any press, key, wheel or touch ends it at once and still does its job. A tab opened
+  in the background waits and plays when it's first seen; a missing canvas or an error ends it, and a hard stop at
+  2.5s ends it whatever happens. The timeline is a pure function of time (`timeline.ts`, unit-tested); the cover and
+  haze are plain elements faded with opacity, the erasers moved with transforms, and the dust drawn on two canvases
+  (soft puffs at half resolution, fine specks sharp). The docs check marks every page it opens as having had the intro,
+  in one place, and opens the intro's own checks with `introPage`.
 - Step numbers (`1`..`6`) must stay visible beside guide titles at every viewport width
   (laptop, wide screen, and mobile menu).
 - Frame the library from a late-2026 agent-first developer's perspective:

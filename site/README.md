@@ -26,6 +26,10 @@ https://convex-state-machines-docs.mikeysee.workers.dev
   (its "It shows:" and "Files" lists) and its machines' files: edit those, then run it. `src/data/examples.json`
   holds the shown machines, from `scripts/manifests.ts`. `scripts/examples.test.ts` checks the machines, the files,
   that the pages are current, and that every GitHub link points at something in the repo.
+- `src/intro/`: the loading intro (4 Dec 2026), two erasers clapping chalk dust over the page once a browser
+  session. `timeline.ts` is where everything is when (unit-tested), `dust.ts` the dust, `Intro.tsx` the overlay,
+  mounted in `main.tsx`. Add `?intro=1` to any address to see it again, for example
+  https://convex-state-machines-docs.mikeysee.workers.dev/?intro=1. It never plays with reduced motion.
 - `src/Playground.tsx`: the viewer on the tea example (`examples/tea`), deployed to
   its own Convex project (`mikec:state-machines-playground`, dev deployment
   `disciplined-falcon-742`). It has `MACHINES_VIEWER`, `MACHINES_VIEWER_SEND`,
@@ -54,7 +58,7 @@ PLAYWRIGHT_FROM=/folder/with/playwright taskpolicy -c utility node site/scripts/
 
 The browser check verifies all six guide pages, visible step numbers at every
 width (320/390/1280/1440/2400px), Previous/Next navigation, legacy URL redirects,
-reference pages, page 1's made-up orders (they move, pause, wait off screen and in a
+reference pages, the loading intro (over the page from its first frame, gone within 2.5s, ended by any press that still does its job, once a session, none with reduced motion, `?intro=1`, 390px, WebKit, and screenshots of its moments named `intro-*`), page 1's made-up orders (they move, pause, wait off screen and in a
 hidden tab, step one move a click with reduced motion, and never shift the page), page
 2's tea-order sketch and video (nothing from YouTube before it's played), page 3's chalk
 notes, panning, zooming, opening states and the resize grip on diagram figures, the
