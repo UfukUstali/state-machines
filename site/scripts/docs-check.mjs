@@ -672,6 +672,48 @@ fresh["code: the header's copy button clears the code and the name, nothing runs
   await p.close();
 };
 
+// A chalk-marked phrase stays in its column: on one line it has the drawn underline, and one too long for a small
+// phone wraps under a plain underline.
+fresh["marks: an underlined phrase fits its column, wrapping on a small phone"] = async () => {
+  const p = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
+  p.on("pageerror", (error) => errors.push(error.message));
+  const wrapped = {};
+  for (const width of [1440, 390, 320]) {
+    await p.setViewportSize({ width, height: 900 });
+    for (const target of ["/", "/guide/states", "/guide/rules", "/guide/wiring", "/guide/calling", "/guide/viewer"]) {
+      await p.goto(`${base}${target}`);
+      await p.locator(".chalk-mark").first().waitFor();
+      await p.evaluate(() => document.fonts.ready);
+      await p.waitForTimeout(150);
+      const marks = await p.evaluate(() =>
+        [...document.querySelectorAll(".prose .chalk-mark")].map((el) => {
+          const { left, right } = el.getBoundingClientRect();
+          return {
+            text: el.textContent,
+            left: Math.round(left),
+            right: Math.round(right),
+            lines: new Set([...el.getClientRects()].map((rect) => Math.round(rect.top))).size,
+            drawn: !!el.querySelector("svg"),
+            underline: getComputedStyle(el).textDecorationLine,
+          };
+        }),
+      );
+      assert.ok(marks.length > 0, `${target} has no marked phrase`);
+      for (const mark of marks) {
+        const where = `"${mark.text}" on ${target} at ${width}px`;
+        assert.ok(mark.left >= 0 && mark.right <= width, `${where} runs off the side (${mark.left} to ${mark.right})`);
+        if (mark.lines === 1) assert.ok(mark.drawn && mark.underline === "none", `${where} is on one line without its drawn underline`);
+        else assert.ok(!mark.drawn && mark.underline === "underline", `${where} wraps without a plain underline`);
+      }
+      wrapped[`${target} ${width}`] = marks.filter((mark) => mark.lines > 1).length;
+    }
+  }
+  assert.equal(wrapped["/guide/wiring 320"], 1, "page 4's long phrase doesn't wrap at 320px");
+  assert.equal(wrapped["/guide/wiring 390"], 0, "page 4's long phrase wraps at 390px, where it fits on a line");
+  assert.equal(wrapped["/guide/wiring 1440"], 0, "page 4's long phrase wraps on a desktop");
+  await p.close();
+};
+
 // The loading intro: there over the page on a load's first frame, gone by 2.5 seconds, out of the way of any
 // press, on every load and never on moving between pages, never with reduced motion.
 const playedThrough = async (p, what) => {

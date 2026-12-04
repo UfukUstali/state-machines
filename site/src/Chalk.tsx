@@ -97,22 +97,40 @@ export function ChalkFrame() {
 /** A chalk underline under a short phrase. Keep the phrase to a few words: it doesn't wrap. */
 export function Mark({ children, color = "yellow" }: { children: ReactNode; color?: "yellow" | "pink" | "green" | "blue" }) {
   const [ref, drawn] = useDrawn<HTMLSpanElement>();
-  const [width, setWidth] = useState(0);
+  const [widthPx, setWidthPx] = useState(0);
+  // A phrase wider than its column (a long one on a small phone) wraps, under a plain underline: the drawn one is a single stroke.
+  const [isWrapped, setIsWrapped] = useState(false);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return;
-    const measure = () => setWidth(Math.round(el.getBoundingClientRect().width));
+    let column = el?.parentElement;
+    while (column && getComputedStyle(column).display.startsWith("inline")) column = column.parentElement;
+    if (!el || !column) return;
+    const block = column;
+    const measure = () => {
+      // The phrase's width on one line, however it's laid out at the moment: a copy that can't wrap, measured and thrown away.
+      const copy = el.cloneNode(true) as HTMLElement;
+      copy.querySelector("svg")?.remove();
+      copy.style.cssText = "position:absolute;visibility:hidden;white-space:nowrap";
+      copy.setAttribute("aria-hidden", "true");
+      block.append(copy);
+      const oneLinePx = Math.round(copy.getBoundingClientRect().width);
+      copy.remove();
+      const style = getComputedStyle(block);
+      const roomPx = block.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      setWidthPx(oneLinePx);
+      setIsWrapped(oneLinePx > roomPx);
+    };
     measure();
     const ro = new ResizeObserver(measure);
-    ro.observe(el);
+    ro.observe(block);
     return () => ro.disconnect();
   }, [ref]);
-  const w = width + 6;
-  const y = (n: number) => +(7 + Math.sin(width + n) * 1.2).toFixed(1);
+  const w = widthPx + 6;
+  const y = (n: number) => +(7 + Math.sin(widthPx + n) * 1.2).toFixed(1);
   return (
-    <span ref={ref} className={`chalk-mark ${color} ${drawn ? "in" : ""}`}>
+    <span ref={ref} className={`chalk-mark ${color} ${drawn ? "in" : ""} ${isWrapped ? "wrapped" : ""}`}>
       {children}
-      {width > 0 && (
+      {widthPx > 0 && !isWrapped && (
         <svg width={w} height={14} aria-hidden="true">
           <g filter="url(#chalk-line)">
             <path pathLength={1} strokeWidth={3.6} d={`M2 ${y(1)} C ${w * 0.3} ${y(2)}, ${w * 0.7} ${y(3) + 1.5}, ${w - 2} ${y(4)}`} />

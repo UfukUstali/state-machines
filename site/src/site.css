@@ -329,6 +329,8 @@ body {
 .site .chalk-mark path { fill: none; stroke: var(--mark, var(--c-yellow)); stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 0.8s cubic-bezier(0.6, 0.1, 0.3, 1); }
 .site .chalk-mark path.second { transition-delay: 0.35s; }
 .site .chalk-mark.in path { stroke-dashoffset: 0; }
+/* A phrase too long for its column wraps, under a plain underline in its chalk colour */
+.site .chalk-mark.wrapped { white-space: normal; text-decoration: underline 3px var(--mark, var(--c-yellow)); text-underline-offset: 6px; }
 .site .chalk-mark.pink { --mark: var(--c-pink); }
 .site .chalk-mark.green { --mark: var(--c-green); }
 .site .chalk-mark.blue { --mark: var(--c-blue); }
