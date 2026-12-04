@@ -1,12 +1,12 @@
 // The loading intro: two board erasers tap together twice, the second lets out a cloud of chalk dust, and the
-// page comes up through it. Once a browser session, on the first page opened (any page with `?intro=1`
-// plays it again), never with reduced motion. It only lies over the page, which is there underneath from the
-// start; any press ends it at once and still reaches the page. `timeline.ts` says where everything is when.
+// page comes up through it. It plays each time the site loads (a first visit, a refresh, an address opened
+// directly) and never on moving between its pages, which don't reload. Never with reduced motion. It only lies
+// over the page, which is there underneath from the start; any press ends it at once and still reaches the page.
+// `timeline.ts` says where everything is when.
 import { useEffect, useRef, useState } from "react";
 import { PUFF, SPECK, TAP_PUFF, TAP_SPECK, drawPuffs, drawSpecks, grains, puffSprite } from "./dust";
 import { ERASER, HARD_STOP, blank, moment, stage } from "./timeline";
 
-const SEEN = "state-machines:intro-seen";
 const PRESSES = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
 /** The canvases' pixel ratios: the soft puffs are drawn small and stretched, the fine specks sharp, within a budget. */
 const PUFF_RATIO = 0.5;
@@ -15,7 +15,8 @@ const SPECK_PIXELS = 3_500_000;
 function wanted() {
   try {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
-    return new URLSearchParams(location.search).get("intro") === "1" || sessionStorage.getItem(SEEN) === null;
+    // The site's own checks set this before the page's scripts, so every page they open is there at once.
+    return (window as { __skipIntro?: boolean }).__skipIntro !== true;
   } catch {
     return false;
   }
@@ -44,7 +45,6 @@ export function Intro() {
     document.addEventListener("visibilitychange", arm);
     for (const press of PRESSES) addEventListener(press, end, { capture: true, passive: true });
     try {
-      sessionStorage.setItem(SEEN, "1");
       const [cover, haze, left, right, puffCanvas, speckCanvas] = [...box.current!.children] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLCanvasElement, HTMLCanvasElement];
       const puffs = puffCanvas.getContext("2d");
       const specks = speckCanvas.getContext("2d");

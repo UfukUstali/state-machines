@@ -50,20 +50,15 @@ const executablePath = existsSync(chromium.executablePath()) ? undefined : findC
 const browser = await chromium.launch(executablePath ? { executablePath } : {});
 const errors = [];
 
-// The loading intro plays once a browser session. Every page the checks open has had its session's intro
-// already, so they meet the page at once; the intro's own checks open theirs with `introPage`, which lets it play.
-const INTRO_SEEN = "state-machines:intro-seen";
+// The loading intro plays on every load of the site. Every page the checks open asks for none, so they meet the
+// page at once; the intro's own checks open theirs with `introPage`, which lets it play.
 const playsIntro = new WeakMap();
 const skipIntro = (engine) => {
   const newPage = engine.newPage.bind(engine);
   playsIntro.set(engine, newPage);
   engine.newPage = async (options) => {
     const p = await newPage(options);
-    await p.addInitScript((key) => {
-      try {
-        sessionStorage.setItem(key, "1");
-      } catch {}
-    }, INTRO_SEEN);
+    await p.addInitScript(() => (window.__skipIntro = true));
     return p;
   };
   return engine;
@@ -71,7 +66,7 @@ const skipIntro = (engine) => {
 skipIntro(browser);
 const launchWebkit = webkit.launch.bind(webkit);
 webkit.launch = async (options) => skipIntro(await launchWebkit(options));
-/** A page whose first visit plays the intro, watched from before the page's first script. */
+/** A page whose loads play the intro, each watched from before the page's first script. */
 const introPage = async (options = {}, engine = browser) => {
   const p = await playsIntro.get(engine)({ viewport: { width: 1440, height: 900 }, reducedMotion: "no-preference", ...options });
   p.on("pageerror", (error) => errors.push(error.message));
@@ -578,8 +573,8 @@ fresh["examples: WebKit draws the gallery's pictures and an example's diagrams"]
   }
 };
 
-// The loading intro: there over the page on a first visit's first frame, gone by 2.5 seconds, out of the way of
-// any press, once a session, never with reduced motion, and again with ?intro=1.
+// The loading intro: there over the page on a load's first frame, gone by 2.5 seconds, out of the way of any
+// press, on every load and never on moving between pages, never with reduced motion.
 const playedThrough = async (p, what) => {
   await p.waitForFunction(() => window.__intro.gone !== null, null, { timeout: 4000 });
   const seen = await introNow(p);
@@ -592,10 +587,10 @@ const playedThrough = async (p, what) => {
   assert.ok(seen.gone - seen.at < 2500, `${what}: the intro took ${Math.round(seen.gone - seen.at)}ms to go`);
   return seen;
 };
-fresh["intro: plays over the first page of a visit, goes, and doesn't play again that session"] = async () => {
+fresh["intro: plays over the page on every load, goes, and doesn't play on moving between pages"] = async () => {
   const p = await introPage();
   await p.goto(base);
-  const seen = await playedThrough(p, "first visit");
+  const seen = await playedThrough(p, "first load");
   assert.ok(seen.gone - seen.at > 1500, `the intro ended early, at ${Math.round(seen.gone - seen.at)}ms`);
   assert.equal(await p.locator("canvas").count(), 0, "the intro's canvas stayed");
   await p.locator(".docs-side a", { hasText: "The states" }).click();
@@ -605,12 +600,8 @@ fresh["intro: plays over the first page of a visit, goes, and doesn't play again
   for (const how of ["reload", "another page"]) {
     if (how === "reload") await p.reload();
     else await p.goto(`${base}/guide/rules`);
-    await p.waitForTimeout(700);
-    const again = await introNow(p);
-    assert.ok(!again.at && !again.there, `the intro played again on ${how} in the same session`);
+    await playedThrough(p, how === "reload" ? "a reload" : "another page opened by its address");
   }
-  await p.goto(`${base}/guide/rules?intro=1`);
-  await playedThrough(p, "?intro=1");
   await p.close();
 };
 fresh["intro: a click, a key or the wheel during it ends it at once and still does what it does"] = async () => {
@@ -644,9 +635,9 @@ fresh["intro: a click, a key or the wheel during it ends it at once and still do
   assert.ok((await rolled.evaluate(() => scrollY)) > 100, "the wheel during the intro didn't scroll the page");
   await rolled.close();
 };
-fresh["intro: none with reduced motion, even with ?intro=1, and it goes if the canvas can't draw"] = async () => {
+fresh["intro: none with reduced motion, and it goes if the canvas can't draw"] = async () => {
   const p = await introPage({ reducedMotion: "reduce" });
-  for (const target of ["/", "/?intro=1"]) {
+  for (const target of ["/", "/guide/rules"]) {
     await p.goto(`${base}${target}`);
     await p.getByRole("heading", { level: 1 }).waitFor();
     await p.waitForTimeout(400);
@@ -694,7 +685,7 @@ fresh["intro: its moments, held still, and how smoothly it runs at 1440 by 900"]
       const p = await introPage({ viewport: width === "390" ? { width: 390, height: 844 } : { width: 1440, height: 900 } });
       await p.clock.install({ time: 0 });
       await p.clock.pauseAt(1000);
-      await p.goto(`${base}/?intro=1`);
+      await p.goto(base);
       await p.getByRole("heading", { level: 1 }).waitFor();
       await p.evaluate(() => document.fonts.ready);
       // The intro's clock starts on its first frame, one frame in.
@@ -1535,7 +1526,7 @@ for (const width of [390, 1440]) {
   await moving.close();
 }
 
-console.log("PASS: 6 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects (the diagrams page to the viewer's), unified Reference layout, page 1's made-up orders (moves every 1 to 2s on the drawing and in the list, lit arrow and row flash, pause and play, waits off screen and in a hidden tab, no layout shift, steps one move a click under reduced motion, fits 320/390px, static label, no live region), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), page 2's video (nothing from YouTube before the click, local poster, title link, the nocookie player at once after it), page 3's chalk notes with the descriptions note, diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), opening a state widens a figure into the margin, the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), page 1's figure starting wider at 1440px with its hint showing (column width at 390px), diagram zoom (wheel when armed, page scroll when not, ctrl+wheel and two-finger touch pinch, one finger scrolls, 0.5x to 3x limits, drag distance when zoomed, Back to the middle, no reflow, WebKit wheel and synthetic Safari gestures), copy that says when it failed, the Examples (in the Reference's nav after Patterns; five cards, each drawn from its machine, hidden from screen readers, inert, one link and one Tab stop; tea across the top and two by two under it; the examples folder link; each page's sections in order, a live diagram per machine that opens a state, its rules from defineMachine, its files and folder on GitHub; one column, vertical diagrams, rules scrolling inside their block and nothing off the side at 390/320px; WebKit), the loading intro (over the page from its first frame, gone within 2.5s, ended at once by a click, a key or the wheel that still does its job, once a session, none with reduced motion, again with ?intro=1, gone without a canvas, nothing off the side at 390px, WebKit), Playground, the playground's buttons (all there at 1440/390px, 44px tall, no sideways overflow; New order adds one and says so, its order offers Remove this order and Skip its wait, and removing it takes the count back; Keep it moving shows it's on, stops on a click and in a hidden tab; working at once; a failed call and an out-of-date backend each said, with every button usable), and chalkboard-theme isolation.");
+console.log("PASS: 6 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects (the diagrams page to the viewer's), unified Reference layout, page 1's made-up orders (moves every 1 to 2s on the drawing and in the list, lit arrow and row flash, pause and play, waits off screen and in a hidden tab, no layout shift, steps one move a click under reduced motion, fits 320/390px, static label, no live region), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), page 2's video (nothing from YouTube before the click, local poster, title link, the nocookie player at once after it), page 3's chalk notes with the descriptions note, diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), opening a state widens a figure into the margin, the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), page 1's figure starting wider at 1440px with its hint showing (column width at 390px), diagram zoom (wheel when armed, page scroll when not, ctrl+wheel and two-finger touch pinch, one finger scrolls, 0.5x to 3x limits, drag distance when zoomed, Back to the middle, no reflow, WebKit wheel and synthetic Safari gestures), copy that says when it failed, the Examples (in the Reference's nav after Patterns; five cards, each drawn from its machine, hidden from screen readers, inert, one link and one Tab stop; tea across the top and two by two under it; the examples folder link; each page's sections in order, a live diagram per machine that opens a state, its rules from defineMachine, its files and folder on GitHub; one column, vertical diagrams, rules scrolling inside their block and nothing off the side at 390/320px; WebKit), the loading intro (over the page from its first frame, gone within 2.5s, ended at once by a click, a key or the wheel that still does its job, again on a reload and on an address opened directly, never on moving between pages, none with reduced motion, gone without a canvas, nothing off the side at 390px, WebKit), Playground, the playground's buttons (all there at 1440/390px, 44px tall, no sideways overflow; New order adds one and says so, its order offers Remove this order and Skip its wait, and removing it takes the count back; Keep it moving shows it's on, stops on a click and in a hidden tab; working at once; a failed call and an out-of-date backend each said, with every button usable), and chalkboard-theme isolation.");
 } finally {
   await browser.close();
 }
