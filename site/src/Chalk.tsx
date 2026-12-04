@@ -143,8 +143,17 @@ export function MarginPointer({ children, hidden, corner }: { children: ReactNod
   );
 }
 
-/** A code block on a slate tablet, with a copy button that says whether it worked. */
-export function Pre(props: ComponentProps<"pre">) {
+/** What `rehypeCodeFileName` leaves on a code block whose first line named its file. */
+type FileNameProps = { "data-file"?: string; "data-file-note"?: string };
+
+/** A file path that may break after any slash, so a long one wraps on a phone instead of running off the side. */
+const breakAfterSlashes = (path: string) => path.split("/").flatMap((part, i, all) => (i < all.length - 1 ? [part, "/", <wbr key={i} />] : [part]));
+
+/**
+ * A code block on a slate tablet, with a copy button that says whether it worked. A block that named its file gets a
+ * header row with the name and its note; the copy button sits in that row.
+ */
+export function Pre({ "data-file": file, "data-file-note": note, ...props }: ComponentProps<"pre"> & FileNameProps) {
   const ref = useRef<HTMLPreElement>(null);
   const [copy, setCopy] = useState<"idle" | "busy" | "ok" | "failed">("idle");
   useEffect(() => {
@@ -165,8 +174,14 @@ export function Pre(props: ComponentProps<"pre">) {
   };
   const label = { idle: "copy", busy: "copying…", ok: "copied ✓", failed: "couldn't copy" }[copy];
   return (
-    <div className="code-block chalk-boxed">
+    <div className={file ? "code-block chalk-boxed has-file" : "code-block chalk-boxed"}>
       <ChalkFrame />
+      {file && (
+        <div className="code-head">
+          <span className="code-file">{breakAfterSlashes(file)}</span>
+          {note && <span className="code-note">{note}</span>}
+        </div>
+      )}
       <pre ref={ref} {...props} />
       <button type="button" className={`code-copy ${copy}`} onClick={run} disabled={copy !== "idle"} aria-live="polite">
         {label}

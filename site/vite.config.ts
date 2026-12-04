@@ -5,12 +5,13 @@ import remarkGfm from "remark-gfm";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import chalk from "./chalk-theme.json";
+import { rehypeCodeFileName } from "./src/codeFileName";
 
 // The docs site. Its diagrams are the real viewer, imported from ../viewer's
 // source, so React and Convex are pinned to this folder's copies (one React).
 export default defineConfig({
   plugins: [
-    { enforce: "pre", ...mdx({ remarkPlugins: [remarkGfm], rehypePlugins: [[rehypeShiki, { theme: chalk as never }]] }) },
+    { enforce: "pre", ...mdx({ remarkPlugins: [remarkGfm], rehypePlugins: [[rehypeShiki, { theme: chalk as never }], rehypeCodeFileName] }) },
     react({ include: /\.(mdx|tsx?)$/ }),
   ],
   resolve: {

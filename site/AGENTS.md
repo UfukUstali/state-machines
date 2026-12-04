@@ -33,6 +33,13 @@ day (over whiteboard, a light editorial notebook and blueprint).
   lines light up and a chalk brace and short note draw in beside it as it scrolls into view. Mike
   picked this over build-up, highlight-as-you-scroll and a code-linked diagram (1 Dec 2026). Never
   restyle the code's own lines to do it (that double-spaced them).
+- A code box whose source opens with a file-name comment (`// convex/order.ts`, `// convex/functions.ts: a note`,
+  `// convex/schema.ts (a note)`) shows it as a header row inside the chalk frame: the name in the code font, the note
+  beside it in chalk hand, dimmer, without its colon or brackets, the copy button at the row's right, and a dashed chalk
+  line under it. The comment stays in the sources (GitHub draws the README, and it names the file there) and is lifted at
+  build time (`src/codeFileName.ts`, after Shiki); a path comment mid-block, or any other comment, stays in the code. On a
+  phone the row wraps, a long note under the name. A box without one is unchanged. `ChalkNotes` line numbers count the
+  source as written, the file-name comment as line 1.
 - Figures have no title header and no caption strip, and never scroll on their own (the diagram fits its
   width). A figure's hint is chalked in the right margin in yellow with an arrow whose stem
   starts at the words and points into the figure (`MarginPointer`); under 1340px it falls

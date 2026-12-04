@@ -3,7 +3,7 @@
 // On narrower screens the notes shrink to numbers, with a key under the code.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-/** One note: the code lines it's about (1-based, inclusive), and what it says. `inline` points at a single line from just after its text. */
+/** One note: the code lines it's about (1-based, inclusive, counted in the source, file-name comment included), and what it says. `inline` points at a single line from just after its text. */
 export type ChalkNoteSpec = { lines: [number, number]; label: string; inline?: boolean };
 
 type Placed = { note: ChalkNoteSpec; n: number; top: number; bottom: number; left: number; codeLeft: number; codeWidth: number };
@@ -74,14 +74,14 @@ export function ChalkNotes({ notes, children }: { notes: ChalkNoteSpec[]; childr
       const block = el.querySelector(".code-block")?.getBoundingClientRect();
       const lines = [...el.querySelectorAll<HTMLElement>("code .line")];
       if (!block || !lines.length) return;
+      // The file-name comment that opens the source is the block's header, not a line of its code.
+      const headerLines = Number(el.querySelector("pre")?.dataset.fileLines ?? 0);
       setPlaces(
         notes.flatMap((note, i) => {
-          const {
-            lines: [a, b],
-            inline,
-          } = note;
+          const { inline } = note;
+          const [a, b] = note.lines.map((n) => n - headerLines);
           if (a < 1 || b < a || b > lines.length) {
-            console.warn(`ChalkNotes: "${note.label}" points at lines ${a}-${b}, but the code has ${lines.length}`);
+            console.warn(`ChalkNotes: "${note.label}" points at lines ${note.lines.join("-")}, but the source has ${lines.length + headerLines} lines`);
             return [];
           }
           const first = lines[a - 1].getBoundingClientRect();

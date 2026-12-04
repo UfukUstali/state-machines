@@ -413,6 +413,20 @@ body {
 .site .code-copy.ok { color: var(--c-green); border-color: var(--c-green); opacity: 1; cursor: default; }
 .site .code-copy.busy { opacity: 1; cursor: progress; }
 .site .code-copy.failed { color: var(--c-pink); border-color: var(--c-pink); opacity: 1; cursor: default; }
+/* A block that names its file: the name, its note in chalk hand, and the copy button in one row over a dashed line */
+.site .code-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12px;
+  padding: 9px 96px 8px 18px;
+  border-bottom: 1.5px dashed rgba(245, 242, 231, 0.26);
+  font: 500 13px/1.6 var(--mono);
+  color: var(--c-chalk);
+}
+.site .code-note { min-width: 0; font: 600 18px/1.1 var(--c-hand); color: var(--c-muted); overflow-wrap: anywhere; }
+.site .code-block.has-file pre { padding-right: 18px; }
+.site .code-block.has-file .code-copy { top: 6px; }
 .site .prose table { border-collapse: collapse; margin: 0 0 20px; font-size: 14.5px; width: 100%; }
 .site .prose th, .site .prose td { border-bottom: 1px dashed var(--c-line); padding: 8px 10px; text-align: left; }
 .site .prose th { color: var(--c-chalk); font-weight: 650; }
@@ -683,6 +697,9 @@ html:has(.doc-figure.resizing) { overflow-anchor: none; }
   .site .prose h2 { font-size: 21px; }
     .site .doc-figure-cards { grid-template-columns: minmax(0, 1fr); }
   .site .code-block pre { padding-top: 38px; padding-right: 16px; }
+  /* The copy button is in the header row, so the code needs no room above it. */
+  .site .code-block.has-file pre { padding-top: 14px; }
+  .site .code-head { padding-right: 84px; }
   .site .page-pager { grid-template-columns: minmax(0, 1fr); }
   .site .pager-next { text-align: left; }
   .site .stick.pink { left: 8%; width: 24px; }

@@ -1,7 +1,7 @@
 // Browser check for the traditional multi-page docs site. Run with utility QoS:
 // PLAYWRIGHT_FROM=/path/with/playwright taskpolicy -c utility node site/scripts/docs-check.mjs
 import assert from "node:assert/strict";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -571,6 +571,105 @@ fresh["examples: WebKit draws the gallery's pictures and an example's diagrams"]
   } finally {
     await engine.close();
   }
+};
+
+// Code boxes whose source opens with a file-name comment show it as a header row: the name, its note in chalk hand,
+// and the copy button, over the code.
+/** Each code box on the page: its header's name and note, its code's first line, and where its parts sit. */
+const codeBoxes = (p) =>
+  p.evaluate(() =>
+    [...document.querySelectorAll(".prose .code-block")].map((box) => {
+      const rect = (el) => el && (({ top, right, bottom, left }) => ({ top, right, bottom, left }))(el.getBoundingClientRect());
+      const pre = box.querySelector("pre");
+      return {
+        head: box.querySelectorAll(".code-head").length,
+        name: box.querySelector(".code-file")?.textContent ?? null,
+        note: box.querySelector(".code-note")?.textContent ?? null,
+        first: box.querySelector("code .line")?.textContent ?? "",
+        code: pre.innerText,
+        whole: box.innerText,
+        headFirst: !!box.querySelector(".code-head + pre"),
+        padTop: parseFloat(getComputedStyle(pre).paddingTop),
+        box: rect(box),
+        headRect: rect(box.querySelector(".code-head")),
+        words: [...box.querySelectorAll(".code-file, .code-note")].map(rect),
+        copy: rect(box.querySelector(".code-copy")),
+        line: rect(box.querySelector("code .line")),
+      };
+    }),
+  );
+const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+fresh["code: a file-name comment is the box's header, with its note, and copy leaves it out"] = async () => {
+  const p = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
+  p.on("pageerror", (error) => errors.push(error.message));
+  await p.goto(`${base}/guide/wiring`);
+  await p.locator(".code-head").first().waitFor();
+  const [machines, functions] = await codeBoxes(p);
+  assert.deepEqual([machines.name, machines.note, functions.name, functions.note], ["convex/machines.ts", null, "convex/functions.ts", "import these instead of ./_generated/server"]);
+  for (const box of [machines, functions]) {
+    assert.ok(!box.code.includes(box.name) && /^export const/.test(box.first), `the file name is still in the code: ${JSON.stringify(box.first)}`);
+    // Read once, before the code: the header comes first and the name isn't in the code.
+    assert.ok(box.headFirst && box.whole.split(box.name).length === 2, `${box.name} should be read once, before its code`);
+  }
+  // Copy takes the code alone.
+  await p.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => void (window.__copied = text) } }));
+  await p.locator(".code-copy").first().click();
+  await p.locator(".code-copy.ok").first().waitFor();
+  const copied = await p.evaluate(() => window.__copied);
+  assert.ok(copied.startsWith("export const machines") && !copied.includes("convex/machines.ts"), `copy took the file name: ${JSON.stringify(copied.slice(0, 60))}`);
+  // A note in brackets shows without them; a box with no file name has no header and its code as written.
+  await p.goto(`${base}/`);
+  await p.locator(".code-head").first().waitFor();
+  const page1 = await codeBoxes(p);
+  assert.deepEqual([page1[0].name, page1[0].note], ["convex/schema.ts", "after a few edits with an agent"]);
+  const bash = page1.find((box) => box.first.startsWith("npm install"));
+  assert.ok(bash && bash.head === 0 && bash.name === null, "the install command's box shouldn't have a header");
+  await p.goto(`${base}/setup`);
+  await p.getByRole("heading", { level: 1 }).waitFor();
+  const setup = await codeBoxes(p);
+  const admin = setup.find((box) => box.first.startsWith("// The admin page."));
+  assert.ok(admin && admin.head === 0, "the admin page's comment isn't a file name, so its box has no header");
+  // A file named in the middle of a block stays in its code.
+  const wiring = setup.find((box) => box.name === "convex/machines.ts");
+  assert.ok(wiring?.code.includes("// convex/functions.ts: what app code imports instead of ./_generated/server"), "a file comment in the middle of a block should stay in the code");
+  await p.goto(`${base}/guide/rules`);
+  await p.locator(".chalk-notes .code-head").waitFor();
+  assert.equal(await p.locator(".chalk-notes .code-file").textContent(), "convex/order.ts");
+  await p.close();
+};
+fresh["code: the header's copy button clears the code and the name, nothing runs off the side at 390 and 320px"] = async () => {
+  const p = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
+  p.on("pageerror", (error) => errors.push(error.message));
+  for (const width of [1440, 390, 320]) {
+    await p.setViewportSize({ width, height: 900 });
+    for (const target of ["/guide/wiring", "/", "/setup", "/examples/subscription"]) {
+      await p.goto(`${base}${target}`);
+      await p.locator(".code-head").first().waitFor();
+      await p.evaluate(() => document.fonts.ready);
+      for (const box of await codeBoxes(p)) {
+        if (!box.head) {
+          // As it always was: on a phone the code starts below the copy button.
+          if (width < 720) assert.ok(box.copy.bottom <= box.line.top, `${target} at ${width}px: the copy button covers a box's code`);
+          continue;
+        }
+        const where = `${box.name} on ${target} at ${width}px`;
+        assert.ok(box.copy.bottom <= box.headRect.bottom && box.copy.top >= box.headRect.top - 1, `${where}: the copy button isn't in the header row (${JSON.stringify([box.copy, box.headRect])})`);
+        assert.ok(box.copy.bottom <= box.line.top, `${where}: the copy button covers the code`);
+        assert.ok(box.words.every((words) => !overlaps(words, box.copy)), `${where}: the copy button covers the name or its note`);
+        assert.ok(box.words.every((words) => words.right <= box.box.right && words.right <= width), `${where}: the header runs off the side`);
+        if (width < 720) assert.ok(box.padTop < 20, `${where}: the code keeps the room a phone gives a copy button (${box.padTop}px)`);
+      }
+      if (width < 720) {
+        // The boxes and their headers; the rest of the page's prose has its own checks.
+        const over = await p.evaluate(() => ({
+          page: document.documentElement.scrollWidth - innerWidth,
+          out: [...document.querySelectorAll(".prose .code-block, .prose .code-head *")].filter((el) => el.getBoundingClientRect().right > innerWidth).length,
+        }));
+        assert.ok(over.page <= 0 && over.out === 0, `${target}'s code boxes run off the side at ${width}px: ${JSON.stringify(over)}`);
+      }
+    }
+  }
+  await p.close();
 };
 
 // The loading intro: there over the page on a load's first frame, gone by 2.5 seconds, out of the way of any
@@ -1485,6 +1584,14 @@ for (const path of ["/", "/guide/viewer"]) {
   assert.deepEqual(scrolls, [], `a figure on ${path} can show scroll bars`);
 }
 
+/** Page 3's notes, each by its label: the source line its first number names, read from the page's .mdx. */
+const PAGE_3_NOTES_LAND_ON = (() => {
+  const source = readFileSync(new URL("../src/guide/03-rules.mdx", import.meta.url), "utf8");
+  const code = source.split("```ts\n")[1].split("\n```")[0].split("\n");
+  return Object.fromEntries([...source.matchAll(/\{ lines: \[(\d+), \d+\], label: "([^"]+)"/g)].map(([, first, label]) => [label, code[first - 1].trim()]));
+})();
+assert.equal(Object.keys(PAGE_3_NOTES_LAND_ON).length, 7, "page 3's notes, read from its source");
+
 // Page 3's chalk notes, with motion on: scrolled through, every note lights its lines and draws in,
 // and no note sits off screen (the board clips overflow, so scrollWidth wouldn't show it).
 for (const width of [390, 1440]) {
@@ -1507,6 +1614,14 @@ for (const width of [390, 1440]) {
     lit: document.querySelectorAll(".chalk-lines").length,
     unlit: [...document.querySelectorAll(".chalk-lines:not(.in), .chalk-brace:not(.in)")].length,
     outside: [...document.querySelectorAll(".chalk-brace-label b")].map((b) => b.getBoundingClientRect()).filter((r) => r.right > innerWidth || r.left < 0).length,
+    // The code line at the top of each note's brace, by its label.
+    landed: Object.fromEntries(
+      [...document.querySelectorAll(".chalk-brace")].map((brace) => {
+        const top = brace.getBoundingClientRect().top;
+        const line = [...document.querySelectorAll(".chalk-notes code .line")].find((each) => Math.abs(each.getBoundingClientRect().top - top) < 4);
+        return [brace.querySelector(".chalk-brace-label > span").textContent, line?.textContent.trim() ?? null];
+      }),
+    ),
     means: (() => {
       const brace = [...document.querySelectorAll(".chalk-brace")].find((el) => el.textContent.includes("what it means, for humans"));
       if (!brace) return null;
@@ -1525,13 +1640,15 @@ for (const width of [390, 1440]) {
   // The note on the waiting state's description is drawn, from the end of its line, and lights that line.
   assert.ok(notes.means?.in && /description: "Paid for, and in the queue to be made\."/.test(notes.means.line), `the descriptions note isn't drawn on the waiting state's description at ${width}px (${JSON.stringify(notes.means)})`);
   if (width === 1440) assert.ok(notes.means.inside && !notes.means.overlaps, `the descriptions note runs out of the code or into another note at 1440px (${JSON.stringify(notes.means)})`);
+  // Each note starts on the line its numbers name in the page's source, where the file-name comment is line 1.
+  assert.deepEqual(notes.landed, PAGE_3_NOTES_LAND_ON, `page 3's notes moved off their code at ${width}px`);
   assert.equal(notes.unlit, 0, `chalk notes never drew in at ${width}px`);
   assert.equal(notes.outside, 0, `a chalk note number is off screen at ${width}px`);
   assert.deepEqual(pageErrors, []);
   await moving.close();
 }
 
-console.log("PASS: 6 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects (the diagrams page to the viewer's), unified Reference layout, page 1's made-up orders (moves every 1 to 2s on the drawing and in the list, lit arrow and row flash, pause and play, waits off screen and in a hidden tab, no layout shift, steps one move a click under reduced motion, fits 320/390px, static label, no live region), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), page 2's video (nothing from YouTube before the click, local poster, title link, the nocookie player at once after it), page 3's chalk notes with the descriptions note, diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), opening a state widens a figure into the margin, the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), page 1's figure starting wider at 1440px with its hint showing (column width at 390px), diagram zoom (wheel when armed, page scroll when not, ctrl+wheel and two-finger touch pinch, one finger scrolls, 0.5x to 3x limits, drag distance when zoomed, Back to the middle, no reflow, WebKit wheel and synthetic Safari gestures), copy that says when it failed, the Examples (in the Reference's nav after Patterns; five cards, each drawn from its machine, hidden from screen readers, inert, one link and one Tab stop; tea across the top and two by two under it; the examples folder link; each page's sections in order, a live diagram per machine that opens a state, its rules from defineMachine, its files and folder on GitHub; one column, vertical diagrams, rules scrolling inside their block and nothing off the side at 390/320px; WebKit), the loading intro (over the page from its first frame, gone within 2.5s, ended at once by a click, a key or the wheel that still does its job, again on a reload and on an address opened directly, never on moving between pages, none with reduced motion, gone without a canvas, nothing off the side at 390px, WebKit), Playground, the playground's buttons (all there at 1440/390px, 44px tall, no sideways overflow; New order adds one and says so, its order offers Remove this order and Skip its wait, and removing it takes the count back; Keep it moving shows it's on, stops on a click and in a hidden tab; working at once; a failed call and an out-of-date backend each said, with every button usable), and chalkboard-theme isolation.");
+console.log("PASS: 6 guide pages, visible step numbers at 1280/1440/2400px, mobile nav & zero overflow at 320/390px, Prev/Next & history, legacy redirects (the diagrams page to the viewer's), unified Reference layout, page 1's made-up orders (moves every 1 to 2s on the drawing and in the list, lit arrow and row flash, pause and play, waits off screen and in a hidden tab, no layout shift, steps one move a click under reduced motion, fits 320/390px, static label, no live region), page 2's tea-order sketch (six states, three waits, restacked at 320/390px), page 2's video (nothing from YouTube before the click, local poster, title link, the nocookie player at once after it), page 3's chalk notes on their source lines with the descriptions note, code boxes' file-name headers (the name and its note without colon or brackets, not in the code or copied, read once before the code, the copy button in the row and clear of the code, none on a box without one or for a name mid-block, nothing off the side at 390/320px), diagram pans that end wherever the button comes up (below, beside, fast, outside the window, on blur), opening a state widens a figure into the margin, the figures' resize grip (drag, keys, double-click reset, board edge, phone height only), page 1's figure starting wider at 1440px with its hint showing (column width at 390px), diagram zoom (wheel when armed, page scroll when not, ctrl+wheel and two-finger touch pinch, one finger scrolls, 0.5x to 3x limits, drag distance when zoomed, Back to the middle, no reflow, WebKit wheel and synthetic Safari gestures), copy that says when it failed, the Examples (in the Reference's nav after Patterns; five cards, each drawn from its machine, hidden from screen readers, inert, one link and one Tab stop; tea across the top and two by two under it; the examples folder link; each page's sections in order, a live diagram per machine that opens a state, its rules from defineMachine, its files and folder on GitHub; one column, vertical diagrams, rules scrolling inside their block and nothing off the side at 390/320px; WebKit), the loading intro (over the page from its first frame, gone within 2.5s, ended at once by a click, a key or the wheel that still does its job, again on a reload and on an address opened directly, never on moving between pages, none with reduced motion, gone without a canvas, nothing off the side at 390px, WebKit), Playground, the playground's buttons (all there at 1440/390px, 44px tall, no sideways overflow; New order adds one and says so, its order offers Remove this order and Skip its wait, and removing it takes the count back; Keep it moving shows it's on, stops on a click and in a hidden tab; working at once; a failed call and an out-of-date backend each said, with every button usable), and chalkboard-theme isolation.");
 } finally {
   await browser.close();
 }

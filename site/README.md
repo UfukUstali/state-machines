@@ -12,6 +12,11 @@ https://convex-state-machines-docs.mikeysee.workers.dev
   Page 2 has `OrderStory.tsx` and the migrations `Video.tsx` (its poster is
   `migrations-poster.jpg`; nothing loads from YouTube until it's played), page 3
   `ChalkNotes.tsx`. The Examples pages use the `machine` figure.
+- Code boxes (`Pre` in `src/Chalk.tsx`): a block whose first line is a file-name comment (`// convex/order.ts`,
+  optionally then `: a note` or ` (a note)`) shows it as a header row, the name in the code font, the note beside it in
+  chalk hand, and the copy button at its right; the comment, and a blank line after it, are not in the code or the copy.
+  `src/codeFileName.ts` does that at build time, a rehype step after Shiki in `vite.config.ts`, so the sources (the README,
+  the guide, the Examples) keep the comment. Its test lists every block on the site that gets a header.
 - `src/reference/*.mdx`: written from the root README by `node site/scripts/reference.mjs`.
   Edit the README, then run it. A link to the tea example's README goes to its Examples page; any other link into
   `examples/` goes to the file or folder on GitHub.
@@ -58,7 +63,8 @@ width (320/390/1280/1440/2400px), Previous/Next navigation, legacy URL redirects
 reference pages, the loading intro (over the page from its first frame, gone within 2.5s, ended by any press that still does its job, on every load and never on moving between pages, none with reduced motion, 390px, WebKit, and screenshots of its moments named `intro-*`), page 1's made-up orders (they move, pause, wait off screen and in a
 hidden tab, step one move a click with reduced motion, and never shift the page), page
 2's tea-order sketch and video (nothing from YouTube before it's played), page 3's chalk
-notes, panning, zooming, opening states and the resize grip on diagram figures, the
+notes (each on the source line it names), code boxes' file-name headers (name and note, kept out of the code
+and the copy, the copy button clear of the code, none without a file name, nothing off the side at 320/390px), panning, zooming, opening states and the resize grip on diagram figures, the
 Examples (the nav entry, five drawn cards that are one link each and open their pages, each page's diagrams, rules
 and GitHub links, nothing off the side at 390/320px, WebKit), the playground and its buttons (net zero on the shared shop: one order placed and removed, Start
 again never pressed, failures faked in the browser), and chalkboard-theme isolation against light system/saved preferences.
