@@ -1,5 +1,5 @@
 // Where the site's old addresses go: the tour's steps and chapters, and pages since folded into others.
-// No React here, so the root test run can load it without the site's own packages.
+// Plain functions with no React, so they're tested without a page.
 const STEP_PATHS: Record<string, string> = {
   "1": "/guide/states",
   "2": "/guide/rules",

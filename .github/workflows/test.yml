@@ -35,5 +35,7 @@ jobs:
           npm run typecheck
           npm run lint
           npm test
+          npm run test:viewer
+          npm run test:site
           npm run diagrams:check --workspaces
           npm run check:probes -w examples/coordination
