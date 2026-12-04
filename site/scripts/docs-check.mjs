@@ -1491,8 +1491,9 @@ for (const width of [390, 1440]) {
   moving.on("console", (msg) => msg.text().startsWith("ChalkNotes:") && pageErrors.push(msg.text()));
   await moving.goto(`${base}/guide/rules`);
   await moving.locator(".chalk-brace").first().waitFor();
+  // A note is drawn when it's seen on a frame, so each step waits for the frames after its scroll, however slow they are.
   for (let y = 0; y < 3000; y += 250) {
-    await moving.evaluate((y) => scrollTo(0, y), y);
+    await moving.evaluate((y) => new Promise((done) => (scrollTo(0, y), requestAnimationFrame(() => requestAnimationFrame(done)))), y);
     await moving.waitForTimeout(60);
   }
   await moving.waitForTimeout(500);
