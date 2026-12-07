@@ -50,7 +50,6 @@ afterEach(() => { vi.restoreAllMocks(); vi.clearAllTimers(); vi.useRealTimers();
 async function setup() {
   const t = withComponent(convexTest(schema, modules));
   const created = await t.run(async (ctx) => offer.create(await getInternalCtx(machines, ctx), {}, { type: "CREATE" }));
-  if (created.status !== "done") throw new Error("Not created.");
   const state = () => t.run(async (ctx) => (await ctx.db.get("offers", created.id))!.state);
   return { t, id: created.id, state };
 }
@@ -195,9 +194,8 @@ test("send returns the row's state after its links", async () => {
   const catalog = defineMachines(schema, [sender], { component });
   const t = withComponent(convexTest(schema, modules));
   const created = await t.run(async (ctx) => sender.create(await getInternalCtx(catalog, ctx), {}, { type: "CREATE" }));
-  if (created.status !== "done") throw new Error("Not created.");
   expect(await t.run(async (ctx) => sender.send(await getInternalCtx(catalog, ctx), created.id, { type: "GO" })))
-    .toMatchObject({ status: "done", from: "offered", to: "finished" });
+    .toMatchObject({ from: "offered", to: "finished" });
   expect((await t.run((ctx) => ctx.db.get("offers", created.id)))!.state.kind).toBe("finished");
 });
 
@@ -212,7 +210,7 @@ test("an empty transition list is a definition error", () => {
 });
 
 test("the catalog's send validator only accepts declared created tables", () => {
-  const result = { status: "done", from: "offered", to: "finished", created: {} };
+  const result = { from: "offered", to: "finished", created: {} };
   expect(validate(offer.results.send, result)).toBe(true);
   // This machine creates nothing, even though offers is a machine table.
   expect(validate(offer.results.send, { ...result, created: { offers: [] } })).toBe(false);

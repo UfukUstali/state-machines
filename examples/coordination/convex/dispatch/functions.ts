@@ -13,7 +13,7 @@ export const addDriver = internalMutation({
   args: { name: v.string() },
   handler: async (ctx, { name }) => {
     const id = await ctx.db.insert("drivers", { name, available: true });
-    for (const item of await waiting(ctx.db)) await delivery.send(ctx, item._id, { type: "OFFER" });
+    for (const item of await waiting(ctx.db)) await delivery.trySend(ctx, item._id, { type: "OFFER" });
     return id;
   },
 });
@@ -22,10 +22,9 @@ export const addDriver = internalMutation({
 export const createDelivery = internalMutation({
   args: { order: v.string(), event: v.optional(delivery.startEvents.server) },
   handler: async (ctx, { order, event }) => {
-    const result = await delivery.create(ctx, { order }, event ?? { type: "CREATE" });
-    if (result.status !== "done") throw new Error(`Not created: ${JSON.stringify(result)}`);
-    await delivery.send(ctx, result.id, { type: "OFFER" });
-    return result.id;
+    const { id } = await delivery.create(ctx, { order }, event ?? { type: "CREATE" });
+    await delivery.trySend(ctx, id, { type: "OFFER" });
+    return id;
   },
 });
 

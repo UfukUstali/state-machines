@@ -3,7 +3,7 @@ import { makeFunctionReference } from "convex/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { advanceTime, codeOf, initConvexTest } from "../test.setup";
+import { advanceTime, codeOf, errorDataOf, initConvexTest } from "../test.setup";
 import { delivery, OFFER_MS } from "./delivery";
 
 // Scenario 5: offers to drivers in turn with a 30-second timeout, the trip,
@@ -42,7 +42,7 @@ describe("dispatch", () => {
     const [dee, eli] = d.drivers;
     const pizza = await d.order("Pizza");
     expect(await d.state(pizza)).toEqual({ kind: "offered", driver: dee, passedOn: [], expiresAt: Date.now() + OFFER_MS });
-    expect(await d.as(eli, pizza, ACCEPT)).toMatchObject({ reasons: ["Only the driver holding this delivery can do that."] });
+    expect(await errorDataOf(d.as(eli, pizza, ACCEPT))).toMatchObject({ code: "NOT_ALLOWED", reasons: ["Only the driver holding this delivery can do that."] });
 
     await advanceTime(d.t, 20_000);
     await d.as(dee, pizza, ACCEPT);
@@ -75,7 +75,7 @@ describe("dispatch", () => {
     expect(await d.available(dee)).toBe(false);
     expect((await d.t.run((ctx) => ctx.db.get("drivers", dee)))!.name).toBe("Dee");
     // Even a physically completed delivery needs the whole step retried.
-    expect(await d.as(dee, pizza, { type: "DELIVER" })).toMatchObject({ status: "done" });
+    expect(await d.as(dee, pizza, { type: "DELIVER" })).toMatchObject({ from: "picked_up", to: "delivered" });
     expect((await d.state(pizza)).kind).toBe("delivered");
     expect(await d.state(curry)).toMatchObject({ kind: "offered", driver: dee });
   });
@@ -89,7 +89,7 @@ describe("dispatch", () => {
     expect(await d.state(pizza)).toEqual({ kind: "offered", driver: eli, passedOn: [dee], expiresAt: Date.now() + OFFER_MS });
     const steps = await d.t.withIdentity({ subject: eli }).query(api.dispatch.functions.nextSteps, { deliveryId: pizza });
     expect(steps!.timers).toMatchObject([{ event: "NO_ANSWER", dueAt: Date.now() + OFFER_MS }]);
-    expect(await d.as(eli, pizza, { type: "DECLINE" })).toMatchObject({ status: "done", to: "ready_for_pickup" });
+    expect(await d.as(eli, pizza, { type: "DECLINE" })).toMatchObject({ from: "offered", to: "ready_for_pickup" });
     // Both passed: it waits, though both are free. A second round is a policy
     // the rules don't have.
     expect(await d.state(pizza)).toEqual({ kind: "ready_for_pickup", passedOn: [dee, eli] });
@@ -146,7 +146,7 @@ describe("dispatch", () => {
     expect(await steps(d.drivers[1])).toBeNull();
     expect((await steps(d.drivers[0]))!.events.map((step) => step.event)).toEqual(["ACCEPT", "DECLINE", "PICK_UP", "DELIVER", "FAIL", "RETURN"]);
     await d.as(d.drivers[0], pizza, ACCEPT);
-    expect(await d.as(d.drivers[1], pizza, PICK_UP)).toMatchObject({ code: "NOT_ALLOWED" });
+    expect(await errorDataOf(d.as(d.drivers[1], pizza, PICK_UP))).toMatchObject({ code: "NOT_ALLOWED" });
     expect(await codeOf(d.as(d.drivers[0], pizza, { type: "OFFER" } as never))).toMatch(/Validator error/);
   });
 
@@ -192,7 +192,7 @@ describe("the driver's position, every few seconds, on a row of its own", () => 
     const rows = await d.t.run((ctx) => ctx.db.query("driverLocations").collect());
     expect(rows).toMatchObject([{ deliveryId: d.pizza, ...ping(3) }]);
     // Three pings later, the state the app saw is still the state.
-    expect(await d.as(d.dee, d.pizza, { type: "DELIVER" }, before.state)).toMatchObject({ status: "done" });
+    expect(await d.as(d.dee, d.pizza, { type: "DELIVER" }, before.state)).toMatchObject({ from: "picked_up", to: "delivered" });
   });
 
   test("pick-up records the first position, and a stale click is still refused", async () => {

@@ -14,10 +14,9 @@ export const createPost = mutation({
   args: { title: v.string(), slug: v.string(), body: v.string(), event: v.optional(post.startEvents.anyone) },
   handler: async (ctx, { title, slug, body, event }) => {
     const created = await post.create(ctx, { title, slug }, event ?? { type: "CREATE" });
-    if (created.status !== "done") throw new Error(`The post wasn't created: ${JSON.stringify(created)}`);
     const edited = await post.send(ctx, created.id, { type: "EDIT" });
-    if (edited.status !== "done" || !edited.created.revisions?.[0]) throw new Error("The first revision was not opened.");
-    const revisionId = edited.created.revisions[0];
+    const revisionId = edited.created.revisions?.[0];
+    if (!revisionId) throw new Error("The first revision was not opened.");
     await writeDraft(ctx, revisionId, title, body);
     return { postId: created.id, revisionId };
   },
@@ -41,7 +40,7 @@ export const sendToPost = mutation({
   args: { postId: v.id("posts"), event: post.events.anyone },
   handler: async (ctx, { postId, event }) => {
     const result = await post.send(ctx, postId, event);
-    return { ...result, revisionId: result.status === "done" && event.type === "EDIT" ? result.created.revisions![0] : undefined };
+    return { ...result, revisionId: event.type === "EDIT" ? result.created.revisions![0] : undefined };
   },
 });
 

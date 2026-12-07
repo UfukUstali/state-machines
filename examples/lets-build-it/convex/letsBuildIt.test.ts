@@ -54,12 +54,10 @@ async function setup(startCredits = START, base = initConvexTest()) {
   const accountId = await base.run((ctx) => ctx.db.insert("accounts", { subject: "mia", name: "Mia", credits: startCredits }));
   // Mia, signed in: her identity finds her account.
   const t = base.withIdentity(MIA);
-  const created = await t.mutation(api.projects.createProject, { name: "Space cat game" });
-  if (created.status !== "done") throw new Error("Not created.");
-  const projectId = created.id;
+  const { id: projectId } = await t.mutation(api.projects.createProject, { name: "Space cat game" });
   const send = (event: ProjectEvent) => t.mutation(api.projects.send, { projectId, event });
   const sendAll = async (...events: ProjectEvent[]) => {
-    for (const event of events) expect((await send(event)).status, event.type).toBe("done");
+    for (const event of events) await send(event);
   };
   const row = () => base.run(async (ctx) => (await ctx.db.get("projects", projectId))!);
   const state = async () => (await row()).state;
@@ -95,7 +93,7 @@ describe("the build lifecycle", () => {
 
     const built = await t.send(BUILD);
     const [v1] = await t.versions();
-    expect(built).toEqual({ status: "done", from: "noApp", to: "building", created: { versions: [v1._id] } });
+    expect(built).toEqual({ from: "noApp", to: "building", created: { versions: [v1._id] } });
     expect(await t.state()).toEqual({ kind: "building", building: v1._id });
     // The watchdog's deadline is part of the building state: the library set it on entering.
     expect(v1.state).toEqual({ kind: "building", model: "primary", timeoutAt: Date.now() + BUILD_TIMEOUT_MS });
@@ -138,7 +136,7 @@ describe("the build lifecycle", () => {
 
   test("not enough credits: blocked with the guard's reason, nothing spent, and inspect agrees", async () => {
     const t = await setup(BUILD_COST - 1);
-    expect(await t.send(BUILD)).toMatchObject({ status: "rejected", code: "GUARD_BLOCKED", reasons: [expect.stringContaining("A build costs 9 credits")] });
+    expect(await errorOf(t.send(BUILD))).toMatchObject({ code: "GUARD_BLOCKED", reasons: [expect.stringContaining("A build costs 9 credits")] });
     expect(await t.credits()).toBe(BUILD_COST - 1);
     expect(await t.versions()).toHaveLength(0);
     const build = (await t.inspect())!.events.find((step) => step.event === "BUILD");
@@ -158,9 +156,11 @@ describe("the build lifecycle", () => {
         const outcome = await t.t
           .run(async (ctx) => {
             const result = await project.send(ctx, t.projectId, event);
-            throw new ConvexError({ thrownAway: result.status === "done" ? result.to : result.status });
+            throw new ConvexError({ thrownAway: result.to });
           })
-          .catch((error: ConvexError<{ thrownAway: string }>) => error.data.thrownAway);
+          .catch((error: ConvexError<{ thrownAway?: string; code?: string }>) =>
+            error.data.thrownAway ?? (["NOT_ALLOWED", "NOT_ACCEPTED", "GUARD_BLOCKED"].includes(error.data.code ?? "") ? "rejected" : error.data.code),
+          );
         expect(outcome, `${step.event} while ${tried.kind}`).toBe(step.allowed === true ? (step.to ?? tried.kind) : "rejected");
       }
       // Without a prompt to try, EDIT needs one while ready, and isn't possible otherwise.
@@ -175,7 +175,7 @@ describe("the build lifecycle", () => {
     const t = await setup();
     await t.sendAll(BUILD);
     await t.succeed();
-    expect(await t.send(PROMOTE)).toMatchObject({ status: "rejected", code: "GUARD_BLOCKED", reasons: ["There's no earlier working version to go back to."] });
+    expect(await errorOf(t.send(PROMOTE))).toMatchObject({ code: "GUARD_BLOCKED", reasons: ["There's no earlier working version to go back to."] });
     await t.sendAll(edit());
     await t.succeed();
     await t.sendAll(PROMOTE);
@@ -272,7 +272,7 @@ describe("bugs from Let's Build It, refused by the machines", () => {
     const t = await setup();
     await t.sendAll(BUILD);
     const v1 = await t.building();
-    expect(await t.send(DELETE)).toEqual({ status: "done", from: "building", to: "deleted", created: {} });
+    expect(await t.send(DELETE)).toEqual({ from: "building", to: "deleted", created: {} });
     expect(await t.state()).toEqual({ kind: "deleted", deletedAt: expect.any(Number) });
     // One link, project to version. CANCEL sends nothing back.
     expect((await t.listHistoryOf("version", v1)).at(-1)).toMatchObject({ kind: "step", event: "CANCEL", from: "building", to: "cancelled", by: `project:${t.projectId}` });
@@ -298,16 +298,16 @@ describe("bugs from Let's Build It, refused by the machines", () => {
     const t = await setup();
     await t.sendAll(BUILD);
     await t.succeed();
-    expect(await t.send(DELETE)).toEqual({ status: "done", from: "ready", to: "deleted", created: {} });
+    expect(await t.send(DELETE)).toEqual({ from: "ready", to: "deleted", created: {} });
     expect(await t.credits()).toBe(START - BUILD_COST);
   });
 
   test("#1163: no edit before there's an app, and no charge for trying", async () => {
     const t = await setup();
     await t.sendAll(BUILD);
-    expect(await t.send(edit())).toEqual({ status: "rejected", code: "NOT_ACCEPTED", reasons: ["EDIT isn't possible while building. It's possible from ready."] });
+    expect(await errorOf(t.send(edit()))).toMatchObject({ code: "NOT_ACCEPTED", reasons: ["EDIT isn't possible while building. It's possible from ready."] });
     await t.report(failed());
-    expect((await t.send(edit())).status).toBe("rejected");
+    expect(await errorOf(t.send(edit()))).toMatchObject({ code: "NOT_ACCEPTED" });
     expect(await t.credits()).toBe(START);
     expect(await t.versions()).toHaveLength(1);
   });
@@ -317,7 +317,7 @@ describe("bugs from Let's Build It, refused by the machines", () => {
     await t.sendAll(BUILD);
     await t.succeed();
     await t.sendAll(edit());
-    expect(await t.send(edit("Add a boss level"))).toEqual({ status: "rejected", code: "NOT_ACCEPTED", reasons: ["EDIT isn't possible while editing. It's possible from ready."] });
+    expect(await errorOf(t.send(edit("Add a boss level")))).toMatchObject({ code: "NOT_ACCEPTED", reasons: ["EDIT isn't possible while editing. It's possible from ready."] });
     expect(await t.credits()).toBe(START - BUILD_COST - EDIT_COST);
     expect(await t.versions()).toHaveLength(2);
   });
@@ -327,7 +327,7 @@ describe("bugs from Let's Build It, refused by the machines", () => {
     await t.sendAll(BUILD);
     await t.succeed();
     await t.sendAll(edit());
-    expect(await t.send(PROMOTE)).toEqual({ status: "rejected", code: "NOT_ACCEPTED", reasons: ["PROMOTE isn't possible while editing. It's possible from ready."] });
+    expect(await errorOf(t.send(PROMOTE))).toMatchObject({ code: "NOT_ACCEPTED", reasons: ["PROMOTE isn't possible while editing. It's possible from ready."] });
     await t.succeed();
     await t.sendAll(PROMOTE);
     const [v1] = await t.versions();
@@ -400,7 +400,7 @@ describe("bugs from Let's Build It, refused by the machines", () => {
     expect((await t.listHistoryOf("version", v1)).at(-1)).toMatchObject({ kind: "purged", from: "building", by: "server", reasons: ["forced"] });
     // A rollback link would roll the DELETE back forever: CANCEL's receiver is gone.
     expect((await t.inspect())!.events.find((step) => step.event === "DELETE")).toMatchObject({ allowed: true });
-    expect(await t.send(DELETE)).toMatchObject({ status: "done", from: "building", to: "deleted" });
+    expect(await t.send(DELETE)).toMatchObject({ from: "building", to: "deleted" });
     expect((await t.history()).at(-1)).toMatchObject({ kind: "ignored", event: "DELETE", reasons: [`version ${v1} refused CANCEL: No versions row with that ID.`] });
     // Its deadline went with the row: past it, nothing is refunded and nothing fails.
     await advanceTime(t.base, BUILD_TIMEOUT_MS + 1_000);
@@ -443,8 +443,7 @@ describe("who may send what", () => {
     const t = await setup();
     await t.base.run((ctx) => ctx.db.insert("accounts", { subject: "sam", name: "Sam", credits: 100 }));
     const asSam = t.base.withIdentity({ subject: "sam" });
-    expect(await asSam.mutation(api.projects.send, { projectId: t.projectId, event: BUILD })).toEqual({
-      status: "rejected",
+    expect(await errorOf(asSam.mutation(api.projects.send, { projectId: t.projectId, event: BUILD }))).toMatchObject({
       code: "NOT_ALLOWED",
       reasons: ["Only the kid who owns this project can do that."],
     });
@@ -452,7 +451,7 @@ describe("who may send what", () => {
     expect(await asSam.query(api.projects.nextSteps, { projectId: t.projectId })).toBeNull();
     // A project is made in the caller's own account, which a caller needs, never one the client names.
     expect(await errorOf(t.base.withIdentity({ subject: "kim" }).mutation(api.projects.createProject, { name: "Sneaky" }))).toMatchObject({ code: "NOT_SIGNED_IN" });
-    expect(await asSam.mutation(api.projects.createProject, { name: "Sam's own" })).toMatchObject({ status: "done", to: "noApp" });
+    expect(await asSam.mutation(api.projects.createProject, { name: "Sam's own" })).toMatchObject({ from: "start", to: "noApp" });
     // Mia sees her events. CREATE only makes a project, so an existing one doesn't list it.
     expect((await t.inspect())!.events.map((step) => [step.event, step.allowed])).toEqual([
       ["BUILD", true],
@@ -522,16 +521,19 @@ describe("who may send what", () => {
     // would charge for an edit and the second would overwrite the first's version.
     const settled = await t.t.run(async (ctx) =>
       (await Promise.allSettled([project.send(ctx, t.projectId, edit("one")), project.send(ctx, t.projectId, edit("two"))])).map((item) =>
-        item.status === "fulfilled" ? item.value.status : (item.reason as ConvexError<{ code: string }>).data.code,
+        item.status === "fulfilled" ? item.value.to : (item.reason as ConvexError<{ code: string }>).data.code,
       ),
     );
-    expect(settled).toEqual(["done", "CONCURRENT_SEND"]);
+    expect(settled).toEqual(["editing", "CONCURRENT_SEND"]);
     expect(await t.versions()).toHaveLength(2);
     expect(await t.credits()).toBe(START - BUILD_COST - EDIT_COST);
     // In turn, the second is refused by the state the first left.
     await t.succeed();
-    const results = await t.t.run(async (ctx) => [await project.send(ctx, t.projectId, edit("one")), await project.send(ctx, t.projectId, edit("two"))]);
-    expect(results.map((result) => result.status)).toEqual(["done", "rejected"]);
+    const results = await t.t.run(async (ctx) => [
+      (await project.send(ctx, t.projectId, edit("one"))).to,
+      await project.send(ctx, t.projectId, edit("two")).catch((error: ConvexError<{ code: string }>) => error.data.code),
+    ]);
+    expect(results).toEqual(["editing", "NOT_ACCEPTED"]);
   });
 });
 
@@ -642,15 +644,18 @@ describe("transactions, links and the boundary", () => {
   });
 
   test("the results' validators are this machine's: `created` has only the tables it creates, and inspect's events are its own", () => {
-    const done = { status: "done", from: "noApp", to: "building" } as const;
+    const done = { from: "noApp", to: "building" } as const;
     expect(validate(project.results.send, { ...done, created: { versions: [] } })).toBe(true);
     expect(validate(project.results.send, { ...done, created: { projects: [] } })).toBe(false);
+    expect(validate(project.results.trySend, { status: "done", ...done, created: { versions: [] } })).toBe(true);
+    expect(validate(project.results.trySend, { status: "rejected", code: "NOT_ACCEPTED", reasons: [] })).toBe(true);
     const step = { event: "BUILD", to: null, allowed: false, reasons: [] };
     expect(validate(project.results.inspect, { kind: "ready", events: [step], timers: [] })).toBe(true);
     expect(validate(project.results.inspect, { kind: "ready", events: [{ ...step, event: "SUCCEEDED" }], timers: [] })).toBe(false);
     // A version has no roles, so no caller's inspect is anything but null.
     expect(validate(version.results.inspect, null)).toBe(true);
-    expect(validate(version.results.send, { status: "done", from: "building", to: "ready", created: {} })).toBe(true);
+    expect(validate(version.results.send, { from: "building", to: "ready", created: {} })).toBe(true);
+    expect(validate(version.results.trySend, { status: "done", from: "building", to: "ready", created: {} })).toBe(true);
   });
 
   test("history keeps every step, the ones its versions sent too, and who sent each", async () => {
@@ -674,7 +679,7 @@ describe("transactions, links and the boundary", () => {
     expect(await t.run(async (ctx) => (await ctx.db.get("projects", quiz))!.state)).toEqual({ kind: "noApp" });
     expect(await readHistory(t, "project", quiz)).toMatchObject([{ kind: "step", event: "IMPORT", from: "start", to: "noApp", by: "server" }]);
     // Building it is Mia's to do, with her identity.
-    expect(await t.withIdentity(MIA).mutation(api.projects.send, { projectId: quiz, event: BUILD })).toMatchObject({ status: "done" });
+    expect(await t.withIdentity(MIA).mutation(api.projects.send, { projectId: quiz, event: BUILD })).toMatchObject({ from: "noApp", to: "building" });
     expect(await t.mutation(internal.seed.seed, {})).toBeNull();
     // Reset purges every row through its machines, so the build's deadline goes with it.
     await t.mutation(internal.seed.reset, {});

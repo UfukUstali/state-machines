@@ -123,11 +123,13 @@ export const nextSteps = query({
 });
 ```
 
-A fifth sugar doesn't throw. `send` returns the refusal, and the order stays as it was:
+A fifth sugar throws a `ConvexError` with why, rolling the whole mutation back so nothing half-saves:
 
 ```ts
-{ status: "rejected", code: "GUARD_BLOCKED", reasons: ["That's already four sugars."] }
+{ code: "GUARD_BLOCKED", message: "That's already four sugars.", reasons: ["That's already four sugars."] }
 ```
+
+If you'd rather handle a refusal as a value (a worker loop, a webhook, a UI button), call `order.trySend` or `order.tryCreate`: they return `{ status: "done", ... }` or `{ status: "rejected", code, reasons }`.
 
 ### 5. The diagram
 

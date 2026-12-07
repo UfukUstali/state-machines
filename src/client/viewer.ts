@@ -19,7 +19,7 @@
 // without one they always refuse.
 import type { Auth, GenericDatabaseReader, GenericDatabaseWriter, GenericDataModel, GenericMutationCtx, GenericQueryCtx, PaginationResult } from "convex/server";
 import { ConvexError, v, type GenericId, type Value } from "convex/values";
-import type { CreateResult, HistoryEntry, Manifest, SendResult, Survey, SurveyOptions } from "./machine.js";
+import type { HistoryEntry, Manifest, Survey, SurveyOptions, TryCreateResult, TrySendResult } from "./machine.js";
 
 type Loose = Record<string, unknown>;
 type Db = GenericDatabaseWriter<GenericDataModel>;
@@ -97,8 +97,8 @@ export type ViewerRun = {
   events: Record<string, Record<string, Record<string, AnyValidator>>>;
   survey(ctx: ReadCtx, id: string, options?: SurveyOptions): Promise<Survey | null>;
   listHistory(ctx: ReadCtx, id: string, numItems: number): Promise<PaginationResult<HistoryEntry>>;
-  send(ctx: WriteCtx, id: string, event: Event): Promise<SendResult>;
-  create(ctx: WriteCtx, fields: Loose, event: Event): Promise<CreateResult>;
+  send(ctx: WriteCtx, id: string, event: Event): Promise<TrySendResult>;
+  create(ctx: WriteCtx, fields: Loose, event: Event): Promise<TryCreateResult>;
 };
 type Index = { indexDescriptor: string; fields: string[] };
 export type ViewerDeps = {
@@ -345,13 +345,13 @@ export function makeViewer<DM extends GenericDataModel>({ tables, owned, runs, r
     },
 
     /** An operator's send: a role's or the server's event, past the role's check. Guards, effects, links and timers run as ever, and history records "operator as <role>". */
-    async sendEvent(ctx: WriteCtx, args: { machine: string; id: string; event: Event }): Promise<SendResult> {
+    async sendEvent(ctx: WriteCtx, args: { machine: string; id: string; event: Event }): Promise<TrySendResult> {
       await operator(ctx, "Sending");
       return await runOf(args.machine).send(ctx, args.id, args.event);
     },
 
     /** An operator's create: a row born by a role's or the server's start event, past the role's check. */
-    async createRow(ctx: WriteCtx, args: { machine: string; fields: Loose; event: Event }): Promise<CreateResult> {
+    async createRow(ctx: WriteCtx, args: { machine: string; fields: Loose; event: Event }): Promise<TryCreateResult> {
       await operator(ctx, "Creating");
       return await runOf(args.machine).create(ctx, args.fields, args.event);
     },

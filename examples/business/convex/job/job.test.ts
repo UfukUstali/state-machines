@@ -40,7 +40,7 @@ describe("one job", () => {
     // heartbeat stays put and moves the deadline, and the timer with it.
     for (let beat = 0; beat < 5; beat++) {
       await advanceTime(t.t, 20_000);
-      expect(await t.heartbeat(id, 1)).toMatchObject({ status: "done", from: "running", to: "running" });
+      expect(await t.heartbeat(id, 1)).toMatchObject({ from: "running", to: "running" });
     }
     expect(await t.state(id)).toMatchObject({
       kind: "running",
@@ -108,13 +108,11 @@ describe("one job", () => {
     expect(await t.claim("w2")).toMatchObject({ jobId: id, attempt: 2 });
 
     // w1 wakes up. Its run is over, so it can't touch run 2.
-    const late = await t.report(id, { type: "SUCCEEDED", attempt: 1, output: "stale" });
-    expect(late).toMatchObject({
-      status: "rejected",
+    expect(await errorOf(t.report(id, { type: "SUCCEEDED", attempt: 1, output: "stale" }))).toMatchObject({
       code: "GUARD_BLOCKED",
       reasons: ["That report is from an earlier run of this job."],
     });
-    expect(await t.heartbeat(id, 1)).toMatchObject({ status: "rejected", code: "GUARD_BLOCKED" });
+    expect(await errorOf(t.heartbeat(id, 1))).toMatchObject({ code: "GUARD_BLOCKED" });
     expect(await t.report(id, { type: "SUCCEEDED", attempt: 2, output: "fresh" })).toMatchObject({ to: "succeeded" });
   });
 
@@ -138,18 +136,15 @@ describe("one job", () => {
     const t = setup();
     const id = await t.enqueue(t.ana);
     await t.claim();
-    expect(await t.ben.mutation(api.job.jobs.cancel, { jobId: id })).toMatchObject({
-      status: "rejected",
+    expect(await errorOf(t.ben.mutation(api.job.jobs.cancel, { jobId: id }))).toMatchObject({
       code: "NOT_ALLOWED",
       reasons: ["Only the job's owner can do that."],
     });
     expect(await t.ana.mutation(api.job.jobs.cancel, { jobId: id })).toMatchObject({
-      status: "done",
       from: "running",
       to: "cancelled",
     });
-    expect(await t.report(id, { type: "SUCCEEDED", attempt: 1, output: "too late" })).toMatchObject({
-      status: "rejected",
+    expect(await errorOf(t.report(id, { type: "SUCCEEDED", attempt: 1, output: "too late" }))).toMatchObject({
       code: "NOT_ACCEPTED",
       reasons: ["cancelled is final. Nothing more can happen."],
     });
@@ -197,8 +192,7 @@ describe("many jobs", () => {
     // with a payload: only a send explains the limit.
     const steps = await t.ana.query(api.job.jobs.nextSteps, { jobId: anas[3] });
     expect(steps!.events.map((step) => step.event)).toEqual(["CANCEL"]);
-    expect(await internalRun(t.t, (ctx) => job.send(ctx, anas[3], { type: "START", workerId: "w4" }))).toMatchObject({
-      status: "rejected",
+    expect(await errorOf(internalRun(t.t, (ctx) => job.send(ctx, anas[3], { type: "START", workerId: "w4" })))).toMatchObject({
       code: "GUARD_BLOCKED",
       reasons: ["3 of this user's jobs are already running."],
     });

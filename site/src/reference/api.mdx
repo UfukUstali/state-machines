@@ -12,13 +12,15 @@
 //             effects: { [name]: async (ctx, { id, row, state, event, from, to, create }) => nextState },
 //             links: { "machine.EVENT": ({ db, id, row, state, next, event }) => id | id[] }
 
-await order.create(ctx, fields, event)       // done { id, from: "start", to } or rejected { code, reasons }
-await order.send(ctx, id, event)             // done { from, to, created } or rejected { code, reasons }
+await order.create(ctx, fields, event)       // { id, from: "start", to }, or throws ConvexError({ code, message, reasons })
+await order.send(ctx, id, event)             // { from, to, created }, or throws ConvexError({ code, message, reasons })
+await order.tryCreate(ctx, fields, event)    // done { status: "done", id, from: "start", to } or rejected { status: "rejected", code, reasons }
+await order.trySend(ctx, id, event)          // done { status: "done", from, to, created } or rejected { status: "rejected", code, reasons }
 await order.inspect(ctx, id, eventsToTry?)   // { kind, events this caller may send, timers: [{ event, dueAt }] }, or null
 await order.purge(ctx, id, { force? })       // internal ctx only: deletes a row in a final state, its deadlines with it
 await order.listHistory(ctx, id, { paginationOpts, order? }) // its history, oldest first, from the component
 order.events.customer, order.startEvents.customer // validators for an endpoint's args
-order.results.send                           // validators for its `returns`: create, send and inspect
+order.results.send                           // validators for its `returns`: create, send, tryCreate, trySend and inspect
 defineMachines(schema, machines, { component?, functions?: { deliverEvent, findDueTimers, deliverDueTimers }, notMachines?: ["table.field"], mutation?, internalMutation?, internalQuery? })
 machines.defineFunctions()                   // { deliverEvent, findDueTimers, deliverDueTimers, listFailingTimers, retryFailingTimers, wakeTimerLoop, pruneHistory }, registered
 machines.defineViewer({ read, send? }).defineFunctions({ query?, mutation? }) // { getOverview, countRowsByState, listRows, findRow, sendEvent, createRow }, registered
@@ -29,5 +31,5 @@ machines.pruneHistory(ctx, { before })       // internal ctx only
 timerLimits                                  // { batch: 25, failingCap: 50, maxSleepMs: 7 days }
 listMissingDescriptions(machines.manifests)  // ["order: state waiting", ...]: what has no description yet
 drawStateDiagram(manifest, all?), drawLinkedDiagram(manifests), explainTransitions(manifest) // Mermaid, and the transitions in words
-// Refusals: NOT_ALLOWED, NOT_ACCEPTED, GUARD_BLOCKED. Thrown: ConvexError({ code, message }). A wiring mistake throws when the app loads.
+// Refusals: NOT_ALLOWED, NOT_ACCEPTED, GUARD_BLOCKED (thrown by send/create as ConvexError({ code, message, reasons }), returned by trySend/tryCreate). Other errors: ConvexError({ code, message }). A wiring mistake throws when the app loads.
 ```

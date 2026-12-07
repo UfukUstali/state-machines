@@ -13,10 +13,10 @@ export const createMatch = mutation({
   args: { name: v.string(), host: v.string(), minPlayers: v.number(), maxPlayers: v.number(), event: v.optional(match.startEvents.anyone) },
   handler: async (ctx, { host, event, ...fields }) => {
     const created = await match.create(ctx, fields, event ?? { type: "CREATE" });
-    if (created.status !== "done") throw new Error(`The match wasn't created: ${JSON.stringify(created)}`);
     const joined = await match.send(ctx, created.id, { type: "JOIN", name: host });
-    if (joined.status !== "done" || !joined.created.players?.[0]) throw new Error("The host was not seated.");
-    return { matchId: created.id, playerId: joined.created.players[0] };
+    const playerId = joined.created.players?.[0];
+    if (!playerId) throw new Error("The host was not seated.");
+    return { matchId: created.id, playerId };
   },
 });
 
@@ -24,7 +24,7 @@ export const join = mutation({
   args: { matchId: v.id("matches"), name: v.string() },
   handler: async (ctx, { matchId, name }) => {
     const result = await match.send(ctx, matchId, { type: "JOIN", name });
-    return result.status === "done" ? { ...result, playerId: result.created.players![0] } : result;
+    return { ...result, playerId: result.created.players![0] };
   },
 });
 

@@ -39,8 +39,7 @@ async function setup(build = true) {
   const base = initConvexTest();
   await base.run((ctx) => ctx.db.insert("accounts", { subject: "mia", name: "Mia", credits: 40 }));
   const t = base.withIdentity({ subject: "mia" });
-  const created = await t.mutation(api.projects.createProject, { name: "Space cat game" });
-  const projectId = created.status === "done" ? created.id : (undefined as never);
+  const { id: projectId } = await t.mutation(api.projects.createProject, { name: "Space cat game" });
   if (build) await t.mutation(api.projects.send, { projectId, event: { type: "BUILD" } });
   const row = () => base.run(async (ctx) => (await ctx.db.get("projects", projectId))!);
   const building = async () => ((await row()).state as { building: Id<"versions"> }).building;
@@ -104,14 +103,14 @@ describe("a machine's error, caught by the handler", () => {
     expect((await t.tables())[0]).toMatchObject([{ state: { kind: "building" } }]);
     expect((await t.row()).state.kind).toBe("building");
     // Without the failure, the same endpoint commits.
-    expect(await t.base.mutation(catchesLate, { versionId, table: "versions", nth: 99 })).toEqual({ status: "done", from: "building", to: "failed", created: {} });
+    expect(await t.base.mutation(catchesLate, { versionId, table: "versions", nth: 99 })).toEqual({ from: "building", to: "failed", created: {} });
     expect(await t.credits()).toBe(before + 9);
   });
 
   test("before it has written, it's an ordinary error: the handler catches it, and the rest of the mutation commits", async () => {
     const t = await setup(false);
     // NOT_FOUND for an account's ID where a project's goes, and CONCURRENT_SEND for a second send while the first runs.
-    expect(await t.t.mutation(catchesEarly, { projectId: t.projectId, name: "Space dog game" })).toEqual({ notFound: "NOT_FOUND", both: ["done", "CONCURRENT_SEND"] });
+    expect(await t.t.mutation(catchesEarly, { projectId: t.projectId, name: "Space dog game" })).toEqual({ notFound: "NOT_FOUND", both: ["building", "CONCURRENT_SEND"] });
     expect(await t.row()).toMatchObject({ name: "Space dog game", state: { kind: "building" } });
     expect(await t.credits()).toBe(31);
   });

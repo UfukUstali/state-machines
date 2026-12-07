@@ -19,9 +19,8 @@ export const seed = internalMutation({
     const accountId = await ctx.db.insert("accounts", { subject: "mia", name: "Mia", credits: 40 });
     const projects: Record<string, Id<"projects">> = {};
     for (const name of ["Space cat game", "Maths quiz"]) {
-      const result = await project.create(ctx, { accountId, name, nextNumber: 1 }, { type: "IMPORT" });
-      if (result.status !== "done") throw new Error(`Couldn't import ${name}: ${result.reasons.join(" ")}`);
-      projects[name] = result.id;
+      const { id } = await project.create(ctx, { accountId, name, nextNumber: 1 }, { type: "IMPORT" });
+      projects[name] = id;
     }
     return { accountId, projects };
   },
@@ -43,12 +42,12 @@ export const spread = internalMutation({
     if (await ctx.db.query("accounts").first()) return null;
     const kid = async (name: string, credits: number) => ({ subject: name.toLowerCase(), accountId: await ctx.db.insert("accounts", { subject: name.toLowerCase(), name, credits }) });
     type Kid = Awaited<ReturnType<typeof kid>>;
-    const make = async ({ subject, accountId }: Kid, name: string) => done(await project.create(as(ctx, subject), { accountId, name, nextNumber: 1 }, { type: "CREATE" }), name).id;
+    const make = async ({ subject, accountId }: Kid, name: string) => (await project.create(as(ctx, subject), { accountId, name, nextNumber: 1 }, { type: "CREATE" })).id;
     // A project's event, as its kid. BUILD, RETRY and EDIT create the version they start.
-    const send = async ({ subject }: Kid, id: Id<"projects">, event: Parameters<typeof project.send>[2]) => done(await project.send(as(ctx, subject), id, event), event.type).created.versions?.[0] as Id<"versions">;
+    const send = async ({ subject }: Kid, id: Id<"projects">, event: Parameters<typeof project.send>[2]) => (await project.send(as(ctx, subject), id, event)).created.versions?.[0] as Id<"versions">;
     // The pipeline's report on a build: a server event, which this internal ctx may send.
     const report = async (id: Id<"versions">, ...events: Parameters<typeof version.send<typeof ctx>>[2][]) => {
-      for (const event of events) done(await version.send(ctx, id, event), event.type);
+      for (const event of events) await version.send(ctx, id, event);
     };
     const [mia, leo, ava, noah] = [await kid("Mia", 70), await kid("Leo", 40), await kid("Ava", 50), await kid("Noah", 23)];
 
@@ -57,7 +56,7 @@ export const spread = internalMutation({
     await report(await send(mia, cats, { type: "BUILD" }), { type: "SUCCEEDED" });
     await report(await send(mia, cats, { type: "EDIT", prompt: "Add lasers" }), { type: "SUCCEEDED" });
     await report(await send(mia, cats, { type: "EDIT", prompt: "Make the cat purple" }), { type: "TRY_FALLBACK" }, { type: "FAILED", error: "The model gave up" });
-    done(await project.create(ctx, { accountId: mia.accountId, name: "Maths quiz", nextNumber: 1 }, { type: "IMPORT" }), "IMPORT");
+    await project.create(ctx, { accountId: mia.accountId, name: "Maths quiz", nextNumber: 1 }, { type: "IMPORT" });
     await send(mia, await make(mia, "Dino runner"), { type: "BUILD" });
 
     // Leo: one whose first build failed on every model, one ready, one built and then deleted.
@@ -104,7 +103,7 @@ export const kick = internalMutation({
       const owner = await ctx.db.get("accounts", row.accountId);
       const event = { noApp: { type: "BUILD" }, failed: { type: "RETRY" }, ready: { type: "EDIT", prompt: "Add a rainbow" } }[row.state.kind as string] as Parameters<typeof project.send>[2] | undefined;
       if (!owner || !event) continue;
-      done(await project.send(as(ctx, owner.subject), row._id, event), event.type);
+      await project.send(as(ctx, owner.subject), row._id, event);
       started.push(`${row.name}: ${event.type}`);
     }
     return started;
@@ -117,10 +116,6 @@ export const kick = internalMutation({
 // as it would in the app. For a seed only: a real function's identity is
 // whoever called it.
 const as = <Ctx extends { auth: Auth }>(ctx: Ctx, subject: string): Ctx => ({ ...ctx, auth: { ...ctx.auth, getUserIdentity: async () => ({ subject, issuer: "seed", tokenIdentifier: `seed|${subject}` }) } });
-function done<Result extends { status: string }>(result: Result, what: string) {
-  if (result.status !== "done") throw new Error(`The seed's ${what} was refused: ${JSON.stringify(result)}`);
-  return result as Extract<Result, { status: "done" }>;
-}
 
 // Removes every row, through the machines, so their deadlines go with them.
 // History stays, ending with each row's purge. Local use only.

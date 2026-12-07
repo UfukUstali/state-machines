@@ -74,7 +74,6 @@ describe("the clocks", () => {
     await advanceTime(s.t, 8 * HOUR + 60_000, 60_000);
     expect((await s.row()).firstResponseState).toEqual({ kind: "breached", breachedAt: expect.any(Number) });
     expect(await s.agent({ type: "AGENT_REPLY" })).toMatchObject({
-      status: "done",
       from: "open",
       to: "open",
     });
@@ -92,8 +91,12 @@ describe("the clocks", () => {
     await s.agent({ type: "AGENT_REPLY" });
     await advanceTime(s.t, 4 * HOUR + 60_000, 60_000);
     expect((await s.row()).resolutionState).toMatchObject({ kind: "breached" });
-    for (const send of [() => s.agent({ type: "ASK_CUSTOMER" }), s.reply, () => s.agent({ type: "SOLVE" })])
-      expect((await send()).status).toBe("done");
+    for (const [send, to] of [
+      [() => s.agent({ type: "ASK_CUSTOMER" }), "pending_customer"],
+      [s.reply, "open"],
+      [() => s.agent({ type: "SOLVE" }), "solved"],
+    ] as const)
+      expect((await send()).to).toBe(to);
     expect(await s.row()).toMatchObject({
       lifecycleState: { kind: "solved" },
       firstResponseState: { kind: "met" },
@@ -136,22 +139,20 @@ describe("the edges", () => {
 
   test("a customer's reply while open or on hold stays put: shared rules on each applicable state", async () => {
     const s = await setup();
-    expect(await s.reply()).toMatchObject({ status: "done", from: "open", to: "open" });
+    expect(await s.reply()).toMatchObject({ from: "open", to: "open" });
     await s.agent({ type: "HOLD", reason: "Waiting on the vendor" });
-    expect(await s.reply()).toMatchObject({ status: "done", from: "on_hold", to: "on_hold" });
+    expect(await s.reply()).toMatchObject({ from: "on_hold", to: "on_hold" });
     expect((await s.row()).lifecycleState).toEqual({ kind: "on_hold", reason: "Waiting on the vendor" });
   });
 
   test("only agents work a ticket, and only its customer replies", async () => {
     const s = await setup();
-    expect(await s.cara.mutation(api.ticket.tickets.agent, { ticketId: s.id, event: { type: "SOLVE" } })).toMatchObject({
-      status: "rejected",
+    expect(await errorOf(s.cara.mutation(api.ticket.tickets.agent, { ticketId: s.id, event: { type: "SOLVE" } }))).toMatchObject({
       code: "NOT_ALLOWED",
       reasons: ["Only support agents can do that."],
     });
     const dave = s.t.withIdentity({ subject: "dave" });
-    expect(await dave.mutation(api.ticket.tickets.customerReply, { ticketId: s.id })).toMatchObject({
-      status: "rejected",
+    expect(await errorOf(dave.mutation(api.ticket.tickets.customerReply, { ticketId: s.id }))).toMatchObject({
       code: "NOT_ALLOWED",
       reasons: ["Only the ticket's customer can do that."],
     });

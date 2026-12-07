@@ -23,10 +23,8 @@ async function setup(approvers = ["ana", "ben", "cat"]) {
   const documentId = await created(owner.mutation(api.approval.approvals.createDocument, { title: "Q3 budget" }));
   const submitted = await owner.mutation(api.approval.approvals.submit, { documentId, approvers });
   expect(submitted).toMatchObject({
-    status: "done",
     to: "in_review",
   });
-  if (submitted.status !== "done") throw new Error("Review was not submitted.");
   const ids = submitted.created.approvals ?? [];
   expect(ids).toHaveLength(approvers.length);
   const document = () => t.run(async (ctx) => (await ctx.db.get("documents", documentId))!);
@@ -65,7 +63,7 @@ describe("the join", () => {
     });
     await s.approve("ben");
     expect((await s.document()).state.kind).toBe("in_review");
-    expect(await s.approve("cat")).toMatchObject({ status: "done", to: "approved" });
+    expect(await s.approve("cat")).toMatchObject({ to: "approved" });
     expect((await s.document()).state).toMatchObject({ kind: "approved", round: 1 });
     // "Others still to decide" is still a step: the birth, the submit, then three approvals.
     expect((await listHistoryOf(s.t, "review", s.documentId)).map((step) => `${step.from}>${step.to}`)).toEqual([
@@ -84,7 +82,6 @@ describe("the join", () => {
     // One step, four rows: ben's approval, the document, and a fan-out to the
     // others. Ana has decided, so she refuses it, and the rejection stands.
     expect(await s.reject("ben", "The travel line is double counted.")).toMatchObject({
-      status: "done",
       to: "rejected",
     });
     // The receiver read the reason from the sending approval.
@@ -108,8 +105,7 @@ describe("the join", () => {
     await advanceTime(s.t, ESCALATE_AFTER_MS + 60_000, 60_000);
     expect(await s.notifications("olivia")).toEqual([]);
     expect(await errorOf(s.approve("cat"))).toMatchObject({ code: "NOT_FOUND" });
-    expect(await s.as("cat").run((ctx) => approval.send(ctx, cat, { type: "APPROVE" }))).toMatchObject({
-      status: "rejected",
+    expect(await errorOf(s.as("cat").run((ctx) => approval.send(ctx, cat, { type: "APPROVE" })))).toMatchObject({
       code: "NOT_ACCEPTED",
       reasons: ["cancelled is final. Nothing more can happen."],
     });
@@ -140,7 +136,7 @@ describe("the join", () => {
     expect(await errorOf(s.reject("ben", "Needs work"))).toContain("Close-round receiver bug");
     expect(await snapshot()).toEqual(before);
     broken.mockRestore();
-    expect(await s.reject("ben", "Needs work")).toMatchObject({ status: "done", to: "rejected" });
+    expect(await s.reject("ben", "Needs work")).toMatchObject({ to: "rejected" });
     expect((await s.approvals()).map((row) => row.state.kind)).toEqual(["cancelled", "rejected", "cancelled"]);
   });
 
@@ -165,8 +161,7 @@ describe("who can decide", () => {
     // Straight to the machine, signed in as someone else: the `approver`
     // role reads who's asking from ctx.auth, before any guard.
     const anas = (await s.decisionOf("ana"))!;
-    expect(await s.as("dan").run((ctx) => approval.send(ctx, anas._id, { type: "APPROVE" }))).toEqual({
-      status: "rejected",
+    expect(await errorOf(s.as("dan").run((ctx) => approval.send(ctx, anas._id, { type: "APPROVE" })))).toMatchObject({
       code: "NOT_ALLOWED",
       reasons: ["Only the assigned approver can decide."],
     });
@@ -187,8 +182,7 @@ describe("who can decide", () => {
   test("the owner submits: someone else's SUBMIT is refused by the review's role", async () => {
     const t = initConvexTest();
     const documentId = await created(t.withIdentity({ subject: "olivia" }).mutation(api.approval.approvals.createDocument, { title: "Plan" }));
-    expect(await t.withIdentity({ subject: "ana" }).mutation(api.approval.approvals.submit, { documentId, approvers: ["ana"] })).toEqual({
-      status: "rejected",
+    expect(await errorOf(t.withIdentity({ subject: "ana" }).mutation(api.approval.approvals.submit, { documentId, approvers: ["ana"] }))).toMatchObject({
       code: "NOT_ALLOWED",
       reasons: ["Only the document's owner can do that."],
     });
@@ -201,13 +195,11 @@ describe("who can decide", () => {
     const reassign = (who: ReturnType<typeof s.as>, approverId: string) =>
       who.mutation(api.approval.approvals.reassign, { approvalId: anas, approverId });
 
-    expect(await reassign(s.as("ben"), "dan")).toMatchObject({
-      status: "rejected",
+    expect(await errorOf(reassign(s.as("ben"), "dan"))).toMatchObject({
       code: "NOT_ALLOWED",
       reasons: ["Only the document's owner or an admin can reassign an approval."],
     });
-    expect(await reassign(s.owner, "ben")).toMatchObject({
-      status: "rejected",
+    expect(await errorOf(reassign(s.owner, "ben"))).toMatchObject({
       code: "GUARD_BLOCKED",
       reasons: ["They're already an approver in this round."],
     });

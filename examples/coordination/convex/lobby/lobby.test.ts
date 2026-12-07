@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { machines } from "../machines";
-import { advanceTime, codeOf, listHistoryOf, initConvexTest, getInternalCtx } from "../test.setup";
+import { advanceTime, codeOf, errorDataOf, listHistoryOf, initConvexTest, getInternalCtx } from "../test.setup";
 import { COUNTDOWN_MS, match } from "./match";
 import { player } from "./player";
 
@@ -22,11 +22,7 @@ afterEach(() => {
 async function setup({ minPlayers = 2, maxPlayers = 4 } = {}) {
   const t = initConvexTest();
   const { matchId, playerId: mia } = await t.mutation(api.lobby.functions.createMatch, { name: "Friday night", host: "Mia", minPlayers, maxPlayers });
-  const join = async (name: string) => {
-    const result = await t.mutation(api.lobby.functions.join, { matchId, name });
-    if (!("playerId" in result)) throw new Error(`${name} couldn't join: ${JSON.stringify(result)}`);
-    return result.playerId;
-  };
+  const join = async (name: string) => (await t.mutation(api.lobby.functions.join, { matchId, name })).playerId;
   const ready = (...ids: Id<"players">[]) => Promise.all(ids.map((playerId) => t.mutation(api.lobby.functions.ready, { playerId })));
   const leave = (playerId: Id<"players">) => t.mutation(api.lobby.functions.leave, { playerId });
   // The player's identity is who's asking.
@@ -42,7 +38,7 @@ async function countingDown() {
   const ann = await m.join("Ann");
   const bo = await m.join("Bo");
   await m.ready(m.mia, ann, bo);
-  expect((await m.start(m.mia)).status).toBe("done");
+  expect(await m.start(m.mia)).toMatchObject({ from: "waiting", to: "countdown" });
   return { ...m, ann, bo };
 }
 
@@ -51,9 +47,9 @@ describe("the lobby", () => {
     const m = await setup();
     expect(await m.state()).toEqual({ kind: "waiting", host: m.mia });
     const ann = await m.join("Ann");
-    expect(await m.start(m.mia)).toMatchObject({ status: "rejected", reasons: ["Not everyone is ready."] });
+    expect(await errorDataOf(m.start(m.mia))).toMatchObject({ code: "GUARD_BLOCKED", reasons: ["Not everyone is ready."] });
     await m.ready(m.mia, ann);
-    expect(await m.start(ann)).toMatchObject({ status: "rejected", reasons: ["Only the host can start the match."] });
+    expect(await errorDataOf(m.start(ann))).toMatchObject({ code: "NOT_ALLOWED", reasons: ["Only the host can start the match."] });
     // Each caller's buttons: the host's START is allowed, a guest's isn't.
     const startFor = async (playerId: Id<"players">) =>
       (await m.t.withIdentity({ subject: playerId }).query(api.lobby.functions.nextSteps, { matchId: m.matchId }))!.events.find(
@@ -67,7 +63,7 @@ describe("the lobby", () => {
     const steps = await m.t.query(api.lobby.functions.nextSteps, { matchId: m.matchId });
     expect(steps!.timers).toEqual([{ event: "GO", dueAt: Date.now() + COUNTDOWN_MS }]);
     // Nobody joins a match that's counting down.
-    expect(await m.t.mutation(api.lobby.functions.join, { matchId: m.matchId, name: "Late" })).toMatchObject({ status: "rejected", code: "NOT_ACCEPTED" });
+    expect(await errorDataOf(m.t.mutation(api.lobby.functions.join, { matchId: m.matchId, name: "Late" }))).toMatchObject({ code: "NOT_ACCEPTED" });
 
     await advanceTime(m.t, COUNTDOWN_MS);
     // The timer's step, and its links to every ready player, in one transaction.
@@ -78,8 +74,8 @@ describe("the lobby", () => {
   test("hands back the typed player ID JOIN created, without a lookup", async () => {
     const m = await setup();
     const result = await m.t.mutation(api.lobby.functions.join, { matchId: m.matchId, name: "Ann" });
-    expect(result).toMatchObject({ status: "done" });
-    const ann = (result as { playerId: Id<"players"> }).playerId;
+    expect(result).toMatchObject({ from: "waiting", to: "waiting" });
+    const ann = result.playerId;
     expect(await m.t.run(async (ctx) => (await ctx.db.get("players", ann))!.name)).toBe("Ann");
     expect((await listHistoryOf(m.t, "player", ann))[0]).toMatchObject({ event: "SEAT", from: "start", to: "joined", by: `match:${m.matchId}` });
   });
@@ -87,8 +83,8 @@ describe("the lobby", () => {
   test("refuses a player over the limit", async () => {
     const m = await setup({ maxPlayers: 2 });
     await m.join("Ann");
-    expect(await m.t.mutation(api.lobby.functions.join, { matchId: m.matchId, name: "Bo" })).toMatchObject({
-      status: "rejected",
+    expect(await errorDataOf(m.t.mutation(api.lobby.functions.join, { matchId: m.matchId, name: "Bo" }))).toMatchObject({
+      code: "GUARD_BLOCKED",
       reasons: ["The match is full."],
     });
   });
@@ -141,7 +137,7 @@ describe("the match", () => {
     // Others are still playing: the match notes it and changes nothing. A
     // stay-put step with nothing changed writes no row, only its history.
     expect(await m.leave(m.ann)).toMatchObject({
-      status: "done",
+      from: "playing",
       to: "left",
     });
     expect(await m.state()).toEqual(before);
@@ -151,13 +147,13 @@ describe("the match", () => {
 
     const last = await m.leave(m.bo);
     expect(last).toMatchObject({
-      status: "done",
+      from: "playing",
       to: "left",
     });
     expect(await m.state()).toEqual({ kind: "finished", winner: m.mia, finishedAt: Date.now() });
     expect(await m.seats(m.mia, m.ann, m.bo)).toEqual(["won", "left", "left"]);
     // The winner's out of the match: `won` takes no LEAVE.
-    expect(await m.leave(m.mia)).toMatchObject({ status: "rejected", code: "NOT_ACCEPTED" });
+    expect(await errorDataOf(m.leave(m.mia))).toMatchObject({ code: "NOT_ACCEPTED" });
   });
 
   test("a plain send can't skip telling the winner", async () => {
@@ -182,7 +178,7 @@ describe("the match", () => {
     expect(await m.seats(m.mia)).toEqual(["playing"]);
     // Her LEAVE: the finished match refuses PLAYER_LEFT, the link ignores it, and she leaves anyway.
     expect(await m.leave(m.mia)).toMatchObject({
-      status: "done",
+      from: "playing",
       to: "left",
     });
     expect(await m.seats(m.mia)).toEqual(["left"]);
@@ -192,7 +188,7 @@ describe("the match", () => {
   test("a missing parent cannot prevent a player from leaving", async () => {
     const m = await setup();
     await m.t.run(async (ctx) => match.purge(await getInternalCtx(machines, ctx), m.matchId, { force: true }));
-    expect(await m.leave(m.mia)).toMatchObject({ status: "done", to: "left" });
+    expect(await m.leave(m.mia)).toMatchObject({ from: "joined", to: "left" });
     expect((await listHistoryOf(m.t, "player", m.mia))[0]).toMatchObject({ kind: "ignored", reasons: [expect.stringContaining("No matches row")] });
   });
 
@@ -203,7 +199,7 @@ describe("the match", () => {
     // Say LEAVE always used ignore, with no matchActive branch.
     vi.spyOn(callbacks(player).guards, "matchActive").mockResolvedValueOnce(false);
     vi.spyOn(callbacks(match).effects, "finish").mockImplementationOnce(async () => ({ kind: "finished", winner: m.ann, finishedAt: Date.now() }));
-    expect(await m.leave(m.bo)).toMatchObject({ status: "done", to: "left" });
+    expect(await m.leave(m.bo)).toMatchObject({ from: "playing", to: "left" });
     expect((await m.state()).kind).toBe("in_progress");
     expect(await m.seats(m.mia, m.bo)).toEqual(["playing", "left"]);
     expect((await listHistoryOf(m.t, "player", m.bo))[0]).toMatchObject({ kind: "ignored", reasons: [expect.stringContaining("step sent WON")] });
@@ -220,7 +216,7 @@ describe("the match", () => {
     // for a finished or missing match, so this bug stays visible.
     expect((await m.state()).kind).toBe("in_progress");
     expect(await m.seats(m.mia, m.bo)).toEqual(["playing", "playing"]);
-    expect((await m.leave(m.bo)).status).toBe("done");
+    expect(await m.leave(m.bo)).toMatchObject({ from: "playing", to: "left" });
     expect(await m.seats(m.mia)).toEqual(["won"]);
   });
 

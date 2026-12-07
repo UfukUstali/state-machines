@@ -4,7 +4,9 @@ You create a row with `create` and move it along with `send`, from inside your o
 
 ```ts
 // convex/orders.ts
+import { query } from "./_generated/server";
 import { mutation } from "./functions";
+import { order } from "./order"; // the machine from step 3
 
 export const place = mutation({
   args: { customer: v.string() },
@@ -34,14 +36,16 @@ export const nextSteps = query({
 
 This is super useful for human-friendly UIs.
 
-If a state transition isn't allowed, `send` doesn't throw. It tells you why, and the row stays as it was:
+If a state transition isn't allowed, `send` throws a `ConvexError` with why, so the whole mutation rolls back and nothing half-saves:
 
 ```ts
 {
-  status: "rejected",
   code: "GUARD_BLOCKED",
+  message: "That's already four sugars.",
   reasons: ["That's already four sugars."],
 }
 ```
+
+If you'd rather get a `{ status: "rejected", ... }` result back instead of throwing (say, for a UI button), call `order.trySend` or `order.tryCreate`.
 
 Again useful for humans and diagrams... speaking of which..

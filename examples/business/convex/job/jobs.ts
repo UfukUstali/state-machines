@@ -32,7 +32,7 @@ export const claim = internalMutation({
       .take(50);
     for (const row of queued) {
       if (row.state.kind !== "queued") continue;
-      const result = await job.send(ctx, row._id, { type: "START", workerId });
+      const result = await job.trySend(ctx, row._id, { type: "START", workerId });
       if (result.status === "done") return { jobId: row._id, prompt: row.prompt, attempt: row.state.attempt };
     }
     return null;

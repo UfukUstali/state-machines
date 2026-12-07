@@ -53,11 +53,9 @@ export async function errorOf(promise: Promise<unknown>) {
   return "no error";
 }
 
-/** The ID of a row a create made, or an error saying why it wasn't made. */
-export async function created<R>(result: Promise<R>) {
-  const done = (await result) as { status: string; id?: unknown };
-  if (done.status !== "done") throw new Error(`Not created: ${JSON.stringify(done)}`);
-  return done.id as R extends { id: infer Id } ? Id : never;
+/** The ID of a row a create made. */
+export async function created<R extends { id: unknown }>(result: Promise<R>): Promise<R["id"]> {
+  return (await result).id;
 }
 
 /** A mug with 5 in stock, and ana's order for one of them. */

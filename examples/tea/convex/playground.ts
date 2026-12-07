@@ -75,7 +75,7 @@ async function placeOne(ctx: Writer): Promise<Said> {
   }
   const inUse = new Set(rows.filter((row) => row._id !== made?._id).map((row) => row.customer));
   const customer = CUSTOMERS.find((name) => !inUse.has(name)) ?? CUSTOMERS[rows.length % CUSTOMERS.length];
-  const placed = await order.create(ctx, { customer }, { type: "PLACE" });
+  const placed = await order.tryCreate(ctx, { customer }, { type: "PLACE" });
   if (placed.status !== "done") return { ok: false, said: `Couldn't place an order: ${placed.reasons.join(" ")}` };
   const room = made ? `, after clearing ${made.customer}'s ${made.state.kind} order to make room` : "";
   return { ok: true, said: `Placed an order for ${customer}${room}.`, orderId: placed.id };
@@ -97,14 +97,14 @@ export const nextMove = mutation({
     // Ready longest is the soonest to go cold, and waiting longest the soonest to be refunded.
     const ready = await ctx.db.query("orders").withIndex("by_state_collectBy", (q) => q.eq("state.kind", "ready")).first();
     if (ready) {
-      const sent = await order.send(ctx, ready._id, { type: "COLLECT" });
+      const sent = await order.trySend(ctx, ready._id, { type: "COLLECT" });
       return sent.status === "done" ? { ok: true, said: `${ready.customer} collected their tea.`, orderId: ready._id } : { ok: false, said: sent.reasons.join(" ") };
     }
     const waiting = await ctx.db.query("orders").withIndex("by_state_startBy", (q) => q.eq("state.kind", "waiting")).first();
     if (waiting) {
       const busy = (await ctx.db.query("orders").withIndex("by_state_steepUntil", (q) => q.eq("state.kind", "steeping")).take(STAFF.length)).length;
       const madeBy = STAFF[busy % STAFF.length];
-      const sent = await order.send(ctx, waiting._id, { type: "START", madeBy });
+      const sent = await order.trySend(ctx, waiting._id, { type: "START", madeBy });
       return sent.status === "done" ? { ok: true, said: `${madeBy} started ${waiting.customer}'s tea.`, orderId: waiting._id } : { ok: false, said: sent.reasons.join(" ") };
     }
     return await placeOne(ctx);

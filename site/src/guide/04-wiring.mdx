@@ -6,6 +6,8 @@ With timers, you also hand it the functions the component's loop calls to find a
 
 ```ts
 // convex/machines.ts
+import { order } from "./order"; // the machine from step 3
+
 export const machines: Machines<typeof schema> = defineMachines(schema, [order], {
   component: components.stateMachines,
   // This file, for the functions the library calls back, exported below.
@@ -29,3 +31,5 @@ export const { mutation, internalMutation, internalQuery } = machines;
 ```
 
 These builders give you a `ctx.db` that <Mark>won't let you write a machine's state directly</Mark>. This is another layer of guardrails that prevent your agent from making mistakes.
+
+They keep the same names as Convex's own builders (the `convex-helpers` custom-function pattern) so existing code only changes the import path, and if you already wrap `mutation` for auth or triggers you can pass yours into `defineMachines`.

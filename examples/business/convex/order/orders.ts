@@ -40,7 +40,7 @@ export const fulfill = mutation({
 export const providerEvent = internalMutation({
   args: { orderId: v.id("orders"), eventId: v.string(), event: payment.events.server },
   handler: async (ctx, { orderId, eventId, event }) =>
-    (await firstDelivery(ctx, `payment:${eventId}`, { orderId, event })) ? await payment.send(ctx, orderId, event) : { status: "duplicate" as const },
+    (await firstDelivery(ctx, `payment:${eventId}`, { orderId, event })) ? await payment.trySend(ctx, orderId, event) : { status: "duplicate" as const },
 });
 
 // What each machine lets this caller do next, and why not. Reactive: both

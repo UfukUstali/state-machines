@@ -31,7 +31,7 @@ export const providerEvent = internalMutation({
   args: { subscriptionId: v.id("subscriptions"), eventId: v.string(), event: subscription.events.server },
   handler: async (ctx, { subscriptionId, eventId, event }) =>
     (await firstDelivery(ctx, `subscription:${eventId}`, { subscriptionId, event }))
-      ? await subscription.send(ctx, subscriptionId, event)
+      ? await subscription.trySend(ctx, subscriptionId, event)
       : { status: "duplicate" as const },
 });
 

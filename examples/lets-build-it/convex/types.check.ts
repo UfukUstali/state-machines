@@ -73,9 +73,11 @@ export async function senders() {
   await project.send(ctx, versionId, { type: "BUILD" });
   // A step says what it created, typed by table.
   const result = await project.send(ctx, projectId, { type: "BUILD" });
-  if (result.status === "done") assert<Equal<typeof result.created, { projects?: Id<"projects">[]; versions?: Id<"versions">[] }>>();
+  assert<Equal<typeof result.created, { projects?: Id<"projects">[]; versions?: Id<"versions">[] }>>();
   // The validators an endpoint's `returns` takes are the results' own types.
   assert<Equal<Infer<typeof project.results.send>, typeof result>>();
+  const tried = await project.trySend(ctx, projectId, { type: "BUILD" });
+  assert<Equal<Infer<typeof project.results.trySend>, typeof tried>>();
   assert<Equal<Infer<typeof project.results.inspect>, Awaited<ReturnType<typeof project.inspect>>>>();
   // @ts-expect-error the code behind the names isn't part of the machine
   void project.implementation;
@@ -128,7 +130,10 @@ export const cannotStep = machines.internalQuery({
 // A row is born by a start event, with its own fields: the machine picks the state.
 export async function creates() {
   const result = await project.create(ctx, { accountId, name: "Quiz", nextNumber: 1 }, { type: "CREATE" });
-  if (result.status === "done") assert<Equal<typeof result.id, Id<"projects">>>();
+  assert<Equal<typeof result.id, Id<"projects">>>();
+  assert<Equal<Infer<typeof project.results.create>, typeof result>>();
+  const tried = await project.tryCreate(ctx, { accountId, name: "Quiz", nextNumber: 1 }, { type: "CREATE" });
+  assert<Equal<Infer<typeof project.results.tryCreate>, typeof tried>>();
   await project.create(internalCtx, { accountId, name: "Quiz", nextNumber: 1 }, { type: "IMPORT" });
   // @ts-expect-error IMPORT is the server's: a public mutation can't import
   await project.create(ctx, { accountId, name: "Quiz", nextNumber: 1 }, { type: "IMPORT" });

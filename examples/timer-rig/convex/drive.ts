@@ -36,19 +36,10 @@ async function note(db: Db, id: Id<"orders">) {
   });
   return state[timed.at] as number;
 }
-async function created(result: Promise<{ status: string; id?: Id<"orders"> }>) {
-  const done = await result;
-  if (done.status !== "done")
-    throw new Error(`Not created: ${JSON.stringify(done)}`);
-  return done.id!;
-}
-
 export const place = mutation({
   args: { customer: v.string() },
   handler: async (ctx, { customer }) => {
-    const id = await created(
-      order.create(ctx, { customer }, { type: "PLACE" }),
-    );
+    const { id } = await order.create(ctx, { customer }, { type: "PLACE" });
     await note(ctx.db as unknown as Db, id);
     return id;
   },
@@ -58,9 +49,7 @@ export const place = mutation({
 export const placeTimed = mutation({
   args: { customer: v.string() },
   handler: async (ctx, { customer }) => {
-    const id = await created(
-      order.create(ctx, { customer }, { type: "PLACE" }),
-    );
+    const { id } = await order.create(ctx, { customer }, { type: "PLACE" });
     return { id, dueAt: (await note(ctx.db as unknown as Db, id))! };
   },
 });
@@ -71,8 +60,10 @@ export const placeMany = mutation({
   handler: async (ctx, { prefix, count }) => {
     const ids: Id<"orders">[] = [];
     for (let index = 0; index < count; index++) {
-      const id = await created(
-        order.create(ctx, { customer: `${prefix}${index}` }, { type: "PLACE" }),
+      const { id } = await order.create(
+        ctx,
+        { customer: `${prefix}${index}` },
+        { type: "PLACE" },
       );
       await note(ctx.db as unknown as Db, id);
       ids.push(id);
@@ -104,9 +95,7 @@ export const collect = mutation({
 export const fourShots = mutation({
   args: { customer: v.string() },
   handler: async (ctx, { customer }) => {
-    const id = await created(
-      order.create(ctx, { customer }, { type: "PLACE" }),
-    );
+    const { id } = await order.create(ctx, { customer }, { type: "PLACE" });
     for (let shot = 1; shot < 4; shot++)
       await order.send(ctx, id, { type: "ADD_SHOT" });
     await order.send(ctx, id, { type: "START", barista: "sam" });
@@ -281,8 +270,7 @@ export const relayChain = mutation({
         { name: `${name}-${index}`, ...(next ? { next } : {}) },
         { type: "JOIN" },
       );
-      if (made.status !== "done") throw new Error(JSON.stringify(made));
-      next = made.id!;
+      next = made.id;
       ids.unshift(next);
     }
     const head = await relay.create(
@@ -290,8 +278,7 @@ export const relayChain = mutation({
       { name: `${name}-0`, ...(next ? { next } : {}) },
       { type: "ARM" },
     );
-    if (head.status !== "done") throw new Error(JSON.stringify(head));
-    return [head.id!, ...ids];
+    return [head.id, ...ids];
   },
 });
 

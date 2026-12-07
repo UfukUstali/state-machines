@@ -47,15 +47,21 @@ async function settle(t: Test) {
   }
 }
 
-/** A ConvexError's code, "ok", or another error's message. */
-export async function codeOf(promise: Promise<unknown>) {
+/** A ConvexError's data, "ok", or another error's message. */
+export async function errorDataOf(promise: Promise<unknown>) {
   try {
     await promise;
     return "ok";
   } catch (caught) {
-    if (caught instanceof ConvexError) return (caught.data as { code: string }).code;
+    if (caught instanceof ConvexError) return caught.data;
     return caught instanceof Error ? caught.message : String(caught);
   }
+}
+
+/** A ConvexError's code, "ok", or another error's message. */
+export async function codeOf(promise: Promise<unknown>) {
+  const data = await errorDataOf(promise);
+  return typeof data === "object" && data && "code" in data ? (data as { code: string }).code : data;
 }
 
 /** A row's history, newest first, as the history component keeps it. Empty for a machine with `history: false`. */

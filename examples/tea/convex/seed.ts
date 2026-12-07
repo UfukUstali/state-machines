@@ -19,14 +19,9 @@ export const seed = rawInternalMutation({
   returns: v.null(),
   handler: async (ctx) => {
     if (await ctx.db.query("orders").first()) return null;
-    const place = async (customer: string) => {
-      const placed = await order.create(ctx, { customer }, { type: "PLACE" });
-      if (placed.status !== "done") throw new Error(`Couldn't place ${customer}'s order: ${placed.reasons.join(" ")}`);
-      return placed.id;
-    };
+    const place = async (customer: string) => (await order.create(ctx, { customer }, { type: "PLACE" })).id;
     const send = async (id: Awaited<ReturnType<typeof place>>, event: Parameters<typeof order.send>[2]) => {
-      const sent = await order.send(ctx, id, event);
-      if (sent.status !== "done") throw new Error(`The seed's ${event.type} was refused: ${sent.reasons.join(" ")}`);
+      await order.send(ctx, id, event);
     };
 
     await place("Ava");

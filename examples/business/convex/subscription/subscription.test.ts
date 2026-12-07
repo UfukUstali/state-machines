@@ -78,16 +78,15 @@ describe("the subscription's own timers", () => {
       ["basic", "pro", 20],
       ["pro", "basic", -10],
     ]);
-    expect(await s.change({ type: "CHANGE_PLAN", plan: "basic" })).toMatchObject({
-      status: "rejected",
+    expect(await errorOf(s.change({ type: "CHANGE_PLAN", plan: "basic" }))).toMatchObject({
+      code: "GUARD_BLOCKED",
       reasons: ["It's on that plan already."],
     });
   });
 
   test("paused until a date, then active again; and resumed early", async () => {
     const s = await activeSetup();
-    expect(await s.change({ type: "PAUSE", resumeAt: Date.now() - 1 })).toMatchObject({
-      status: "rejected",
+    expect(await errorOf(s.change({ type: "PAUSE", resumeAt: Date.now() - 1 }))).toMatchObject({
       code: "GUARD_BLOCKED",
       reasons: ["Pick a date to resume in the future."],
     });
@@ -117,11 +116,13 @@ describe("the subscription's own timers", () => {
     expect(await s.timers()).toMatchObject([{ event: "RESUME_DUE", dueAt: resumeAt }]);
     // The `customer` role refuses another account, with no check in the endpoint.
     expect(
-      await s.t.withIdentity({ subject: "intruder" }).mutation(api.subscription.subscriptions.change, {
-        subscriptionId: s.id,
-        event: { type: "CANCEL" },
-      }),
-    ).toEqual({ status: "rejected", code: "NOT_ALLOWED", reasons: ["Only the subscribed account can do that."] });
+      await errorOf(
+        s.t.withIdentity({ subject: "intruder" }).mutation(api.subscription.subscriptions.change, {
+          subscriptionId: s.id,
+          event: { type: "CANCEL" },
+        }),
+      ),
+    ).toMatchObject({ code: "NOT_ALLOWED", reasons: ["Only the subscribed account can do that."] });
   });
 });
 
@@ -308,12 +309,14 @@ test("a direct server send updates the watermark too, so an older endpoint webho
 test("two plan changes in a row both apply: send has no precondition on the state", async () => {
   const s = await activeSetup();
   expect(await s.customer.run((ctx) => subscription.send(ctx, s.id, { type: "CHANGE_PLAN", plan: "pro" }))).toMatchObject({
-    status: "done",
+    from: "active",
+    to: "active",
   });
   // Both intentions apply to the current row. To refuse a stale one, put a
   // revision in the event and check it in a guard.
   expect(await s.customer.run((ctx) => subscription.send(ctx, s.id, { type: "CHANGE_PLAN", plan: "basic" }))).toMatchObject({
-    status: "done",
+    from: "active",
+    to: "active",
   });
   expect(await s.adjustments()).toHaveLength(2);
 });
@@ -327,7 +330,7 @@ test("a cancellation from a page loaded before a renewal still applies after it"
   expect(await s.row()).toMatchObject({ state: { kind: "active", periodEnd } });
   // The customer saw another period, but the same kind of state, and nothing
   // checks what they saw.
-  expect(await s.change({ type: "CANCEL" })).toMatchObject({ status: "done", to: "canceled" });
+  expect(await s.change({ type: "CANCEL" })).toMatchObject({ to: "canceled" });
   expect(seen.periodEnd).not.toBe(periodEnd);
 });
 

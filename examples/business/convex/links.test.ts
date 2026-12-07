@@ -143,7 +143,6 @@ test("SOLVE fails when an ignored SLA receiver has a bug, undoing even the earli
   expect(await t.run((ctx) => ctx.db.query("notifications").collect())).toEqual([]);
   broken.mockRestore();
   expect(await agent.mutation(api.ticket.tickets.agent, { ticketId: id, event: { type: "SOLVE" } })).toMatchObject({
-    status: "done",
     to: "solved",
     created: {},
   });
@@ -202,7 +201,6 @@ test("send reports the source's final state after an ignored receiver links back
   const t = withComponent(convexTest(isolationSchema, modules));
   await t.mutation(makeFunctionReference<"mutation">("isolationProbe.fixture:create"), {});
   expect(await t.mutation(makeFunctionReference<"mutation">("isolationProbe.fixture:go"), {})).toEqual({
-    status: "done",
     from: "running",
     to: "done",
     created: {},

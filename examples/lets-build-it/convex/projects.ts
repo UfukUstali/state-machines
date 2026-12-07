@@ -40,14 +40,14 @@ export const send = mutation({
 // so a refused one runs again if the pipeline retries it.
 export const report = internalMutation({
   args: { versionId: v.id("versions"), event: version.events.server, reportId: v.string() },
-  returns: v.union(version.results.send, v.object({ status: v.literal("duplicate") })),
+  returns: v.union(version.results.trySend, v.object({ status: v.literal("duplicate") })),
   handler: async (ctx, { versionId, event, reportId }) => {
     const seen = await ctx.db
       .query("reports")
       .withIndex("by_version", (q) => q.eq("versionId", versionId).eq("reportId", reportId))
       .unique();
     if (seen) return { status: "duplicate" as const };
-    const result = await version.send(ctx, versionId, event);
+    const result = await version.trySend(ctx, versionId, event);
     if (result.status === "done") await ctx.db.insert("reports", { versionId, reportId });
     return result;
   },

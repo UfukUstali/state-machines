@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 type Counter = { state: { kind: string; ticks?: number; tickAt?: number; lateAt?: number } };
-const create = makeFunctionReference<"mutation", Record<string, never>, { status: "done"; id: string }>("timerProbe.fixture:create");
+const create = makeFunctionReference<"mutation", Record<string, never>, { id: string; from: "start"; to: string }>("timerProbe.fixture:create");
 const keep = makeFunctionReference<"mutation", { id: string }>("timerProbe.fixture:keep");
 const stick = makeFunctionReference<"mutation", { id: string }>("timerProbe.fixture:stick");
 const finish = makeFunctionReference<"mutation", { id: string }>("timerProbe.fixture:finish");

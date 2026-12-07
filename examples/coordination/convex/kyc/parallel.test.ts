@@ -1,7 +1,7 @@
 import { makeFunctionReference } from "convex/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { machines } from "../machines";
-import { advanceTime, codeOf, initConvexTest, getInternalCtx, timersOf } from "../test.setup";
+import { advanceTime, codeOf, errorDataOf, initConvexTest, getInternalCtx, timersOf } from "../test.setup";
 import { LINK_MS } from "./kyc";
 import { access, onboarding } from "./parallel";
 
@@ -21,7 +21,6 @@ async function setup() {
   const t = initConvexTest();
   // One event starts both machines on the row, each in its own start state.
   const created = await t.withIdentity(USER).run((ctx) => onboarding.create(ctx, { email: "mia@example.com", subject: USER.subject }, { type: "SIGN_UP" }));
-  if (created.status !== "done") throw new Error(`Not signed up: ${JSON.stringify(created)}`);
   const id = created.id;
   const row = async () => (await t.run((ctx) => ctx.db.get("members", id)))!;
   const user = (event: UserEvent) => t.withIdentity(USER).run((ctx) => onboarding.send(ctx, id, event));
@@ -37,7 +36,7 @@ describe("suspension as a second machine on the row", () => {
   test("resending moves the deadline and the old expiry never wins", async () => {
     const m = await setup();
     await advanceTime(m.t, 10 * 60_000);
-    expect((await m.user({ type: "RESEND" })).status).toBe("done");
+    expect(await m.user({ type: "RESEND" })).toMatchObject({ from: "email_unverified", to: "email_unverified" });
     expect(await timersOf(m.t, "onboarding", m.id)).toEqual([{ event: "LINK_EXPIRED", dueAt: Date.now() + LINK_MS }]);
     await advanceTime(m.t, 10 * 60_000);
     expect((await m.row()).onboardingState.kind).toBe("email_unverified");
@@ -52,7 +51,7 @@ describe("suspension as a second machine on the row", () => {
     await m.suspend();
     expect(await m.row()).toMatchObject({ onboardingState: before, accessState: { kind: "suspended", reason: "Chargeback" } });
     // Only an admin can: the role's check, before any guard.
-    expect(await m.t.withIdentity(USER).run((ctx) => access.send(ctx, m.id, { type: "LIFT" }))).toMatchObject({
+    expect(await errorDataOf(m.t.withIdentity(USER).run((ctx) => access.send(ctx, m.id, { type: "LIFT" })))).toMatchObject({
       code: "NOT_ALLOWED",
       reasons: ["Only an admin can do that."],
     });
@@ -65,7 +64,7 @@ describe("suspension as a second machine on the row", () => {
     await m.user({ type: "VERIFY_EMAIL", token: link.token });
 
     await m.suspend();
-    expect(await m.user({ type: "START_IDENTITY" })).toMatchObject({ status: "rejected", reasons: ["The account is suspended."] });
+    expect(await errorDataOf(m.user({ type: "START_IDENTITY" }))).toMatchObject({ code: "GUARD_BLOCKED", reasons: ["The account is suspended."] });
     const steps = (await m.t.withIdentity(USER).run((ctx) => onboarding.inspect(ctx, m.id)))!;
     expect(steps.events.find((step) => step.event === "START_IDENTITY")).toMatchObject({ allowed: false, reasons: ["The account is suspended."] });
     await m.lift();
@@ -80,10 +79,10 @@ describe("suspension as a second machine on the row", () => {
     expect(await codeOf(m.t.withIdentity(USER).mutation(approve, { id: m.id, inquiryId: pending.inquiryId }))).toBe("INTERNAL_ONLY");
     expect((await m.row()).onboardingState.kind).toBe("identity_pending");
     // No `suspended` copy of identity_pending's transitions, and no second index.
-    expect((await m.provider({ type: "IDENTITY_APPROVED", inquiryId: pending.inquiryId })).status).toBe("done");
+    expect(await m.provider({ type: "IDENTITY_APPROVED", inquiryId: pending.inquiryId })).toMatchObject({ from: "identity_pending", to: "verified" });
     expect((await m.row()).onboardingState.kind).toBe("verified");
     // Lifting is one step, whatever onboarding did meanwhile.
-    expect((await m.lift()).status).toBe("done");
+    expect(await m.lift()).toMatchObject({ from: "suspended", to: "active" });
     expect((await m.row()).accessState).toEqual({ kind: "active" });
   });
 
@@ -92,7 +91,7 @@ describe("suspension as a second machine on the row", () => {
     await m.suspend();
     const token = (await m.row()).onboardingState;
     if (token.kind !== "email_unverified") throw new Error("No link.");
-    expect(await m.user({ type: "VERIFY_EMAIL", token: token.token })).toMatchObject({ status: "rejected", reasons: ["The account is suspended."] });
+    expect(await errorDataOf(m.user({ type: "VERIFY_EMAIL", token: token.token }))).toMatchObject({ code: "GUARD_BLOCKED", reasons: ["The account is suspended."] });
     // The link's timer runs on while suspended: a different answer from
     // kyc.ts, where suspending stops it and lifting starts a fresh one.
     await advanceTime(m.t, LINK_MS);

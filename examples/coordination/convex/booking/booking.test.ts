@@ -3,7 +3,7 @@ import { makeFunctionReference } from "convex/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { advanceTime, codeOf, listHistoryOf, initConvexTest, timersOf } from "../test.setup";
+import { advanceTime, codeOf, errorDataOf, listHistoryOf, initConvexTest, timersOf } from "../test.setup";
 import { booking, HOLD_MS, OFFER_MS } from "./booking";
 
 // Scenario 1: holds, payment, the waitlist and its offers, on convex-test's
@@ -35,7 +35,6 @@ async function setup(capacity: number) {
   const customers = new Map<string, string>();
   const request = async (customer: string) => {
     const result = await as(customer).mutation(api.booking.functions.request, { slotId, customer });
-    if (result.status !== "done") throw new Error(`${customer} wasn't booked: ${JSON.stringify(result)}`);
     customers.set(result.id, customer);
     return result.id;
   };
@@ -57,7 +56,7 @@ describe("a booking", () => {
     expect(await b.state(mia)).toEqual({ kind: "held", holdUntil: Date.now() + HOLD_MS });
 
     await advanceTime(b.t, HOLD_MS - 60_000);
-    expect((await b.pay(mia)).status).toBe("done");
+    expect(await b.pay(mia)).toMatchObject({ from: "held", to: "confirmed" });
     expect(await b.state(mia)).toEqual({ kind: "confirmed", paymentId: "pay_1", paid: 40 });
 
     // Paying left `held`, and its deadline with it.
@@ -80,9 +79,9 @@ describe("a booking", () => {
     const mia = await b.request("Mia");
     await advanceTime(b.t, HOLD_MS);
     expect(await b.state(mia)).toEqual({ kind: "expired", lapsed: "hold" });
-    expect(await b.pay(mia)).toMatchObject({
-      status: "rejected",
+    expect(await errorDataOf(b.pay(mia))).toEqual({
       code: "NOT_ACCEPTED",
+      message: "expired is final. Nothing more can happen.",
       reasons: ["expired is final. Nothing more can happen."],
     });
   });
@@ -94,7 +93,7 @@ describe("a booking", () => {
     await b.pay(mia);
     expect(await b.as("Mia").mutation(api.booking.functions.send, { bookingId: mia, event: { type: "CANCEL" }, expectedState: held })).toEqual({ status: "stale" });
     expect((await b.state(mia)).kind).toBe("confirmed");
-    expect(await b.send(mia, { type: "CANCEL" })).toMatchObject({ status: "done" });
+    expect(await b.send(mia, { type: "CANCEL" })).toMatchObject({ from: "confirmed", to: "cancelled" });
   });
 
   test("a customer can't say they paid: PAY is a server event", async () => {
@@ -111,13 +110,13 @@ describe("a booking", () => {
     const b = await setup(1);
     const mia = await b.request("Mia");
     await b.pay(mia);
-    expect(await b.desk(mia, { type: "NO_SHOW" })).toMatchObject({
-      status: "rejected",
+    expect(await errorDataOf(b.desk(mia, { type: "NO_SHOW" }))).toEqual({
       code: "GUARD_BLOCKED",
+      message: "The slot hasn't started yet.",
       reasons: ["The slot hasn't started yet."],
     });
     await advanceTime(b.t, 2 * HOUR);
-    expect((await b.desk(mia, { type: "NO_SHOW" })).status).toBe("done");
+    expect(await b.desk(mia, { type: "NO_SHOW" })).toMatchObject({ from: "confirmed", to: "no_show" });
     expect((await b.state(mia)).kind).toBe("no_show");
   });
 });
@@ -127,18 +126,17 @@ describe("who may send what", () => {
     const b = await setup(1);
     const mia = await b.request("Mia");
     await b.pay(mia);
-    expect(await b.send(mia, { type: "CANCEL" }, "Sam")).toEqual({
-      status: "rejected",
+    expect(await errorDataOf(b.send(mia, { type: "CANCEL" }, "Sam"))).toEqual({
       code: "NOT_ALLOWED",
+      message: "Only the customer who made this booking can do that.",
       reasons: ["Only the customer who made this booking can do that."],
     });
-    expect(await b.as("Mia").mutation(api.booking.functions.desk, { bookingId: mia, event: { type: "CHECK_IN" } })).toMatchObject({
+    expect(await errorDataOf(b.as("Mia").mutation(api.booking.functions.desk, { bookingId: mia, event: { type: "CHECK_IN" } }))).toMatchObject({
       code: "NOT_ALLOWED",
       reasons: ["Only the front desk can do that."],
     });
     // The role's check runs on create too, against the fields the row would have.
-    expect(await b.as("Sam").mutation(api.booking.functions.request, { slotId: b.slotId, customer: "Mia" })).toMatchObject({
-      status: "rejected",
+    expect(await errorDataOf(b.as("Sam").mutation(api.booking.functions.request, { slotId: b.slotId, customer: "Mia" }))).toMatchObject({
       code: "NOT_ALLOWED",
     });
     expect((await b.state(mia)).kind).toBe("confirmed");
@@ -171,7 +169,7 @@ describe("capacity and the waitlist", () => {
     const cancelled = await b.send(mia, { type: "CANCEL" });
     // One step, two bookings: the link is in the history and the diagram.
     expect(cancelled).toMatchObject({
-      status: "done",
+      from: "confirmed",
       to: "cancelled",
     });
     expect(await b.state(mia)).toEqual({ kind: "cancelled", refunded: 40, cancelledAt: Date.now() });
@@ -227,7 +225,8 @@ describe("capacity and the waitlist", () => {
     // Say OFFER's guards refuse (a bug in the sender, or a race it lost).
     vi.spyOn(callbacks(booking).guards, "firstInLine").mockImplementationOnce(async () => false);
     expect(await b.send(mia, { type: "CANCEL" })).toMatchObject({
-      status: "done",
+      from: "held",
+      to: "cancelled",
     });
     // The place is free and Ann is still waiting. The refusal is on the record
     // whether or not anyone asked for history. Nothing offers it again.
@@ -254,7 +253,7 @@ describe("capacity and the waitlist", () => {
     expect(await listHistoryOf(b.t, "booking", mia)).toEqual(history);
     expect(await timersOf(b.t, "booking", mia)).toEqual(timer);
     // The failure is visible. Once fixed, retry the whole cancellation.
-    expect(await b.send(mia, { type: "CANCEL" })).toMatchObject({ status: "done" });
+    expect(await b.send(mia, { type: "CANCEL" })).toMatchObject({ from: "held", to: "cancelled" });
     expect(await b.kinds(mia, ann)).toEqual(["cancelled", "offered"]);
   });
 
@@ -312,7 +311,7 @@ describe("capacity and the waitlist", () => {
     const ann = await b.request("Ann");
     const bo = await b.request("Bo");
     // Leaving the line sends nothing: only a place-taking state's CANCEL declares the link.
-    expect(await b.send(ann, { type: "CANCEL" })).toMatchObject({ status: "done" });
+    expect(await b.send(ann, { type: "CANCEL" })).toMatchObject({ from: "waitlisted", to: "cancelled" });
     expect(await b.state(ann)).toEqual({ kind: "cancelled", refunded: 0, cancelledAt: Date.now() });
     expect(await b.kinds(mia, bo)).toEqual(["held", "waitlisted"]);
     await b.send(mia, { type: "CANCEL" });

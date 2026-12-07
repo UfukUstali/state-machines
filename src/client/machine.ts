@@ -9,9 +9,11 @@
 // code behind them is the second argument. The runtime runs the manifest the
 // diagrams are drawn from, in the caller's own transaction:
 //
-//   create(ctx, fields, event)   a row is born by an event: a start transition picks its first state
-//   send(ctx, id, event)         an event, after its role's check. `server` events need the internal ctx
-//   inspect(ctx, id)             what this caller may do now, and why not, without writing
+//   create(ctx, fields, event)    a row is born by an event: a start transition picks its first state (throws ConvexError on refusal)
+//   send(ctx, id, event)          an event, after its role's check. `server` events need the internal ctx (throws ConvexError on refusal)
+//   tryCreate(ctx, fields, event) like create, returning `{ status: "done", ... } | { status: "rejected", ... }` instead of throwing on refusal
+//   trySend(ctx, id, event)       like send, returning `{ status: "done", ... } | { status: "rejected", ... }` instead of throwing on refusal
+//   inspect(ctx, id)              what this caller may do now, and why not, without writing
 //   survey(ctx, id)              internal code: every event its state takes, whoever sends it, decided the same way
 //   purge(ctx, id)               internal code: delete a row in a final state
 //
@@ -378,9 +380,12 @@ type ReadCtx<DM extends DM0> = Omit<GenericQueryCtx<DM>, "db"> & { db: object };
 type HistoryCtx = { runQuery: GenericQueryCtx<DM0>["runQuery"] };
 type TypeOf<E> = E extends { type: infer T extends string } ? T : never;
 type Rejected = { status: "rejected"; code: "NOT_ALLOWED" | "NOT_ACCEPTED" | "GUARD_BLOCKED"; reasons: string[] };
-/** `created`: the rows the step's effect created, by table. A refusal is a result too. */
-export type SendResult<K extends string = string, Made = Record<string, string[]>> = { status: "done"; from: K; to: K; created: Made } | Rejected;
-export type CreateResult<K extends string = string, Id = string> = { status: "done"; id: Id; from: "start"; to: K } | Rejected;
+/** `created`: the rows the step's effect created, by table. */
+export type SendResult<K extends string = string, Made = Record<string, string[]>> = { from: K; to: K; created: Made };
+export type CreateResult<K extends string = string, Id = string> = { id: Id; from: "start"; to: K };
+/** What `trySend` and `tryCreate` return: a step's result, or a refusal. */
+export type TrySendResult<K extends string = string, Made = Record<string, string[]>> = ({ status: "done" } & SendResult<K, Made>) | Rejected;
+export type TryCreateResult<K extends string = string, Id = string> = ({ status: "done" } & CreateResult<K, Id>) | Rejected;
 /** `to`: where it goes if allowed (null: stays put). "needs_input": its payload has required fields, and none was given to try. */
 type NextStep<E extends string = string, K extends string = string> = { event: E; to: K | null; allowed: boolean | "needs_input"; code?: Rejected["code"]; reasons: string[] };
 /** The events this caller's roles may send, and the pending timers. */
@@ -418,24 +423,32 @@ export type Machine<DM extends DM0, C> = {
   readonly events: { [G in Groups<C> as [ForRow<EventFrom<C, G>, C>] extends [never] ? never : G]: Validator<ForRow<EventFrom<C, G>, C>, "required", string> };
   /** The same for the events a row is born by: each group's start events. */
   readonly startEvents: { [G in Groups<C> as [ForStart<EventFrom<C, G>, C>] extends [never] ? never : G]: Validator<ForStart<EventFrom<C, G>, C>, "required", string> };
-  /** Validators for an endpoint's `returns`: what create, send and inspect return. */
+  /** Validators for an endpoint's `returns`: what create, send, tryCreate, trySend and inspect return. */
   readonly results: {
     create: Validator<CreateResult<KindOf<DM, C>, GenericId<TableOf<C>>>, "required", string>;
     send: Validator<SendResult<KindOf<DM, C>, Created<DM>>, "required", string>;
+    tryCreate: Validator<TryCreateResult<KindOf<DM, C>, GenericId<TableOf<C>>>, "required", string>;
+    trySend: Validator<TrySendResult<KindOf<DM, C>, Created<DM>>, "required", string>;
     inspect: Validator<Inspection<TypeOf<ForRow<RoleEvent<C>, C>>, KindOf<DM, C>> | null, "required", string>;
   };
-  /** A row born by a start event: a role's, after its check, or with the internal ctx a `server` one. Errors as `send`'s. */
+  /** A row born by a start event: a role's, after its check, or with the internal ctx a `server` one. Refusals throw ConvexError({ code, message, reasons }). */
   create<X extends StepCtx<DM>>(ctx: X, fields: FieldsOf<DM, C>, event: ForStart<CallerEvent<C, X>, C>): Promise<CreateResult<KindOf<DM, C>, GenericId<TableOf<C>>>>;
+  /** Like `create`, returning `{ status: "done", ... } | { status: "rejected", ... }` instead of throwing on refusal. */
+  tryCreate<X extends StepCtx<DM>>(ctx: X, fields: FieldsOf<DM, C>, event: ForStart<CallerEvent<C, X>, C>): Promise<TryCreateResult<KindOf<DM, C>, GenericId<TableOf<C>>>>;
   /**
    * A role's event, after the role's check, or with the internal ctx a
-   * `server` event. A refusal is a result. An error thrown once the step has
-   * begun writing (its effect ran) fails the whole mutation in the app's
-   * builders, even if the handler catches it, so a half-done step never
-   * commits. One thrown before anything was written (NOT_FOUND,
-   * INVALID_EVENT, INTERNAL_ONLY, UNKNOWN_STATE, CONCURRENT_SEND) is an
-   * ordinary error, safe to catch.
+   * `server` event. A refusal throws ConvexError({ code, message, reasons })
+   * before anything is written, rolling back the mutation unless caught. An
+   * error thrown once the step has begun writing (its effect ran) fails the
+   * whole mutation in the app's builders, even if the handler catches it, so a
+   * half-done step never commits. One thrown before anything was written
+   * (NOT_ALLOWED, NOT_ACCEPTED, GUARD_BLOCKED, NOT_FOUND, INVALID_EVENT,
+   * INTERNAL_ONLY, UNKNOWN_STATE, CONCURRENT_SEND) is an ordinary error, safe
+   * to catch.
    */
   send<X extends StepCtx<DM>>(ctx: X, id: GenericId<TableOf<C>>, event: ForRow<CallerEvent<C, X>, C>): Promise<SendResult<KindOf<DM, C>, Created<DM>>>;
+  /** Like `send`, returning `{ status: "done", ... } | { status: "rejected", ... }` instead of throwing on refusal. */
+  trySend<X extends StepCtx<DM>>(ctx: X, id: GenericId<TableOf<C>>, event: ForRow<CallerEvent<C, X>, C>): Promise<TrySendResult<KindOf<DM, C>, Created<DM>>>;
   /** What this caller's events would do now, and why not. Null if the row is gone, or none of the caller's roles pass. Pass events to try ones with a payload. */
   inspect(ctx: ReadCtx<DM>, id: GenericId<TableOf<C>>, events?: ForRow<RoleEvent<C>, C>[]): Promise<Inspection<TypeOf<ForRow<RoleEvent<C>, C>>, KindOf<DM, C>> | null>;
   /**
@@ -483,6 +496,9 @@ type ErrorCode = "NOT_FOUND" | "INVALID_EVENT" | "INTERNAL_ONLY" | "UNKNOWN_STAT
   | "UNDECLARED_CREATE" | "LINK_REFUSED" | "LINK_TARGET" | "LINK_DEPTH" | "LINK_BUDGET" | "STATE_WRITE_OUTSIDE_MACHINE" | "TIMER_REFUSED" | "STILL_DUE"; // prettier-ignore
 function fail(code: ErrorCode, message: string): never {
   throw new ConvexError({ code, message });
+}
+function throwRefused(refusal: Rejected): never {
+  throw new ConvexError({ code: refusal.code, message: refusal.reasons.join(" "), reasons: refusal.reasons });
 }
 
 // ----------------------------------------------------------------- Runtime
@@ -727,7 +743,7 @@ function hop(step: Step, from: string, to: string, toId: string): [By, Step] {
 // A machine's runtime, kept here rather than on the machine, so only the library reaches its code.
 type Runtime = {
   name: string; table: string; field: string; rules: Rules; manifest: Manifest; catalog?: Catalog; // prettier-ignore
-  apply(ctx: AnyCtx, id: string, event: Event, by: By, step: Step): Promise<SendResult>;
+  apply(ctx: AnyCtx, id: string, event: Event, by: By, step: Step): Promise<TrySendResult>;
   admit(ctx: AnyCtx, fields: Loose, event: Event, by: By): Promise<Item0 | Rejected>;
   begin(ctx: AnyCtx, fields: Loose, event: Event, by: By, transition: Item0): Promise<State>;
   born(ctx: AnyCtx, id: string, state: State, event: Event, by: By): Promise<void>;
@@ -754,7 +770,7 @@ const machinesOn = (run: Runtime) => [...catalogOf(run).machines.values()].filte
 // is decided, then every effect runs, then the row is inserted and every
 // machine's history begins. A start sends nothing, so no step runs on a
 // half-born row.
-async function birth(ctx: AnyCtx, run: Runtime, fields: Loose, event: Event, by: By, shared: Run): Promise<CreateResult> {
+async function birth(ctx: AnyCtx, run: Runtime, fields: Loose, event: Event, by: By, shared: Run): Promise<TryCreateResult> {
   // Each machine's state is its start's to pick, even past the types. Every
   // other field is the app's, a state field on the catalog's `notMachines`
   // included: `create`'s types can't tell that one from another machine's,
@@ -1092,8 +1108,10 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
     });
     const inspection = v.object({ kind: kinds, events: v.array(answer), timers: v.array(v.object({ event: v.string(), dueAt: v.number() })) });
     return {
-      create: v.union(v.object({ status: v.literal("done"), id: v.id(table), from: v.literal("start"), to: kinds }), refusal),
-      send: v.union(v.object({ status: v.literal("done"), from: kinds, to: kinds, created }), refusal),
+      create: v.object({ id: v.id(table), from: v.literal("start"), to: kinds }),
+      send: v.object({ from: kinds, to: kinds, created }),
+      tryCreate: v.union(v.object({ status: v.literal("done"), id: v.id(table), from: v.literal("start"), to: kinds }), refusal),
+      trySend: v.union(v.object({ status: v.literal("done"), from: kinds, to: kinds, created }), refusal),
       // Without a role, inspect is always null. With one, an object, its events empty if they're all start events.
       inspect: roles.length ? v.union(v.null(), inspection) : v.null(),
     };
@@ -1102,7 +1120,7 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
   const runtime: Runtime = {
     ...{ name, table, field, rules, manifest, record, survey, operator },
 
-    async apply(ctx: AnyCtx, id: string, event: Event, by: By, step: Step): Promise<SendResult> {
+    async apply(ctx: AnyCtx, id: string, event: Event, by: By, step: Step): Promise<TrySendResult> {
       const db = raw(ctx);
       validEvent(event, by, db);
       const row = await loadRow(db, id);
@@ -1151,9 +1169,23 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
     },
     async create(ctx: AnyCtx, fields: Loose, event: Event) {
       catalogOf(runtime);
+      const result = await exclusive(ctx, (shared) => birth(ctx, runtime, fields, event, sender(event, ctx), shared));
+      if (result.status === "rejected") throwRefused(result);
+      const { id, from, to } = result;
+      return { id, from, to };
+    },
+    async tryCreate(ctx: AnyCtx, fields: Loose, event: Event) {
+      catalogOf(runtime);
       return await exclusive(ctx, (shared) => birth(ctx, runtime, fields, event, sender(event, ctx), shared));
     },
     async send(ctx: AnyCtx, id: string, event: Event) {
+      catalogOf(runtime);
+      const result = await exclusive(ctx, (shared) => runtime.apply(ctx, id, event, sender(event, ctx), { id, depth: 0, run: shared }));
+      if (result.status === "rejected") throwRefused(result);
+      const { from, to, created } = result;
+      return { from, to, created };
+    },
+    async trySend(ctx: AnyCtx, id: string, event: Event) {
       catalogOf(runtime);
       return await exclusive(ctx, (shared) => runtime.apply(ctx, id, event, sender(event, ctx), { id, depth: 0, run: shared }));
     },

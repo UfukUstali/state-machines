@@ -3,15 +3,16 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { machinesOf } from "../src/examples/manifests";
-import { GITHUB, scenarios } from "../src/examples/scenarios";
+import { BRANCH, GITHUB, scenarios } from "../src/examples/scenarios";
 import { inRepo, pageOf, readSource } from "./exampleSource";
 
 const repo = new URL("../../", import.meta.url);
 const pages = new URL("../src/examples/pages/", import.meta.url);
 const read = (folder: URL) => readdirSync(folder).map((name) => readFileSync(new URL(name, folder), "utf8"));
 /** Every GitHub address the example pages and the Reference link to, folder or file. */
+const linkPattern = new RegExp(`https://github\\.com/convex/state-machines/(tree|blob)/${BRANCH}/([^)"'\\s\`]+)`, "g");
 const addresses = [...read(pages), ...read(new URL("../src/reference/", import.meta.url))].flatMap((text) =>
-  [...text.matchAll(/https:\/\/github\.com\/convex\/state-machines\/(tree|blob)\/main\/([^)"'\s`]+)/g)].map(([, kind, path]) => ({ kind, path })),
+  [...text.matchAll(linkPattern)].map(([, kind, path]) => ({ kind, path })),
 );
 
 describe("the examples the site shows", () => {
@@ -41,7 +42,7 @@ describe("the examples the site shows", () => {
     // The gallery's link to the examples folder too.
     for (const { kind, path } of [...addresses, { kind: "tree", path: "examples" }]) {
       const at = statSync(new URL(path, repo), { throwIfNoEntry: false });
-      expect(at?.[kind === "tree" ? "isDirectory" : "isFile"](), `${GITHUB}/${kind}/main/${path}`).toBe(true);
+      expect(at?.[kind === "tree" ? "isDirectory" : "isFile"](), `${GITHUB}/${kind}/${BRANCH}/${path}`).toBe(true);
     }
   });
 });

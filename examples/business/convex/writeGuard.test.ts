@@ -81,12 +81,10 @@ test("approverId outside the union can hand over a decision without REASSIGN or 
   await ana.mutation(api.approval.approvals.submit, { documentId, approvers: ["ben"] });
   const row = await t.run((ctx) => ctx.db.query("approvals").unique());
   await t.mutation(write, { op: "patch", table: "approvals", id: row!._id, value: { approverId: "mallory" } });
-  expect(await t.withIdentity({ subject: "ben" }).run((ctx) => approval.send(ctx, row!._id, { type: "APPROVE" }))).toMatchObject({
-    status: "rejected",
+  expect(await errorOf(t.withIdentity({ subject: "ben" }).run((ctx) => approval.send(ctx, row!._id, { type: "APPROVE" })))).toMatchObject({
     code: "NOT_ALLOWED",
   });
   expect(await t.withIdentity({ subject: "mallory" }).run((ctx) => approval.send(ctx, row!._id, { type: "APPROVE" }))).toMatchObject({
-    status: "done",
     to: "approved",
   });
   expect(await t.run((ctx) => ctx.db.query("notifications").collect())).toEqual([]);

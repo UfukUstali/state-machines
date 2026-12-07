@@ -2,7 +2,7 @@ import { callbacks } from "../../capture.setup";
 import { makeFunctionReference } from "convex/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
-import { advanceTime, codeOf, initConvexTest, timersOf } from "../test.setup";
+import { advanceTime, codeOf, errorDataOf, initConvexTest, timersOf } from "../test.setup";
 import { kyc, LINK_MS, MAX_RESENDS } from "./kyc";
 
 // Scenario 4: email, identity, appeal, and an admin's suspension that comes
@@ -27,13 +27,12 @@ async function setup() {
   const asUser = t.withIdentity(USER);
   const asAdmin = t.withIdentity(ADMIN);
   const created = await asUser.mutation(api.kyc.functions.signUp, { email: "mia@example.com" });
-  if (created.status !== "done") throw new Error(`Not signed up: ${JSON.stringify(created)}`);
   const userId = created.id;
   const send = (event: KycEvent, admin = false) => (admin ? asAdmin : asUser).mutation(api.kyc.functions.send, { userId, event });
   const sendAll = async (...events: KycEvent[]) => {
-    for (const event of events) expect((await send(event)).status, event.type).toBe("done");
+    for (const event of events) await send(event);
   };
-  const admin = async (event: KycEvent) => expect((await send(event, true)).status, event.type).toBe("done");
+  const admin = async (event: KycEvent) => await send(event, true);
   const row = async () => (await t.run((ctx) => ctx.db.get("users", userId)))!;
   const state = async () => (await row()).state;
   const token = async () => {
@@ -64,7 +63,7 @@ describe("email", () => {
     const k = await setup();
     expect(await k.state()).toEqual({ kind: "email_unverified", token: expect.any(String), resends: 0, expiresAt: Date.now() + LINK_MS });
     expect(await k.timers()).toEqual([{ event: "LINK_EXPIRED", dueAt: Date.now() + LINK_MS }]);
-    expect(await k.send({ type: "VERIFY_EMAIL", token: "guess" })).toMatchObject({ status: "rejected", reasons: ["That link isn't the latest one."] });
+    expect(await errorDataOf(k.send({ type: "VERIFY_EMAIL", token: "guess" }))).toMatchObject({ code: "GUARD_BLOCKED", reasons: ["That link isn't the latest one."] });
     await k.verifyEmail();
     expect(await k.state()).toEqual({ kind: "email_verified", verifiedAt: Date.now() });
   });
@@ -85,7 +84,7 @@ describe("email", () => {
     // The deadline moves on resend, and stays in the state for a countdown.
     expect(await k.state()).toMatchObject({ resends: 1 });
     expect(await k.timers()).toEqual([{ event: "LINK_EXPIRED", dueAt: Date.now() + LINK_MS }]);
-    expect((await k.send({ type: "VERIFY_EMAIL", token: old })).status).toBe("rejected");
+    expect(await codeOf(k.send({ type: "VERIFY_EMAIL", token: old }))).toBe("GUARD_BLOCKED");
 
     await advanceTime(k.t, 10 * 60_000);
     expect((await k.state()).kind).toBe("email_unverified");
@@ -98,15 +97,15 @@ describe("email", () => {
   test(`a link can be resent ${MAX_RESENDS} times`, async () => {
     const k = await setup();
     for (let index = 0; index < MAX_RESENDS; index++) await k.sendAll({ type: "RESEND" });
-    expect(await k.send({ type: "RESEND" })).toMatchObject({ status: "rejected", reasons: [`The link was already sent ${MAX_RESENDS + 1} times.`] });
+    expect(await errorDataOf(k.send({ type: "RESEND" }))).toMatchObject({ code: "GUARD_BLOCKED", reasons: [`The link was already sent ${MAX_RESENDS + 1} times.`] });
   });
 
   test("only the user can send a user's events", async () => {
     const k = await setup();
     const asSam = k.t.withIdentity({ subject: "user_sam" });
-    expect(await asSam.mutation(api.kyc.functions.send, { userId: k.userId, event: { type: "RESEND" } })).toEqual({
-      status: "rejected",
+    expect(await errorDataOf(asSam.mutation(api.kyc.functions.send, { userId: k.userId, event: { type: "RESEND" } }))).toEqual({
       code: "NOT_ALLOWED",
+      message: "Only the user themselves can do that.",
       reasons: ["Only the user themselves can do that."],
     });
     expect((await k.state()).kind).toBe("email_unverified");
@@ -120,7 +119,7 @@ describe("identity", () => {
     await k.sendAll({ type: "START_IDENTITY" });
     const inquiryId = await k.inquiry();
     expect(await codeOf(k.webhook("evt_0", "approved", "inq_someone_else"))).toBe("UNKNOWN_INQUIRY");
-    expect((await k.webhook("evt_1", "approved")).status).toBe("done");
+    expect(await k.webhook("evt_1", "approved")).toMatchObject({ from: "identity_pending", to: "verified" });
     expect(await k.state()).toEqual({ kind: "verified", inquiryId, verifiedAt: Date.now() });
     // Stopped at the boundary by the provider's own event ID, in an app table.
     expect(await k.webhook("evt_1", "approved")).toEqual({ status: "duplicate" });
@@ -147,7 +146,7 @@ describe("identity", () => {
   test("the internal brand never bypasses an admin's role check", async () => {
     const k = await setup();
     const suspend = makeFunctionReference<"mutation", { id: typeof k.userId }>("writes.fixture:suspendFromInternal");
-    expect(await k.t.mutation(suspend, { id: k.userId })).toMatchObject({ status: "rejected", code: "NOT_ALLOWED" });
+    expect(await errorDataOf(k.t.mutation(suspend, { id: k.userId }))).toMatchObject({ code: "NOT_ALLOWED" });
     expect((await k.state()).kind).toBe("email_unverified");
   });
 
@@ -158,24 +157,24 @@ describe("identity", () => {
     await k.webhook("evt_1", "declined");
     expect(await k.state()).toMatchObject({ kind: "rejected", reason: "Blurry photo", appealed: false });
     await k.sendAll({ type: "APPEAL", message: "It's me, honest" });
-    expect(await k.send({ type: "DENY_APPEAL" })).toMatchObject({ code: "NOT_ALLOWED", reasons: ["Only an admin can do that."] });
+    expect(await errorDataOf(k.send({ type: "DENY_APPEAL" }))).toMatchObject({ code: "NOT_ALLOWED", reasons: ["Only an admin can do that."] });
     await k.admin({ type: "DENY_APPEAL" });
     expect(await k.state()).toMatchObject({ kind: "rejected", appealed: true });
-    expect(await k.send({ type: "APPEAL", message: "Again" })).toMatchObject({ reasons: ["This decision was already appealed."] });
+    expect(await errorDataOf(k.send({ type: "APPEAL", message: "Again" }))).toMatchObject({ code: "GUARD_BLOCKED", reasons: ["This decision was already appealed."] });
   });
 });
 
 describe("suspension, and going back to where it was", () => {
   test("an admin suspends from any state, and lifting restores that state and its data", async () => {
     const k = await setup();
-    expect(await k.send(SUSPEND)).toMatchObject({ status: "rejected", reasons: ["Only an admin can do that."] });
+    expect(await errorDataOf(k.send(SUSPEND))).toMatchObject({ code: "NOT_ALLOWED", reasons: ["Only an admin can do that."] });
 
     await k.verifyEmail();
     const verified = await k.state();
     await k.admin(SUSPEND);
     expect(await k.state()).toEqual({ kind: "suspended", reason: "Chargeback", suspendedAt: Date.now(), resume: verified });
     // Nothing else gets in while suspended.
-    expect(await k.send({ type: "START_IDENTITY" })).toMatchObject({ code: "NOT_ACCEPTED" });
+    expect(await errorDataOf(k.send({ type: "START_IDENTITY" }))).toMatchObject({ code: "NOT_ACCEPTED" });
     await k.admin(LIFT);
     expect(await k.state()).toEqual(verified);
 
@@ -215,7 +214,7 @@ describe("suspension, and going back to where it was", () => {
     await k.admin(SUSPEND);
     // The webhook finds the user by the remembered state's inquiry (a second
     // index), and `suspended` takes it, or the result would be lost.
-    expect((await k.webhook("evt_1", "approved", inquiryId)).status).toBe("done");
+    expect(await k.webhook("evt_1", "approved", inquiryId)).toMatchObject({ from: "suspended", to: "suspended" });
     expect(await k.state()).toMatchObject({ kind: "suspended", resume: { kind: "verified", inquiryId, verifiedAt: Date.now() } });
     await k.admin(LIFT);
     expect(await k.state()).toEqual({ kind: "verified", inquiryId, verifiedAt: Date.now() });

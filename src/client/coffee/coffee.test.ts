@@ -31,10 +31,8 @@ const failing = (t: T) => t.query(makeFunctionReference<"query", Record<string, 
 const retryFailingTimers = makeFunctionReference<"mutation", { machine?: string; state?: string; event?: string }, number>("coffee/machines.fixture:retryFailingTimers");
 const wakeTimerLoop = (t: T) => t.mutation(makeFunctionReference<"mutation", Record<string, never>, null>("coffee/machines.fixture:wakeTimerLoop"), {});
 
-async function created<Id>(result: Promise<{ status: string; id?: Id }>) {
-  const done = await result;
-  if (done.status !== "done") throw new Error(`Not created: ${JSON.stringify(done)}`);
-  return done.id!;
+async function created<Id>(result: Promise<{ id: Id }>) {
+  return (await result).id;
 }
 const place = (t: T, customer = "ana") => created(t.run((ctx) => order.create(ctx, { customer }, { type: "PLACE" })));
 const send = (t: T, id: GenericId<"orders">, event: Parameters<typeof order.send>[2]) => t.run((ctx) => order.send(ctx, id, event));
@@ -146,8 +144,9 @@ describe("an order's timers", () => {
     const id = await place(t);
     const { startBy } = (await orderState(t, id)) as { startBy: number };
     await advanceTime(t, 30_000);
-    for (let shot = 0; shot < 3; shot++) expect(await send(t, id, { type: "ADD_SHOT" })).toMatchObject({ status: "done", from: "waiting", to: "waiting" });
-    expect(await send(t, id, { type: "ADD_SHOT" })).toEqual({ status: "rejected", code: "GUARD_BLOCKED", reasons: ["That's already four shots."] });
+    for (let shot = 0; shot < 3; shot++) expect(await send(t, id, { type: "ADD_SHOT" })).toMatchObject({ from: "waiting", to: "waiting" });
+    expect(await t.run((ctx) => order.trySend(ctx, id, { type: "ADD_SHOT" }))).toEqual({ status: "rejected", code: "GUARD_BLOCKED", reasons: ["That's already four shots."] });
+    await expect(send(t, id, { type: "ADD_SHOT" })).rejects.toMatchObject({ data: { code: "GUARD_BLOCKED", message: "That's already four shots.", reasons: ["That's already four shots."] } });
     expect(await orderState(t, id)).toEqual({ kind: "waiting", shots: 4, startBy });
     await advanceTime(t, startBy - Date.now());
     expect((await orderState(t, id)).kind).toBe("refunded");

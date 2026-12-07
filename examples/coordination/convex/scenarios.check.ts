@@ -203,7 +203,8 @@ defineMachine(schema, {
 
 // The public result validators keep typed child IDs.
 assert<Equal<Infer<typeof match.results.send>, Awaited<ReturnType<typeof match.send>>>>();
-assert<Equal<NonNullable<Extract<Awaited<ReturnType<typeof match.send>>, { status: "done" }>["created"]["players"]>, Id<"players">[]>>();
+assert<Equal<Infer<typeof match.results.trySend>, Awaited<ReturnType<typeof match.trySend>>>>();
+assert<Equal<NonNullable<Awaited<ReturnType<typeof match.send>>["created"]["players"]>, Id<"players">[]>>();
 // @ts-expect-error an ordinary string is not a row ID
 export const untypedTarget: Code<typeof player>["links"]["match.PLAYER_LEFT"] = () => "player";
 export const frozenState: Effect<typeof booking, "cancel"> = async (_ctx, { state }) => {

@@ -4,8 +4,8 @@ import { mutation } from "./functions";
 import { order } from "./order";
 
 // The shop's own functions. Each is one mutation that sends one event: the
-// order machine decides whether it's allowed, and a refusal comes back as a
-// result, with the order as it was.
+// order machine decides whether it's allowed, and a refusal throws a
+// ConvexError with why, rolling the mutation back.
 
 export const place = mutation({
   args: { customer: v.string() },

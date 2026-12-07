@@ -163,11 +163,13 @@ export const nextSteps = query({
 });
 ```
 
-A fifth sugar doesn't throw. `send` returns the refusal, and the order stays as it was:
+A fifth sugar throws a `ConvexError` with why, rolling the whole mutation back so nothing half-saves:
 
 ```ts
-{ status: "rejected", code: "GUARD_BLOCKED", reasons: ["That's already four sugars."] }
+{ code: "GUARD_BLOCKED", message: "That's already four sugars.", reasons: ["That's already four sugars."] }
 ```
+
+If you'd rather handle a refusal as a value (a worker loop, a webhook, a UI button), call `order.trySend` or `order.tryCreate`: they return `{ status: "done", ... }` or `{ status: "rejected", code, reasons }`.
 
 ### 5. The diagram
 
@@ -322,7 +324,7 @@ Those fields are then the app's, as before: the catalog's builders insert, patch
 - **The component**, `stateMachines`, keeps history and the failing timers, and runs the timers' loop on its own Batch Worker, at `stateMachines/batchWorker` in the dashboard. In an app with no timers that Batch Worker stays empty: no rows, nothing scheduled. The loop logs at Batch Worker's default level; `app.use(stateMachines, { env: { TIMERS_LOG_LEVEL: "DEBUG" } })` shows its pings and sleeps.
 - **History** is a fact per step, kept by the component and read with `machine.listHistory(ctx, id, { paginationOpts })`. Each step makes one call to it. Turn it off per machine with `history: false`: then nothing is recorded, the machine never calls the component, and its refusals go to the logs.
 - **Deleting** a row is a transition into a final state. `purge` is for operators, and `ctx.db.delete` on a machine's table is refused.
-- **Refusals.** `send` and `create` return a refusal rather than throw, and leave the row as it was. `NOT_ALLOWED`: the caller's role check said no. `NOT_ACCEPTED`: the row's state doesn't take that event (COLLECT while the order is still waiting). `GUARD_BLOCKED`: the state takes it, and a guard said no; `reasons` has the guard's sentence.
+- **Refusals.** `send` and `create` throw `ConvexError({ code, message, reasons })` before anything is written, rolling back the mutation unless caught. `trySend` and `tryCreate` return `{ status: "done", ... }` or `{ status: "rejected", code, reasons }` instead, leaving the row as it was. `NOT_ALLOWED`: the caller's role check said no. `NOT_ACCEPTED`: the row's state doesn't take that event (COLLECT while the order is still waiting). `GUARD_BLOCKED`: the state takes it, and a guard said no; `reasons` has the guard's sentence.
 - **`deliverEvent`** is the internal mutation that delivers each due timer and runs `ignore` links, so a refusal over there can roll back on its own without undoing this step. The catalog won't load without its `functions` once a machine has a timer or an `ignore` link. `findDueTimers` and `deliverDueTimers` are what the timers' loop calls in the app: the query that finds the rows due, and the mutation that delivers each in a sub-transaction of its own. They live in the app because a component can't read the app's tables.
 - **Field names.** The catalog takes any field named `state` or `<name>State`, holding a union tagged with `kind`, as a machine's. One lifecycle on a table uses `state`; two use names like `paymentState` and `fulfillmentState`, each with its own machine.
 - **The write guard.** The app's mutation builders give a `ctx.db` that can't write a machine's state: a type error, an error at runtime, and a lint rule for casts. `server` events and `purge` need the `internalMutation` builder's ctx. The `internalQuery` builder carries the same brand, for what an operator's page reads live.
@@ -339,13 +341,15 @@ Those fields are then the app's, as before: the catalog's builders insert, patch
 //             effects: { [name]: async (ctx, { id, row, state, event, from, to, create }) => nextState },
 //             links: { "machine.EVENT": ({ db, id, row, state, next, event }) => id | id[] }
 
-await order.create(ctx, fields, event)       // done { id, from: "start", to } or rejected { code, reasons }
-await order.send(ctx, id, event)             // done { from, to, created } or rejected { code, reasons }
+await order.create(ctx, fields, event)       // { id, from: "start", to }, or throws ConvexError({ code, message, reasons })
+await order.send(ctx, id, event)             // { from, to, created }, or throws ConvexError({ code, message, reasons })
+await order.tryCreate(ctx, fields, event)    // done { status: "done", id, from: "start", to } or rejected { status: "rejected", code, reasons }
+await order.trySend(ctx, id, event)          // done { status: "done", from, to, created } or rejected { status: "rejected", code, reasons }
 await order.inspect(ctx, id, eventsToTry?)   // { kind, events this caller may send, timers: [{ event, dueAt }] }, or null
 await order.purge(ctx, id, { force? })       // internal ctx only: deletes a row in a final state, its deadlines with it
 await order.listHistory(ctx, id, { paginationOpts, order? }) // its history, oldest first, from the component
 order.events.customer, order.startEvents.customer // validators for an endpoint's args
-order.results.send                           // validators for its `returns`: create, send and inspect
+order.results.send                           // validators for its `returns`: create, send, tryCreate, trySend and inspect
 defineMachines(schema, machines, { component?, functions?: { deliverEvent, findDueTimers, deliverDueTimers }, notMachines?: ["table.field"], mutation?, internalMutation?, internalQuery? })
 machines.defineFunctions()                   // { deliverEvent, findDueTimers, deliverDueTimers, listFailingTimers, retryFailingTimers, wakeTimerLoop, pruneHistory }, registered
 machines.defineViewer({ read, send? }).defineFunctions({ query?, mutation? }) // { getOverview, countRowsByState, listRows, findRow, sendEvent, createRow }, registered
@@ -356,7 +360,7 @@ machines.pruneHistory(ctx, { before })       // internal ctx only
 timerLimits                                  // { batch: 25, failingCap: 50, maxSleepMs: 7 days }
 listMissingDescriptions(machines.manifests)  // ["order: state waiting", ...]: what has no description yet
 drawStateDiagram(manifest, all?), drawLinkedDiagram(manifests), explainTransitions(manifest) // Mermaid, and the transitions in words
-// Refusals: NOT_ALLOWED, NOT_ACCEPTED, GUARD_BLOCKED. Thrown: ConvexError({ code, message }). A wiring mistake throws when the app loads.
+// Refusals: NOT_ALLOWED, NOT_ACCEPTED, GUARD_BLOCKED (thrown by send/create as ConvexError({ code, message, reasons }), returned by trySend/tryCreate). Other errors: ConvexError({ code, message }). A wiring mistake throws when the app loads.
 ```
 
 ## Patterns

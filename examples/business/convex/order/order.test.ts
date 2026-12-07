@@ -57,8 +57,7 @@ describe("the order's two machines", () => {
     await t.authorise(id);
     expect((await t.order(id)).paymentState).toEqual({ kind: "authorised", authorisationId: "auth_1", windowClosesAt: Date.now() + WINDOW_MS });
     // Packing waits for the window: the guard reads the payment's field.
-    expect(await t.fulfill(id, { type: "PACK" })).toMatchObject({
-      status: "rejected",
+    expect(await errorOf(t.fulfill(id, { type: "PACK" }))).toMatchObject({
       code: "GUARD_BLOCKED",
       reasons: [expect.stringContaining("can still cancel for free")],
     });
@@ -71,8 +70,12 @@ describe("the order's two machines", () => {
       capturedAt: expect.any(Number),
     });
 
-    for (const event of [{ type: "PACK" }, t.ship, { type: "DELIVERED" }] as const)
-      expect((await t.fulfill(id, event)).status, event.type).toBe("done");
+    for (const [event, to] of [
+      [{ type: "PACK" }, "packed"],
+      [t.ship, "shipped"],
+      [{ type: "DELIVERED" }, "delivered"],
+    ] as const)
+      expect((await t.fulfill(id, event)).to, event.type).toBe(to);
     expect((await t.order(id)).fulfillmentState).toEqual({
       kind: "delivered",
       trackingNumber: "DPD123",
@@ -87,10 +90,9 @@ describe("the order's two machines", () => {
     await t.authorise(id, "slow_1"); // the provider won't answer the capture by itself
     await advanceTime(t.t, WINDOW_MS + 1_000);
     expect((await t.order(id)).paymentState.kind).toBe("capturing");
-    expect((await t.fulfill(id, { type: "PACK" })).status).toBe("done");
+    expect((await t.fulfill(id, { type: "PACK" })).to).toBe("packed");
 
-    expect(await t.fulfill(id, t.ship)).toMatchObject({
-      status: "rejected",
+    expect(await errorOf(t.fulfill(id, t.ship))).toMatchObject({
       code: "GUARD_BLOCKED",
       reasons: ["The payment hasn't been captured, so it can't ship yet."],
     });
@@ -113,7 +115,7 @@ describe("the order's two machines", () => {
     expect((await t.ana.query(api.order.orders.nextSteps, { orderId: id })).fulfillment!.events.map((step) => step.event)).toEqual([]);
 
     await t.provider(id, "evt_capture_slow", { type: "CAPTURED", chargeId: "ch_slow" });
-    expect((await t.fulfill(id, t.ship)).status).toBe("done");
+    expect((await t.fulfill(id, t.ship)).to).toBe("shipped");
   });
 
   test("cancelling in the window is free: the stock comes back, the fulfillment is cancelled, nothing is captured later", async () => {
@@ -125,7 +127,6 @@ describe("the order's two machines", () => {
     const result = await t.ana.mutation(api.order.orders.cancel, { orderId: id });
     // One step, two machines: the payment's declared link tells the fulfillment, on the same row.
     expect(result).toMatchObject({
-      status: "done",
       from: "authorised",
       to: "voided",
     });
@@ -146,20 +147,17 @@ describe("the order's two machines", () => {
     const id = await t.place(t.ana, t.mug, 1);
     await t.authorise(id);
     await advanceTime(t.t, WINDOW_MS + 1_000);
-    expect(await t.ana.mutation(api.order.orders.cancel, { orderId: id })).toMatchObject({
-      status: "rejected",
+    expect(await errorOf(t.ana.mutation(api.order.orders.cancel, { orderId: id }))).toMatchObject({
       code: "NOT_ACCEPTED",
       reasons: ["CANCEL isn't possible while captured. It's possible from awaiting, authorised."],
     });
     // Someone else's order: the payment's `customer` role, before any guard.
-    expect(await t.ben.mutation(api.order.orders.cancel, { orderId: id })).toEqual({
-      status: "rejected",
+    expect(await errorOf(t.ben.mutation(api.order.orders.cancel, { orderId: id }))).toMatchObject({
       code: "NOT_ALLOWED",
       reasons: ["Only the customer who placed the order can do that."],
     });
     // And the warehouse is a role too.
-    expect(await t.ana.mutation(api.order.orders.fulfill, { orderId: id, event: { type: "PACK" } })).toMatchObject({
-      status: "rejected",
+    expect(await errorOf(t.ana.mutation(api.order.orders.fulfill, { orderId: id, event: { type: "PACK" } }))).toMatchObject({
       code: "NOT_ALLOWED",
       reasons: ["Only the warehouse can do that."],
     });
@@ -197,7 +195,6 @@ describe("the order's two machines", () => {
     for (const event of [{ type: "PACK" }, t.ship, { type: "DELIVERED" }] as const) await t.fulfill(id, event);
 
     expect(await t.fulfill(id, { type: "RETURN_RECEIVED" })).toMatchObject({
-      status: "done",
       to: "returned",
     });
     expect(await t.stock(t.mug)).toBe(5);
@@ -277,8 +274,7 @@ describe("birth is one transaction", () => {
   test("a sibling's role refusal runs before the stock effect, leaving nothing behind", async () => {
     const t = await setup();
     vi.spyOn(codeOf(fulfillment).callers, "customer").mockResolvedValue(false);
-    expect(await t.ana.mutation(api.order.orders.placeOrder, { lines: [{ productId: t.mug, quantity: 2 }] })).toMatchObject({
-      status: "rejected",
+    expect(await errorOf(t.ana.mutation(api.order.orders.placeOrder, { lines: [{ productId: t.mug, quantity: 2 }] }))).toMatchObject({
       code: "NOT_ALLOWED",
     });
     expect(await t.stock(t.mug)).toBe(5);

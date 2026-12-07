@@ -18,13 +18,17 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function codeOf(promise: Promise<unknown>) {
+async function errorDataOf(promise: Promise<unknown>) {
   try {
     await promise;
     return "ok";
   } catch (caught) {
-    return caught instanceof ConvexError ? (caught.data as { code: string }).code : String(caught);
+    return caught instanceof ConvexError ? caught.data : String(caught);
   }
+}
+async function codeOf(promise: Promise<unknown>) {
+  const data = await errorDataOf(promise);
+  return typeof data === "object" && data && "code" in data ? (data as { code: string }).code : data;
 }
 const thrown = (run: () => unknown) => {
   try {
@@ -58,9 +62,9 @@ const failing = (t: T) => t.query(makeFunctionReference<"query", Record<string, 
 const retryFailingTimers = makeFunctionReference<"mutation", { machine?: string; state?: string; event?: string }, number>("fixtures/machines.fixture:retryFailingTimers");
 const ledger = (t: T) => t.run(async (ctx) => (await ctx.db.query("ledger").collect()).map((row) => row.note));
 async function created<R>(result: Promise<R>) {
-  const done = (await result) as { status: string; id?: unknown };
-  if (done.status !== "done") throw new Error(`Not created: ${JSON.stringify(done)}`);
-  return done.id as R extends { id: infer Id } ? Id : never;
+  const done = (await result) as { status?: string; id?: unknown };
+  if (done.status && done.status !== "done") throw new Error(`Not created: ${JSON.stringify(done)}`);
+  return done.id as Extract<R, { id: unknown }> extends { id: infer Id } ? Id : never;
 }
 const startJob = async (t: T) => {
   const id = await created(t.withIdentity(MIA).run((ctx) => job.create(ctx, { owner: "mia" }, { type: "SUBMIT" })));
@@ -109,9 +113,12 @@ describe("a row is born by an event", () => {
   test("the role's check runs on create, with the fields the row would have, and internal code doesn't skip it", async () => {
     const t = initFixtureTest();
     const refused = { status: "rejected", code: "NOT_ALLOWED", reasons: ["Only the job's owner can do that."] };
-    expect(await t.withIdentity({ subject: "sam" }).run((ctx) => job.create(ctx, { owner: "mia" }, { type: "SUBMIT" }))).toEqual(refused);
+    const refusedError = { code: "NOT_ALLOWED", message: "Only the job's owner can do that.", reasons: ["Only the job's owner can do that."] };
+    expect(await errorDataOf(t.withIdentity({ subject: "sam" }).run((ctx) => job.create(ctx, { owner: "mia" }, { type: "SUBMIT" })))).toEqual(refusedError);
+    expect(await t.withIdentity({ subject: "sam" }).run((ctx) => job.tryCreate(ctx, { owner: "mia" }, { type: "SUBMIT" }))).toEqual(refused);
     // Internal code has no identity, so it isn't Mia: it can't act as her.
-    expect(await t.run(async (ctx) => job.create(await internal(ctx), { owner: "mia" }, { type: "SUBMIT" }))).toEqual(refused);
+    expect(await errorDataOf(t.run(async (ctx) => job.create(await internal(ctx), { owner: "mia" }, { type: "SUBMIT" })))).toEqual(refusedError);
+    expect(await t.run(async (ctx) => job.tryCreate(await internal(ctx), { owner: "mia" }, { type: "SUBMIT" }))).toEqual(refused);
     expect(await t.run((ctx) => ctx.db.query("jobs").collect())).toEqual([]);
   });
 
@@ -280,7 +287,7 @@ describe("timers", () => {
     vi.spyOn(probe, "due").mockRejectedValue(new Error("payments are down"));
     await advanceTime(t, 61_000);
     expect(await failing(t)).toHaveLength(1);
-    expect(await t.run((ctx) => tester.send(ctx, id, { type: "STOP" }))).toMatchObject({ status: "done", to: "done" });
+    expect(await t.run((ctx) => tester.send(ctx, id, { type: "STOP" }))).toMatchObject({ to: "done" });
     expect(await timers(t, tester, id)).toEqual([]);
     // The failure's retry wakes the loop, which finds the deadline gone.
     await advanceTime(t, 60_000);
@@ -336,7 +343,7 @@ describe("effects return the whole next state, from inputs they can't change", (
   test("staying put returns the whole state; a partial, the wrong kind or an extra field is WRONG_STATE", async () => {
     const t = initFixtureTest();
     const [id] = await makeTesters(t, 1);
-    expect(await poke(t, id)).toEqual({ status: "done", from: "idle", to: "idle", created: {} });
+    expect(await poke(t, id)).toEqual({ from: "idle", to: "idle", created: {} });
     vi.spyOn(probe, "poke").mockImplementationOnce(async () => ({ n: 5 }));
     expect(await codeOf(poke(t, id))).toBe("WRONG_STATE");
     vi.spyOn(probe, "poke").mockImplementationOnce(async (_ctx, { state }) => ({ kind: "done", n: state.n }));
@@ -371,7 +378,7 @@ describe("effects return the whole next state, from inputs they can't change", (
       new Uint8Array(state.data)[0] = 9;
       return state;
     });
-    expect(await poke(t, id)).toMatchObject({ status: "done" });
+    expect(await poke(t, id)).toMatchObject({ from: "idle", to: "idle" });
     const state = await testerState(t, id);
     expect(state.kind === "idle" && [...new Uint8Array(state.data)]).toEqual([9]);
   });
@@ -427,9 +434,9 @@ describe("creates", () => {
     const kitId = await created(t.run((ctx) => kit.create(ctx, { name: "big" }, { type: "OPEN" })));
     // Creates aren't charged to the link budget, so this doesn't throw LINK_BUDGET.
     const result = await t.run((ctx) => kit.send(ctx, kitId, { type: "BUILD", count: 101, retry: false }));
-    expect(result).toMatchObject({ status: "done", from: "open", to: "built" });
+    expect(result).toMatchObject({ from: "open", to: "built" });
     const parts = await t.run((ctx) => ctx.db.query("parts").collect());
-    expect(result.status === "done" && result.created).toEqual({ parts: parts.map((row) => row._id) });
+    expect(result.created).toEqual({ parts: parts.map((row) => row._id) });
     expect(parts).toHaveLength(101);
   });
 
@@ -442,7 +449,7 @@ describe("creates", () => {
     expect(await ledger(t)).toEqual([]);
     expect(await t.run((ctx) => ctx.db.query("parts").collect())).toEqual([]);
     expect(await t.run(async (ctx) => (await ctx.db.get("kits", kitId))!.state)).toMatchObject({ kind: "open" });
-    expect(await t.mutation(buildKit, { kitId, count: 1, retry: false })).toMatchObject({ status: "done", created: { parts: [expect.any(String)] } });
+    expect(await t.mutation(buildKit, { kitId, count: 1, retry: false })).toMatchObject({ created: { parts: [expect.any(String)] } });
     expect(await ledger(t)).toEqual(["charged for a part"]);
   });
 
@@ -465,11 +472,38 @@ describe("who may send what", () => {
     const id = await created(t.withIdentity(MIA).run((ctx) => job.create(ctx, { owner: "mia" }, { type: "SUBMIT" })));
     expect(await codeOf(t.run((ctx) => job.send(ctx, id, { type: "START" } as never)))).toBe("INTERNAL_ONLY");
     expect(await codeOf(t.run(async (ctx) => job.send(await internal(ctx), id, { type: "STALLED" } as never)))).toBe("INVALID_EVENT");
-    expect(await t.withIdentity({ subject: "sam" }).run((ctx) => job.send(ctx, id, { type: "CANCEL" }))).toMatchObject({ status: "rejected", code: "NOT_ALLOWED" });
+    expect(await codeOf(t.withIdentity({ subject: "sam" }).run((ctx) => job.send(ctx, id, { type: "CANCEL" })))).toBe("NOT_ALLOWED");
+    expect(await t.withIdentity({ subject: "sam" }).run((ctx) => job.trySend(ctx, id, { type: "CANCEL" }))).toMatchObject({ status: "rejected", code: "NOT_ALLOWED" });
     // Internal code runs the role's check too: it isn't Mia.
-    expect(await t.run(async (ctx) => job.send(await internal(ctx), id, { type: "CANCEL" }))).toMatchObject({ status: "rejected", code: "NOT_ALLOWED" });
-    expect(await t.withIdentity(MIA).run((ctx) => job.send(ctx, id, { type: "CANCEL" }))).toMatchObject({ status: "done", to: "failed" });
+    expect(await codeOf(t.run(async (ctx) => job.send(await internal(ctx), id, { type: "CANCEL" })))).toBe("NOT_ALLOWED");
+    expect(await t.run(async (ctx) => job.trySend(await internal(ctx), id, { type: "CANCEL" }))).toMatchObject({ status: "rejected", code: "NOT_ALLOWED" });
+    expect(await t.withIdentity(MIA).run((ctx) => job.send(ctx, id, { type: "CANCEL" }))).toMatchObject({ to: "failed" });
     expect((await history(t, "job", id)).at(-1)).toMatchObject({ event: "CANCEL", by: "owner" });
+  });
+
+  test("an uncaught refusal rolls back earlier writes; a caught refusal before writing leaves them intact", async () => {
+    const t = initFixtureTest();
+    const id = await created(t.withIdentity(MIA).run((ctx) => job.create(ctx, { owner: "mia" }, { type: "SUBMIT" })));
+    // Uncaught refusal rolls back a surrounding write in the same mutation.
+    await expect(
+      t.withIdentity({ subject: "sam" }).run(async (ctx) => {
+        await ctx.db.insert("ledger", { note: "should roll back" });
+        await job.send(ctx, id, { type: "CANCEL" });
+      }),
+    ).rejects.toMatchObject({ data: { code: "NOT_ALLOWED" } });
+    expect(await ledger(t)).toEqual([]);
+    // Caught refusal happened before any write, so it does not poison the transaction.
+    const caught = await t.withIdentity({ subject: "sam" }).run(async (ctx) => {
+      await ctx.db.insert("ledger", { note: "kept after catching refusal" });
+      try {
+        await job.send(ctx, id, { type: "CANCEL" });
+        return "unexpected";
+      } catch (error) {
+        return error instanceof ConvexError ? (error.data as { code: string }).code : String(error);
+      }
+    });
+    expect(caught).toBe("NOT_ALLOWED");
+    expect(await ledger(t)).toEqual(["kept after catching refusal"]);
   });
 
   test("a wrong table's ID, a malformed payload, and a stored state the machine doesn't know are refused, without the state in the message", async () => {
@@ -580,7 +614,7 @@ describe("links", () => {
 
   test("`from` tells the receiver which row sent it, and history says so", async () => {
     const { t, roomId, guests, roomState } = await setup();
-    expect(await t.run((ctx) => guest.send(ctx, guests[0], { type: "LEAVE" }))).toEqual({ status: "done", from: "inside", to: "left", created: {} });
+    expect(await t.run((ctx) => guest.send(ctx, guests[0], { type: "LEAVE" }))).toEqual({ from: "inside", to: "left", created: {} });
     expect(await roomState()).toEqual({ kind: "open", inside: 2, lastLeft: guests[0] });
     expect((await history(t, "room", roomId)).at(-1)).toMatchObject({ kind: "step", event: "GUEST_LEFT", by: `guest:${guests[0]}` });
   });
@@ -588,7 +622,7 @@ describe("links", () => {
   test("a fan-out to the rows a query found: the ones that refuse are ignored, and recorded in the sender's history", async () => {
     const { t, roomId, guests, roomState, guestKinds } = await setup();
     await t.run((ctx) => guest.send(ctx, guests[0], { type: "LEAVE" }));
-    expect(await t.run((ctx) => room.send(ctx, roomId, { type: "CLOSE" }))).toMatchObject({ status: "done", from: "open", to: "closed" });
+    expect(await t.run((ctx) => room.send(ctx, roomId, { type: "CLOSE" }))).toMatchObject({ from: "open", to: "closed" });
     expect((await roomState()).kind).toBe("closed");
     expect(await guestKinds()).toEqual(["left", "sentHome", "sentHome"]);
     // One row for the step, then one for what was ignored, in the order they happened.
@@ -602,13 +636,13 @@ describe("links", () => {
     const { t, roomId, guestKinds } = await setup();
     await t.run((ctx) => room.send(ctx, roomId, { type: "CLOSE" }));
     const late = await created(t.run((ctx) => guest.create(ctx, { roomId, name: "Kim" }, { type: "ARRIVE" })));
-    expect(await t.run((ctx) => guest.send(ctx, late, { type: "LEAVE" }))).toMatchObject({ status: "done", to: "left" });
+    expect(await t.run((ctx) => guest.send(ctx, late, { type: "LEAVE" }))).toMatchObject({ to: "left" });
     expect((await history(t, "guest", late)).at(-1)).toMatchObject({ kind: "ignored", event: "LEAVE", reasons: [expect.stringContaining("refused GUEST_LEFT")] });
     expect(await guestKinds()).toEqual(["sentHome", "sentHome", "sentHome"]);
     // A closed room is final, so it can be purged. A room that's gone refuses the same way.
     await t.run(async (ctx) => room.purge(await internal(ctx), roomId));
     const last = await created(t.run((ctx) => guest.create(ctx, { roomId, name: "Lee" }, { type: "ARRIVE" })));
-    expect(await t.run((ctx) => guest.send(ctx, last, { type: "LEAVE" }))).toMatchObject({ status: "done", to: "left" });
+    expect(await t.run((ctx) => guest.send(ctx, last, { type: "LEAVE" }))).toMatchObject({ to: "left" });
     expect((await history(t, "guest", last)).at(-1)).toMatchObject({ kind: "ignored", reasons: [`room ${roomId} refused GUEST_LEFT: No rooms row with that ID.`] });
   });
 
@@ -625,7 +659,7 @@ describe("links", () => {
     expect([(await testerState(t, a)).n, (await testerState(t, b)).n]).toEqual([0, 0]);
     expect(await ledger(t)).toEqual([]);
     // Fixed, the receiver's step commits with the sender's, from its own sub-transaction.
-    expect(await t.run((ctx) => tester.send(ctx, a, { type: "PING" }))).toEqual({ status: "done", from: "idle", to: "idle", created: {} });
+    expect(await t.run((ctx) => tester.send(ctx, a, { type: "PING" }))).toEqual({ from: "idle", to: "idle", created: {} });
     expect([(await testerState(t, a)).n, (await testerState(t, b)).n]).toEqual([1, 10]);
   });
 
@@ -634,7 +668,7 @@ describe("links", () => {
     const [a, b, done] = await makeTesters(t, 3);
     await t.run((ctx) => tester.send(ctx, done, { type: "STOP" }));
     vi.spyOn(probe, "targets").mockImplementation(({ id }) => (id === a ? b : id === b ? done : []));
-    expect(await t.run((ctx) => tester.send(ctx, a, { type: "PING" }))).toMatchObject({ status: "done", to: "idle" });
+    expect(await t.run((ctx) => tester.send(ctx, a, { type: "PING" }))).toMatchObject({ to: "idle" });
     expect([(await testerState(t, a)).n, (await testerState(t, b)).n]).toEqual([1, 0]);
     expect((await history(t, "tester", a)).at(-1)).toMatchObject({
       kind: "ignored",
@@ -660,7 +694,7 @@ describe("links", () => {
     const kitId = await created(t.run((ctx) => kit.create(ctx, { name: "kit" }, { type: "OPEN" })));
     const [a, ...others] = await makeTesters(t, 101);
     // The kit's FILL caught a part the empty kit's start refused and made its own, so its step fails as it returns: a refusal, ignored, its writes undone.
-    expect(await t.run((ctx) => tester.send(ctx, a, { type: "STOCK" }))).toMatchObject({ status: "done" });
+    expect(await t.run((ctx) => tester.send(ctx, a, { type: "STOCK" }))).toMatchObject({ from: "idle", to: "idle" });
     expect(await t.run(async (ctx) => (await ctx.db.get("kits", kitId))!.state)).toMatchObject({ kind: "open" });
     expect(await ledger(t)).toEqual([]);
     expect((await history(t, "tester", a)).at(-1)).toMatchObject({
@@ -762,7 +796,7 @@ describe("links", () => {
     const t = initFixtureTest();
     const id = await created(t.run((ctx) => ping.create(ctx, {}, { type: "CREATE", stopAt: 4 })));
     // NUDGE stays, and the last TAP stops the row: `to` is `stopped`, not `counting`, where the step went before its links.
-    expect(await t.run((ctx) => ping.send(ctx, id, { type: "NUDGE" }))).toEqual({ status: "done", from: "counting", to: "stopped", created: {} });
+    expect(await t.run((ctx) => ping.send(ctx, id, { type: "NUDGE" }))).toEqual({ from: "counting", to: "stopped", created: {} });
     expect(await t.run(async (ctx) => (await ctx.db.get("pings", id))!.state)).toEqual({ kind: "stopped", hits: 4 });
     expect((await history(t, "ping", id)).map(({ event, to }) => `${event} ${to}`)).toEqual([
       "CREATE counting",
@@ -813,10 +847,10 @@ describe("links", () => {
     const hits = () => t.run(async (ctx) => (await ctx.db.get("pings", id))!.state.hits);
     const settled = await t.run(async (ctx) =>
       (await Promise.allSettled([ping.send(ctx, id, { type: "KICK" }), ping.send(ctx, id, { type: "KICK" })])).map((item) =>
-        item.status === "rejected" ? (item.reason as ConvexError<{ code: string }>).data.code : item.value.status,
+        item.status === "rejected" ? (item.reason as ConvexError<{ code: string }>).data.code : item.value.to,
       ),
     );
-    expect(settled).toEqual(["done", "CONCURRENT_SEND"]);
+    expect(settled).toEqual(["counting", "CONCURRENT_SEND"]);
     expect(await hits()).toBe(1);
     await t.run(async (ctx) => {
       await ping.send(ctx, id, { type: "KICK" });
@@ -986,7 +1020,7 @@ describe("an operator's survey, and the viewer's functions", () => {
     const viewer = machines.defineViewer({ read: () => true, send: () => true });
     expect((await t.run((ctx) => viewer.getOverview(ctx)))!.send).toBe(true);
     // Nobody is signed in, so `create` and `send` refuse the owner's events. The operator's go through, as the owner's would.
-    expect(await t.run((ctx) => job.create(ctx, { owner: "mia" }, { type: "SUBMIT" }))).toMatchObject({ status: "rejected", code: "NOT_ALLOWED" });
+    expect(await codeOf(t.run((ctx) => job.create(ctx, { owner: "mia" }, { type: "SUBMIT" })))).toBe("NOT_ALLOWED");
     const made = t.run((ctx) => viewer.createRow(ctx, { machine: "job", fields: { owner: "mia" }, event: { type: "SUBMIT" } }));
     expect(await made).toMatchObject({ status: "done", from: "start", to: "queued" });
     const id = (await created(made)) as GenericId<"jobs">;

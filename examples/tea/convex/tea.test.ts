@@ -1,6 +1,6 @@
+import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
 import { COLLECT_WITHIN_MS, MAX_SUGARS, START_WITHIN_MS, STEEP_MS } from "./order";
 import { advanceTime, listHistoryOf, initConvexTest, leapTime, listWorkerJobs } from "./test.setup";
 
@@ -11,11 +11,18 @@ import { advanceTime, listHistoryOf, initConvexTest, leapTime, listWorkerJobs } 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
+async function errorDataOf(promise: Promise<unknown>) {
+  try {
+    await promise;
+    return "ok";
+  } catch (caught) {
+    return caught instanceof ConvexError ? caught.data : String(caught);
+  }
+}
+
 async function setup() {
   const t = initConvexTest();
-  const placed = await t.mutation(api.orders.place, { customer: "Ava" });
-  if (placed.status !== "done") throw new Error("Not placed.");
-  const id = placed.id;
+  const { id } = await t.mutation(api.orders.place, { customer: "Ava" });
   const state = async () => (await t.run((ctx) => ctx.db.get("orders", id)))!.state;
   return { t, id, state };
 }
@@ -42,8 +49,8 @@ describe("an order", () => {
 
   test(`a fifth sugar is refused with the guard's sentence, and the order keeps its ${MAX_SUGARS}`, async () => {
     const { t, id, state } = await setup();
-    for (let sugar = 0; sugar < MAX_SUGARS; sugar++) expect((await t.mutation(api.orders.addSugar, { orderId: id })).status).toBe("done");
-    expect(await t.mutation(api.orders.addSugar, { orderId: id })).toEqual({ status: "rejected", code: "GUARD_BLOCKED", reasons: ["That's already four sugars."] });
+    for (let sugar = 0; sugar < MAX_SUGARS; sugar++) expect(await t.mutation(api.orders.addSugar, { orderId: id })).toMatchObject({ from: "waiting", to: "waiting" });
+    expect(await errorDataOf(t.mutation(api.orders.addSugar, { orderId: id }))).toEqual({ code: "GUARD_BLOCKED", message: "That's already four sugars.", reasons: ["That's already four sugars."] });
     expect(await state()).toMatchObject({ kind: "waiting", sugars: MAX_SUGARS });
   });
 
@@ -59,14 +66,14 @@ describe("an order", () => {
     const { t, id, state } = await setup();
     await advanceTime(t, 60_000);
     const startedAt = Date.now();
-    expect(await t.mutation(api.orders.start, { orderId: id, madeBy: "Sam" })).toMatchObject({ status: "done", from: "waiting", to: "steeping" });
+    expect(await t.mutation(api.orders.start, { orderId: id, madeBy: "Sam" })).toMatchObject({ from: "waiting", to: "steeping" });
     expect(await state()).toEqual({ kind: "steeping", sugars: 0, madeBy: "Sam", steepUntil: startedAt + STEEP_MS });
     // The two-minute timer went with the waiting state.
     await advanceTime(t, STEEP_MS - 1_000);
     expect((await state()).kind).toBe("steeping");
     await advanceTime(t, 1_000);
     expect(await state()).toEqual({ kind: "ready", readyAt: startedAt + STEEP_MS, collectBy: startedAt + STEEP_MS + COLLECT_WITHIN_MS });
-    expect(await t.mutation(api.orders.collect, { orderId: id })).toMatchObject({ status: "done", to: "collected" });
+    expect(await t.mutation(api.orders.collect, { orderId: id })).toMatchObject({ to: "collected" });
     expect(kindsOf(await listHistoryOf(t, id))).toEqual([
       ["PLACE", "waiting", "customer"],
       ["START", "steeping", "staff"],
@@ -94,7 +101,7 @@ describe("an order", () => {
 
   test("cancelled while it waits: refunded, and its timer never fires", async () => {
     const { t, id, state } = await setup();
-    expect(await t.mutation(api.orders.cancel, { orderId: id })).toMatchObject({ status: "done", from: "waiting", to: "refunded" });
+    expect(await t.mutation(api.orders.cancel, { orderId: id })).toMatchObject({ from: "waiting", to: "refunded" });
     expect(await state()).toEqual({ kind: "refunded", reason: "Cancelled." });
     await advanceTime(t, START_WITHIN_MS + 1_000);
     expect(kindsOf(await listHistoryOf(t, id))).toEqual([
@@ -105,12 +112,12 @@ describe("an order", () => {
 
   test("an event its state doesn't take is refused with why, and the order stays put", async () => {
     const { t, id, state } = await setup();
-    const result = await t.mutation(api.orders.collect, { orderId: id });
-    expect(result).toEqual({ status: "rejected", code: "NOT_ACCEPTED", reasons: [expect.stringContaining("COLLECT")] });
-    expect(result.status === "rejected" && result.reasons[0]).toMatch(/waiting/);
+    const refused = (await errorDataOf(t.mutation(api.orders.collect, { orderId: id }))) as { code: string; message: string; reasons: string[] };
+    expect(refused).toEqual({ code: "NOT_ACCEPTED", message: expect.stringContaining("COLLECT"), reasons: [expect.stringContaining("COLLECT")] });
+    expect(refused.reasons[0]).toMatch(/waiting/);
     await t.mutation(api.orders.cancel, { orderId: id });
     // A final state takes nothing more.
-    expect(await t.mutation(api.orders.addSugar, { orderId: id })).toMatchObject({ status: "rejected", code: "NOT_ACCEPTED" });
+    expect(await errorDataOf(t.mutation(api.orders.addSugar, { orderId: id }))).toMatchObject({ code: "NOT_ACCEPTED" });
     expect((await state()).kind).toBe("refunded");
   });
 
@@ -134,7 +141,7 @@ describe("the timers' loop", () => {
     expect(await listWorkerJobs(t)).toEqual([]);
     const placed = await t.mutation(api.orders.place, { customer: "Ava" });
     expect((await listWorkerJobs(t)).length).toBeGreaterThan(0);
-    await t.mutation(api.orders.cancel, { orderId: (placed as { id: Id<"orders"> }).id });
+    await t.mutation(api.orders.cancel, { orderId: placed.id });
     await advanceTime(t, START_WITHIN_MS + 1_000);
     expect(await listWorkerJobs(t)).toEqual([]);
   });

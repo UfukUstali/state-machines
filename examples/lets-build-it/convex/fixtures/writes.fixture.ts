@@ -134,7 +134,7 @@ export const catchesEarly = mutation({
     await ctx.db.patch("projects", projectId, { name });
     const notFound = await projectMachine.send(ctx, (await ctx.db.query("accounts").first())?._id as never, { type: "DELETE" }).catch(codeOf);
     const both = await Promise.allSettled([projectMachine.send(ctx, projectId, { type: "BUILD" }), projectMachine.send(ctx, projectId, { type: "DELETE" })]);
-    return { notFound, both: both.map((item) => (item.status === "fulfilled" ? item.value.status : codeOf(item.reason))) };
+    return { notFound, both: both.map((item) => (item.status === "fulfilled" ? item.value.to : codeOf(item.reason))) };
   },
 });
 

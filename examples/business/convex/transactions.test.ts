@@ -33,7 +33,7 @@ test("a caught machine error still rolls back stock, state, history and the hand
   expect(await s.t.run((ctx) => ctx.db.get("orders", s.id))).toMatchObject({ paymentState: { kind: "awaiting" } });
   expect(await listHistoryOf(s.t, "payment", s.id)).toEqual(before);
   expect(await s.t.run((ctx) => ctx.db.query("notifications").collect())).toEqual([]);
-  expect(await s.ana.mutation(caught, { orderId: s.id })).toEqual({ status: "done", from: "awaiting", to: "voided", created: {} });
+  expect(await s.ana.mutation(caught, { orderId: s.id })).toEqual({ from: "awaiting", to: "voided", created: {} });
 });
 
 test("catching a failure before a machine step writes lets the handler commit", async () => {
@@ -92,5 +92,5 @@ test("effects have no nested mutation or query runner at runtime", async () => {
     expect((ctx as unknown as { runQuery?: unknown }).runQuery).toBeUndefined();
     return original(ctx, args);
   });
-  expect(await s.ana.mutation(api.order.orders.cancel, { orderId: s.id })).toMatchObject({ status: "done" });
+  expect(await s.ana.mutation(api.order.orders.cancel, { orderId: s.id })).toMatchObject({ from: "awaiting", to: "voided" });
 });

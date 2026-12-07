@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { machines } from "../machines";
-import { advanceTime, codeOf, listHistoryOf, initConvexTest, getInternalCtx, timersOf } from "../test.setup";
+import { advanceTime, codeOf, errorDataOf, listHistoryOf, initConvexTest, getInternalCtx, timersOf } from "../test.setup";
 import { post } from "./post";
 import { revision } from "./revision";
 
@@ -29,7 +29,7 @@ async function setup() {
   const toPost = (event: PostEvent) => t.mutation(api.publishing.functions.sendToPost, { postId, event });
   const toRevision = (revisionId: Id<"revisions">, event: RevisionEvent) => t.mutation(api.publishing.functions.sendToRevision, { revisionId, event });
   const steps = async (revisionId: Id<"revisions">, ...events: RevisionEvent[]) => {
-    for (const event of events) expect((await toRevision(revisionId, event)).status, event.type).toBe("done");
+    for (const event of events) await toRevision(revisionId, event);
   };
   // EDIT hands back the revision it started.
   const edit = async () => (await toPost({ type: "EDIT" })).revisionId!;
@@ -69,7 +69,7 @@ describe("a post", () => {
     expect(await p.kinds(p.first)).toEqual(["scheduled"]);
     expect((await p.revisionRow(p.first)).body).toBe("First draft.");
     expect(await timersOf(p.t, "revision", p.first)).toEqual(timer);
-    expect(await p.toPost({ type: "ARCHIVE" })).toMatchObject({ status: "done" });
+    expect(await p.toPost({ type: "ARCHIVE" })).toMatchObject({ from: "draft", to: "archived" });
     expect(await p.kinds(p.first)).toEqual(["discarded"]);
   });
 
@@ -91,8 +91,8 @@ describe("a post", () => {
     expect(await p.revisionRow(second)).toMatchObject({ number: 2, body: "First draft.", state: { kind: "draft" } });
     // Readers still see the first.
     expect(await p.stage()).toMatchObject({ kind: "published", live: p.first });
-    expect(await p.toPost({ type: "EDIT" })).toMatchObject({
-      status: "rejected",
+    expect(await errorDataOf(p.toPost({ type: "EDIT" }))).toMatchObject({
+      code: "GUARD_BLOCKED",
       reasons: ["A revision is already being written or reviewed."],
     });
 
@@ -164,7 +164,7 @@ describe("a scheduled publish", () => {
     const p = await setup();
     await p.steps(p.first, SUBMIT, schedule(Date.now() + 2 * DAY));
     expect(await codeOf(p.toRevision(p.first, { type: "PUBLISH_DUE" } as never))).toMatch(/Validator error/);
-    expect(await p.toRevision(p.first, schedule(Date.now() - 1))).toMatchObject({ reasons: ["The publish time has to be in the future."] });
+    expect(await errorDataOf(p.toRevision(p.first, schedule(Date.now() - 1)))).toMatchObject({ code: "GUARD_BLOCKED", reasons: ["The publish time has to be in the future."] });
   });
 
   test("unscheduling cancels the timer", async () => {
@@ -180,11 +180,11 @@ describe("a scheduled publish", () => {
     const second = await p.edit();
     await p.steps(second, SUBMIT, schedule(Date.now() + DAY));
     expect(await p.toPost({ type: "ARCHIVE" })).toMatchObject({
-      status: "done",
+      from: "published",
       to: "archived",
     });
     expect(await timersOf(p.t, "revision", second)).toEqual([]);
-    expect(await p.toRevision(second, PUBLISH)).toMatchObject({ status: "rejected", reasons: ["discarded is final. Nothing more can happen."] });
+    expect(await errorDataOf(p.toRevision(second, PUBLISH))).toMatchObject({ code: "NOT_ACCEPTED", reasons: ["discarded is final. Nothing more can happen."] });
     await advanceTime(p.t, 2 * DAY);
     expect(await p.kinds(p.first, second)).toEqual(["published", "discarded"]);
   });

@@ -23,15 +23,15 @@ const internalPlace = makeFunctionReference<"mutation", { customerId: string; pr
 test("the internal brand survives destructuring and never bypasses the customer's birth role", async () => {
   const s = await orderSetup();
   expect(await errorOf(s.ana.mutation(publicServer, { orderId: s.id }))).toMatchObject({ code: "INTERNAL_ONLY" });
-  expect(await s.t.mutation(internalPlace, { customerId: "ana", productId: s.productId })).toMatchObject({ status: "rejected", code: "NOT_ALLOWED" });
-  expect(await s.ana.mutation(internalPlace, { customerId: "ana", productId: s.productId })).toMatchObject({ status: "done" });
+  expect(await errorOf(s.t.mutation(internalPlace, { customerId: "ana", productId: s.productId }))).toMatchObject({ code: "NOT_ALLOWED" });
+  expect(await s.ana.mutation(internalPlace, { customerId: "ana", productId: s.productId })).toMatchObject({ from: "start", to: "awaiting" });
   expect(await s.t.run((ctx) => ctx.db.get("products", s.productId))).toMatchObject({ stock: 3 });
 });
 
 test("server start events also require the internal brand", async () => {
   const t = withComponent(convexTest(probeSchema, modules));
   const publicCreate = makeFunctionReference<"mutation", Record<string, never>>("timerProbe.fixture:publicCreate");
-  const create = makeFunctionReference<"mutation", Record<string, never>, { status: "done"; id: string }>("timerProbe.fixture:create");
+  const create = makeFunctionReference<"mutation", Record<string, never>, { id: string; from: "start"; to: string }>("timerProbe.fixture:create");
   const purge = makeFunctionReference<"mutation", { id: string }>("timerProbe.fixture:purge");
   expect(await errorOf(t.mutation(publicCreate, {}))).toMatchObject({ code: "INTERNAL_ONLY" });
   expect(await t.run((ctx) => ctx.db.query("counters").collect())).toEqual([]);
