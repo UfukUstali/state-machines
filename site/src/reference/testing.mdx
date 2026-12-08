@@ -14,7 +14,7 @@ await leapTime(t, COLLECT_WITHIN_MS); // a long wait in one jump, in which the l
 expect(await listWorkerJobs(t)).toEqual([]); // with no deadline pending, nothing is scheduled
 ```
 
-`getInternalCtx(machines, ctx)` gives a test the internal ctx, for `server` events and purge, and `runLoopOnce(t)` runs the loop once at the current instant. [examples/tea](https://github.com/convex/state-machines/blob/deadline-timers/examples/tea/convex/tea.test.ts) tests each timer at its deadline and not before.
+`getInternalCtx(machines, ctx)` gives a test the internal ctx, for `server` events and purge, and `runLoopOnce(t)` runs the loop once at the current instant. `getInternalCtx` hands back the ctx after the catalog's `internalMutation` has already returned, so to test that a send which fails half done rolls back even when the caller catches the error, send inside `runAsInternal(machines, ctx, async (inner) => ...)`. [examples/tea](https://github.com/convex/state-machines/blob/main/examples/tea/convex/tea.test.ts) tests each timer at its deadline and not before.
 
 ## Lint rules
 
@@ -23,12 +23,15 @@ expect(await listWorkerJobs(t)).toEqual([]); // with no deadline pending, nothin
 ```js
 // eslint.config.js
 import machines from "@convex-dev/state-machines/eslint";
+import tseslint from "typescript-eslint";
 
-export default [{ files: ["convex/**/*.ts"], ...machines.configs.recommended }];
+const languageOptions = { parser: tseslint.parser, parserOptions: { projectService: true } };
+
+export default [{ files: ["convex/**/*.ts"], languageOptions, ...machines.configs.recommended }];
 ```
 
 With state fields that aren't machines yet, pass the list `defineMachines` has:
 
 ```js
-export default [{ files: ["convex/**/*.ts"], ...machines.recommended({ notMachines: ["renewals.state"] }) }];
+export default [{ files: ["convex/**/*.ts"], languageOptions, ...machines.recommended({ notMachines: ["renewals.state"] }) }];
 ```

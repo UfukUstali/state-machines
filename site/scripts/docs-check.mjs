@@ -430,7 +430,7 @@ const fresh = {
 
 // The Examples pages: the gallery's cards, and each example's page. As src/examples/scenarios.ts lists them.
 const GITHUB = "https://github.com/convex/state-machines";
-const BRANCH = "deadline-timers";
+const BRANCH = "main";
 const EXAMPLES = [
   { id: "tea", name: "Tea order", folder: "examples/tea", machines: ["order"] },
   { id: "subscription", name: "SaaS subscription", folder: "examples/business/convex/subscription", machines: ["subscription"] },
