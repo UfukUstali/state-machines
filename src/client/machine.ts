@@ -452,8 +452,8 @@ export type Machine<DM extends DM0, C> = {
    * whole mutation in the app's builders, even if the handler catches it, so a
    * half-done step never commits. One thrown before anything was written
    * (NOT_ALLOWED, NOT_ACCEPTED, GUARD_BLOCKED, NOT_FOUND, INVALID_EVENT,
-   * INTERNAL_ONLY, UNKNOWN_STATE, CONCURRENT_SEND) is an ordinary error, safe
-   * to catch.
+   * INTERNAL_ONLY, UNKNOWN_STATE, CONCURRENT_SEND, WRAPPED_DB) is an ordinary
+   * error, safe to catch.
    */
   send<X extends StepCtx<DM>>(ctx: X, id: GenericId<TableOf<C>>, event: ForRow<CallerEvent<C, X>, C>): Promise<SendResult<KindOf<DM, C>, Created<DM>>>;
   /** Like `send`, returning `{ status: "done", ... } | { status: "rejected", ... }` instead of throwing on refusal. */
@@ -502,7 +502,7 @@ export type Manifest = {
 
 // What a client may see: a code, and a sentence with no state's data and no other row's ID.
 type ErrorCode = "NOT_FOUND" | "INVALID_EVENT" | "INTERNAL_ONLY" | "UNKNOWN_STATE" | "WRONG_STATE" | "NOT_FINAL" | "CONCURRENT_SEND"
-  | "UNDECLARED_CREATE" | "LINK_REFUSED" | "LINK_TARGET" | "LINK_DEPTH" | "LINK_BUDGET" | "STATE_WRITE_OUTSIDE_MACHINE" | "TIMER_REFUSED" | "STILL_DUE"; // prettier-ignore
+  | "UNDECLARED_CREATE" | "LINK_REFUSED" | "LINK_TARGET" | "LINK_DEPTH" | "LINK_BUDGET" | "STATE_WRITE_OUTSIDE_MACHINE" | "WRAPPED_DB" | "TIMER_REFUSED" | "STILL_DUE"; // prettier-ignore
 function fail(code: ErrorCode, message: string): never {
   throw new ConvexError({ code, message });
 }
@@ -542,6 +542,14 @@ const refused = (error: unknown) => codeOf(error) === "LINK_REFUSED";
 // here, where nothing outside this module can reach it.
 const rawOf = new WeakMap<object, Db>();
 const raw = (ctx: { db: unknown }): Db => rawOf.get(ctx.db as object) ?? (ctx.db as Db);
+// The catalog's builders mark their ctx with this key, which `{ ...ctx }` copies. A marked ctx whose db isn't
+// in `rawOf` had its db replaced by an app's wrapper, so `raw` would return that wrapper over `guardDb`, which
+// refuses the library's own state writes. `exclusive` calls this before anything writes.
+const GUARDED = Symbol("guarded");
+function unwrapped(ctx: { db: unknown }) {
+  if (GUARDED in ctx && !rawOf.has(ctx.db as object))
+    fail("WRAPPED_DB", "ctx.db was replaced after the catalog's builder made it (triggers, row-level security), so a machine can't write its state. Wrap the builders you pass to defineMachines instead.");
+}
 const reader = (db: Db) =>
   ({ get: db.get.bind(db), query: db.query.bind(db), normalizeId: db.normalizeId.bind(db), system: db.system }) as unknown as GenericDatabaseReader<DM0>;
 const guardCtx = (ctx: { db: unknown; auth: unknown }) => ({ db: reader(raw(ctx)), auth: ctx.auth });
@@ -570,6 +578,7 @@ const remember = (db: object, error: unknown) => {
 // What a call shares with the links and creates it runs: the link budget left, and whether it has begun writing.
 type Run = { budget: number; wrote: boolean };
 async function exclusive<T>(ctx: { db: unknown }, go: (run: Run) => Promise<T>, budget = LINK_BUDGET): Promise<T> {
+  unwrapped(ctx);
   const db = raw(ctx);
   if (busy.has(db)) fail("CONCURRENT_SEND", "A machine step is already running on this ctx. Await each send in turn, and tell other machines from a transition's `sends`.");
   busy.add(db);
@@ -1386,7 +1395,7 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
   const builder = <Extra extends object>(extra: Extra) => ({
     args: {},
     input: (ctx: GenericMutationCtx<DM>) => ({
-      ctx: { db: guardDb(raw(ctx), owned) as unknown as GuardedDb<DM, Free>, ...extra },
+      ctx: { db: guardDb(raw(ctx), owned) as unknown as GuardedDb<DM, Free>, ...({ [GUARDED]: true } as object), ...extra },
       args: {},
       onSuccess: () => {
         if (failures.has(raw(ctx))) throw failures.get(raw(ctx));

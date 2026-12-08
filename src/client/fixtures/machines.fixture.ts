@@ -1,6 +1,9 @@
 import { makeFunctionReference, queryGeneric, type FunctionReference } from "convex/server";
 import { v, type GenericId, type ObjectType } from "convex/values";
 import { componentsGeneric } from "convex/server";
+import { customCtx, customMutation } from "convex-helpers/server/customFunctions";
+import { wrapDatabaseWriter } from "convex-helpers/server/rowLevelSecurity";
+import { Triggers } from "convex-helpers/server/triggers";
 import type { ComponentApi } from "../../component/_generated/component.js";
 import { defineMachine, defineMachines, deliverEventArgs } from "../machine.js";
 import schema from "./schema.fixture.js";
@@ -434,3 +437,22 @@ type Definition = { args: object; handler: (ctx: unknown, args: unknown) => unkn
 const ownQuery = ((definition: Definition) =>
   queryGeneric({ ...definition, handler: (ctx: unknown, args: unknown) => (ownQueryCalls.count++, definition.handler(ctx, args)) } as never)) as unknown as typeof queryGeneric;
 export const { getOverview: viewerOverviewOwn } = viewer.defineFunctions({ query: ownQuery });
+
+// An app's own db wrappers layered on the catalog's builder, from convex-helpers. Each handler catches what `send` throws.
+const wrappers = {
+  triggers: customCtx(new Triggers().wrapDB as never),
+  rls: customCtx((ctx: { db: unknown }) => ({ db: wrapDatabaseWriter({}, ctx.db as never, {}) })),
+};
+const pokeCaught = {
+  args: { id: v.id("testers") },
+  handler: async (ctx: Parameters<typeof tester.send>[0], { id }: { id: GenericId<"testers"> }) => {
+    try {
+      await tester.send(ctx, id, { type: "POKE" });
+      return "sent";
+    } catch (error) {
+      return (error as { data: { code: string } }).data.code;
+    }
+  },
+};
+export const pokeThroughTriggers = customMutation(machines.mutation as never, wrappers.triggers as never)(pokeCaught as never);
+export const pokeThroughRls = customMutation(machines.mutation as never, wrappers.rls as never)(pokeCaught as never);

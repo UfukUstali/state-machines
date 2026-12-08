@@ -1,5 +1,8 @@
-import { defineSchema, defineTable, internalMutationGeneric, type DataModelFromSchemaDefinition, internalQueryGeneric, makeFunctionReference, mutationGeneric } from "convex/server";
+import { defineSchema, defineTable, internalMutationGeneric, type DataModelFromSchemaDefinition, internalQueryGeneric, makeFunctionReference, mutationGeneric, type MutationBuilder } from "convex/server";
 import { ConvexError, v, type GenericId, type ObjectType } from "convex/values";
+import { customCtx, customMutation } from "convex-helpers/server/customFunctions";
+import { wrapDatabaseWriter } from "convex-helpers/server/rowLevelSecurity";
+import { Triggers } from "convex-helpers/server/triggers";
 import { validate } from "convex-helpers/validators";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -542,6 +545,59 @@ describe("creating a row that two machines share", () => {
     );
   });
 });
+
+describe("an app's db wrapper layered over the catalog's builder", () => {
+  test.each(["pokeThroughTriggers", "pokeThroughRls"])("%s: send throws before the effect writes", async (name) => {
+    const t = initFixtureTest();
+    const [id] = await makeTesters(t, 1);
+    vi.spyOn(probe, "poke").mockImplementation(async (ctx, args) => {
+      await (ctx as Ctx).db.insert("ledger", { note: "the effect wrote" });
+      return { ...args.state, n: args.state.n + 1 };
+    });
+    const wrapped = makeFunctionReference<"mutation", { id: GenericId<"testers"> }>(`fixtures/machines.fixture:${name}`);
+    expect(await t.mutation(wrapped, { id })).toBe("WRAPPED_DB");
+    expect(await ledger(t)).toEqual([]);
+  });
+
+  test("inspect still reads through a wrapper, and purge throws before deleting", async () => {
+    const t = initFixtureTest();
+    const [id] = await makeTesters(t, 1);
+    const rewrap = (ctx: Ctx) => ({ db: wrapDatabaseWriter({}, ctx.db as never, {}) });
+    const look = customMutation(machines.internalMutation as never, customCtx(rewrap as never) as never)({ args: {}, handler: async (ctx: unknown) => await tester.inspect(ctx as Ctx, id) } as never);
+    expect(await t.run((ctx) => handlerOf(look, ctx, {}))).toMatchObject({ kind: "idle" });
+    const purge = customMutation(machines.internalMutation as never, customCtx(rewrap as never) as never)({ args: {}, handler: async (ctx: unknown) => await tester.purge(ctx as never, id, { force: true }) } as never);
+    expect(await codeOf(t.run((ctx) => handlerOf(purge, ctx, {})))).toBe("WRAPPED_DB");
+    expect(await t.run((ctx) => ctx.db.get("testers", id))).not.toBeNull();
+  });
+
+  test("a wrapper on the builder passed to defineMachines sees the machine's writes, and the guard stays on", async () => {
+    const plain = defineSchema({ things: defineTable({ state: v.union(v.object({ kind: v.literal("here") }), v.object({ kind: v.literal("gone") })) }) });
+    const seen: string[] = [];
+    const triggers = new Triggers<DataModelFromSchemaDefinition<typeof plain>>();
+    triggers.register("things", async (_ctx, change) => void seen.push(`${change.operation} ${change.newDoc?.state.kind}`));
+    const thing = defineMachine(
+      plain,
+      { name: "thing", table: "things", history: false, callers: { anyone: "" }, events: { anyone: { MAKE: {}, DROP: {} } }, states: { start: { on: { MAKE: { to: "here" } } }, here: { on: { DROP: { to: "gone" } } }, gone: {} } },
+      { callers: { anyone: () => true } },
+    );
+    const catalog = defineMachines(plain, [thing], { ...builders, mutation: customMutation(mutationGeneric as MutationBuilder<DataModelFromSchemaDefinition<typeof plain>, "public">, customCtx(triggers.wrapDB)) });
+    const t = convexTest(plain, modules);
+    const use = catalog.mutation({
+      args: {},
+      handler: async (ctx) => {
+        const { id } = await thing.create(ctx, {}, { type: "MAKE" });
+        await thing.send(ctx, id, { type: "DROP" });
+        // @ts-expect-error things.state belongs to a machine
+        return await codeOf(ctx.db.patch("things", id, { state: { kind: "here" } }));
+      },
+    });
+    expect(await t.run((ctx) => handlerOf(use, ctx, {}))).toBe("STATE_WRITE_OUTSIDE_MACHINE");
+    expect(seen).toEqual(["insert here", "update gone"]);
+  });
+});
+
+// A registered function's body, run on a convex-test ctx.
+const handlerOf = (fn: unknown, ctx: object, args: object) => (fn as { _handler: (ctx: object, args: object) => Promise<unknown> })._handler(ctx, args);
 
 describe("who may send what", () => {
   test("a role's events need its check, `server` events the internal ctx, and machines' and timers' events can't be sent", async () => {

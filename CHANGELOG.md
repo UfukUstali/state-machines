@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A `ctx.db` wrapper (triggers, row-level security) layered over the
+  catalog's builders now makes `create`, `tryCreate`, `send`, `trySend`,
+  `purge` and `deliverEvent` throw `WRAPPED_DB` before writing. Before, the
+  step failed partway, and a handler that caught the error committed the
+  effect's writes. Wrap the builders you pass to `defineMachines` instead.
 - `defineMachines` refuses machines on one table whose start events declare
   different payloads. Every `create` of such a row failed, or any create
   that sent the extra field.
