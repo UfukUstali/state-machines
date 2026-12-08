@@ -262,12 +262,15 @@ export default {
           doc.fields.find((field) => field.name === firstState),
           `${table}.${firstState}`,
         );
+        // fieldsFromType's fields have no `node` (an imported row), so their
+        // reports go on defineTable's argument: context.report throws without one.
+        const [row] = call.arguments;
         for (const field of doc.fields) {
           if (!field.view.optional) continue;
           const path = `${table}.${field.name}`;
           if (stateFields.has(field.name))
             context.report({
-              node: field.node,
+              node: field.node ?? row,
               messageId: "optionalState",
               data: { path, owner: "a machine's state", union: unionName(field, path) },
             });
@@ -277,6 +280,7 @@ export default {
           table,
           owner,
           union,
+          row,
         );
       },
     };

@@ -400,5 +400,17 @@ typedTester.run("no-optional-on-machine-tables, with types", rule, {
         defineSchema({ orders: defineTable({ state: orderState, note: looseString() }) });`,
       errors: [{ messageId: "optional" }],
     },
+    // A whole row imported from another module: its fields are only in the
+    // type, so the reports go on defineTable's argument.
+    {
+      code: `import { orderRow } from "./states";
+        defineSchema({ orders: defineTable(orderRow) });`,
+      errors: [{ messageId: "optional", line: 5, data: { path: "orders.note", how: "optional", owner: "a machine's state (orders.state)", union: "orders.state" } }],
+    },
+    {
+      code: `import { draftRow } from "./states";
+        defineSchema({ drafts: defineTable(draftRow) });`,
+      errors: [{ messageId: "optionalState", line: 5 }],
+    },
   ]),
 });
