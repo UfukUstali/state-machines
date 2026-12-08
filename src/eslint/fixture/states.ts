@@ -11,3 +11,11 @@ export const orderState = v.union(
 // any of its fields.
 export const orderRow = v.object({ state: orderState, note: v.optional(v.string()) });
 export const draftRow = v.object({ state: v.optional(orderState) });
+
+// A plain object of fields, as `defineTable` and `v.object` take: its type has no `kind`.
+export const orderFields = { state: orderState, note: v.optional(v.string()) };
+export const buildingFields = { kind: v.literal("building") };
+
+// Unions built from an array: the type of `members` is an array, not a tuple.
+export const listedState = v.union(...["open", "shipped"].map(() => v.object({ kind: v.literal("open") })));
+export const countryCode = v.union(...["us", "ca"].map((code) => v.literal(code)));

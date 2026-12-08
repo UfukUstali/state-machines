@@ -224,10 +224,12 @@ export function validatorFromType(types, type, depth = 0) {
   const kind = prop("kind");
   if (!kind?.isStringLiteral()) return { kind: null };
   const view = { kind: kind.value, optional: prop("isOptional")?.isStringLiteral() && prop("isOptional").value === "optional" ? "optional" : null };
-  if (depth > 3) return view;
+  if (depth > 20) return view;
   if (view.kind === "union") {
     const members = prop("members");
-    const list = members && types.checker.isTupleType(members) ? types.checker.getTypeArguments(members) : [];
+    // `v.union(...array)` types `members` as an array, so its element type stands for every member.
+    const element = members && types.checker.getIndexTypeOfType(members, 1); // ts.IndexKind.Number
+    const list = members && types.checker.isTupleType(members) ? types.checker.getTypeArguments(members) : element ? [element] : [];
     view.members = list.map((member) => validatorFromType(types, member, depth + 1));
     if (!view.optional && view.members.some((member) => member.kind === "null")) view.optional = "nullable";
   }

@@ -54,7 +54,7 @@ export default {
     // from the code, or from the type when the code doesn't say.
     function read(node, depth = 0) {
       node = unwrap(node);
-      if (!node || depth > 6) return { kind: null };
+      if (!node || depth > 20) return { kind: null };
       if (node.type === "Identifier") {
         const init = initOf(context, node);
         return init ? read(init, depth + 1) : fromType(node);
@@ -69,10 +69,12 @@ export default {
       if (onV && name === "optional") return { ...read(first, depth + 1), optional: "optional" };
       if (onV && name === "nullable") return { ...read(first, depth + 1), optional: "nullable" };
       if (onV && name === "union") {
+        // `v.union(...members)` doesn't list its members, but the call's type does.
+        if (types && node.arguments.some((member) => member.type === "SpreadElement")) return fromType(node);
         const members = node.arguments.map((member) => read(member, depth + 1));
         return { kind: "union", members, optional: members.some((member) => member.kind === "null") ? "nullable" : null };
       }
-      if (onV && name === "object") return { kind: "object", fields: first?.type === "ObjectExpression" ? fieldsOf(first, depth) : null };
+      if (onV && name === "object") return { kind: "object", fields: fieldsIn(first, depth) };
       if (onV && name === "array") return { kind: "array", element: read(first, depth + 1), optional: null };
       if (onV && name) return { kind: name, optional: null };
       // `v.string().optional()`, and convex-helpers' `nullable(v.string())`.
@@ -84,6 +86,15 @@ export default {
 
     function fromType(node) {
       return types && node ? validatorFromType(types, types.typeAt(node)) : { kind: null };
+    }
+
+    // The fields `defineTable(x)` or `v.object(x)` gets from `x`, or null. An
+    // imported plain object has no `kind` for validatorFromType, so
+    // fieldsFromType reads it.
+    function fieldsIn(node, depth = 0) {
+      const view = read(node, depth + 1);
+      if (view.kind === "object") return view.fields;
+      return view.kind === null && types && node ? fieldsFromType(types, types.typeAt(node)) : null;
     }
 
     // An object of validators, as defineTable and v.object take. A spread
@@ -104,17 +115,20 @@ export default {
           for (const field of fieldsFromType(types, types.typeAt(spread)) ?? []) fields.push({ ...field, node: property });
         }
       }
-      return fields;
+      // As in the object itself, a later key replaces an earlier one, spread or not.
+      return [...new Map(fields.map((field) => [field.name, field])).values()];
     }
 
-    const isStateUnion = (view) =>
-      view.kind === "union" &&
-      view.members.length > 0 &&
-      view.members.every(
-        (member) =>
-          member.kind === "object" &&
-          member.fields?.some((field) => field.name === "kind" && field.view.kind === "literal"),
-      );
+    const isTagged = (member) =>
+      member.kind === "object" && member.fields?.some((field) => field.name === "kind" && field.view.kind === "literal");
+
+    const isStateUnion = (view) => view.kind === "union" && view.members.length > 0 && view.members.every(isTagged);
+
+    // Whether a state field may hold a machine's states: a state union, one with
+    // members the file can't read, or a validator it can't read at all.
+    const mayHoldStates = (view) =>
+      view.kind === null ||
+      (view.kind === "union" && view.members.length > 0 && view.members.every((member) => member.kind === null || isTagged(member)));
 
     const isV = (callee, name) =>
       callee.type === "MemberExpression" &&
@@ -141,9 +155,8 @@ export default {
       return path;
     }
 
-    // `defineSchema({ projects: defineTable({...}).index(...) })`, or a const.
-    function tableName(call) {
-      let node = call;
+    // `defineTable(...)` with the `.index(...)` calls on it, or the same on a const that holds one.
+    function withIndexes(node) {
       while (
         node.parent.type === "MemberExpression" &&
         node.parent.object === node &&
@@ -151,9 +164,22 @@ export default {
         node.parent.parent.callee === node.parent
       )
         node = node.parent.parent;
+      return node;
+    }
+
+    // `defineSchema({ projects: defineTable({...}) })`, or a const: its key in
+    // this file's defineSchema, which `notMachines` names, else its own name.
+    function tableName(call) {
+      const node = withIndexes(call);
       if (node.parent.type === "Property" && node.parent.value === node) return keyName(node.parent, context);
-      if (node.parent.type === "VariableDeclarator" && node.parent.id.type === "Identifier") return node.parent.id.name;
-      return null;
+      if (node.parent.type !== "VariableDeclarator" || node.parent.id.type !== "Identifier") return null;
+      for (const { identifier } of context.sourceCode.getDeclaredVariables(node.parent)[0].references) {
+        const use = withIndexes(identifier);
+        const property = use.parent;
+        const schema = property.type === "Property" && property.value === use ? property.parent.parent : null;
+        if (schema?.type === "CallExpression" && unwrap(schema.callee).name === "defineSchema") return keyName(property, context);
+      }
+      return node.parent.id.name;
     }
 
     // The table a union is a top-level field of, with the field's name:
@@ -171,14 +197,29 @@ export default {
       return { table, name: keyName(property, context) };
     }
 
-    // Whether a union written inside a table is app data: anywhere but as a
-    // state field's value, or on a state field that isn't a machine yet. A
-    // union outside a table may be any table's state, so it's checked.
+    const isListed = (field) => notMachines.has(`${tableName(field.table) ?? ""}.${field.name}`);
+
+    // A const union whose every use in this file is a `notMachines` field.
+    // `typeof` uses, as in `Infer<typeof x>`, don't count.
+    function isOnlyListed(call) {
+      if (call.parent.type !== "VariableDeclarator" || call.parent.id.type !== "Identifier") return false;
+      const uses = context.sourceCode
+        .getDeclaredVariables(call.parent)[0]
+        .references.filter((ref) => !ref.init && ref.identifier.parent.type !== "TSTypeQuery");
+      return uses.length > 0 && uses.every((ref) => {
+        const field = fieldOf(ref.identifier);
+        return field && isListed(field);
+      });
+    }
+
+    // Whether a union is app data. Inside a table: anywhere but as a state
+    // field's value, or on a state field that isn't a machine yet. Outside one
+    // it may be any table's state, so it's checked unless isOnlyListed.
     function isAppData(call) {
       const field = fieldOf(call);
-      if (field) return !isStateName(field.name) || notMachines.has(`${tableName(field.table) ?? ""}.${field.name}`);
+      if (field) return !isStateName(field.name) || isListed(field);
       for (let up = call.parent; up; up = up.parent) if (up.type === "CallExpression" && isDefineTable(unwrap(up.callee))) return true;
-      return false;
+      return isOnlyListed(call);
     }
 
     // A `v.union(...)`'s name, for the message: its const, the table it's
@@ -236,10 +277,10 @@ export default {
 
         if (!isDefineTable(callee) || !call.arguments[0]) return;
         const table = tableName(call) ?? "this table";
-        const doc = read(call.arguments[0]);
+        const rowFields = fieldsIn(call.arguments[0]);
         // A row that is the union has no fields outside it. Its members are
         // checked where the union is written.
-        if (doc.kind !== "object" || !doc.fields) return;
+        if (!rowFields) return;
 
         // The fields that hold a machine's states: state-named fields with a
         // state union, written here or typed as one, or that the file can't
@@ -247,10 +288,10 @@ export default {
         // isn't checked as the table's other fields are.
         const stateFields = new Set();
         const notYet = new Set();
-        for (const field of doc.fields) {
+        for (const field of rowFields) {
           if (!isStateName(field.name)) continue;
           const view = field.view.optional ? { ...field.view, optional: null } : field.view;
-          if (!isStateUnion(view) && view.kind !== null) continue;
+          if (!mayHoldStates(view)) continue;
           if (notMachines.has(`${table}.${field.name}`)) notYet.add(field.name);
           else stateFields.add(field.name);
         }
@@ -259,13 +300,13 @@ export default {
         const owner = [...stateFields].map((name) => `a machine's state (${table}.${name})`).join(" and ");
         const [firstState] = stateFields;
         const union = unionName(
-          doc.fields.find((field) => field.name === firstState),
+          rowFields.find((field) => field.name === firstState),
           `${table}.${firstState}`,
         );
         // fieldsFromType's fields have no `node` (an imported row), so their
         // reports go on defineTable's argument: context.report throws without one.
         const [row] = call.arguments;
-        for (const field of doc.fields) {
+        for (const field of rowFields) {
           if (!field.view.optional) continue;
           const path = `${table}.${field.name}`;
           if (stateFields.has(field.name))
@@ -276,7 +317,7 @@ export default {
             });
         }
         checkFields(
-          doc.fields.filter((field) => !stateFields.has(field.name) && !notYet.has(field.name)),
+          rowFields.filter((field) => !stateFields.has(field.name) && !notYet.has(field.name)),
           table,
           owner,
           union,

@@ -414,3 +414,108 @@ typedTester.run("no-optional-on-machine-tables, with types", rule, {
     },
   ]),
 });
+
+// Tables and unions written through a const, a spread or another module.
+const onOrders = (path) => ({ messageId: "optional", data: { path, how: "optional", owner: "a machine's state (orders.state)", union: "orders.state" } });
+const states = `v.union(v.object({ kind: v.literal("open") }), v.object({ kind: v.literal("shipped") }))`;
+const notedStates = `v.union(v.object({ kind: v.literal("pending"), note: v.optional(v.string()) }), v.object({ kind: v.literal("paid"), note: v.optional(v.string()) }))`;
+syntaxTester.run("no-optional-on-machine-tables, indirection", rule, {
+  valid: [
+    // A const table is listed under its defineSchema key.
+    {
+      code: `const renewalsTable = defineTable({ state: ${states}, declinedAt: v.optional(v.number()) }).index("by_state", ["state.kind"]);
+        defineSchema({ renewals: renewalsTable });`,
+      options: notMachines,
+    },
+    // A const union used only as listed fields.
+    {
+      code: `const renewalState = ${notedStates};
+        type RenewalState = Infer<typeof renewalState>;
+        defineSchema({ renewals: defineTable({ state: v.optional(renewalState) }) });`,
+      options: notMachines,
+    },
+    // A later key replaces the spread's optional field.
+    `const audit = { failedAt: v.optional(v.number()) };
+      defineSchema({ orders: defineTable({ state: ${states}, ...audit, failedAt: v.number() }) });`,
+    // Not state unions, as the runtime reads them: a member that isn't a tagged object.
+    `defineSchema({ drafts: defineTable({ state: v.union(v.literal("a"), other), note: v.optional(v.string()) }) });`,
+    `defineSchema({ drafts: defineTable({ state: v.union(v.object({ kind: v.literal("a") }), v.null()), note: v.optional(v.string()) }) });`,
+  ],
+  invalid: [
+    // v.object of a const, as a state's member, as the row and nested.
+    {
+      code: `const open = { kind: v.literal("open") };
+        defineSchema({ orders: defineTable({ state: v.union(v.object(open)), note: v.optional(v.string()) }) });`,
+      errors: [onOrders("orders.note")],
+    },
+    {
+      code: `const fields = { state: ${states}, note: v.optional(v.string()) };
+        defineSchema({ orders: defineTable(v.object(fields)) });`,
+      errors: [onOrders("orders.note")],
+    },
+    {
+      code: `const meta = { at: v.optional(v.number()) };
+        defineSchema({ orders: defineTable({ state: ${states}, meta: v.object(meta) }) });`,
+      errors: [onOrders("orders.meta.at")],
+    },
+    // A const table used by shorthand is still a machine's off the list.
+    {
+      code: `const orders = defineTable({ state: ${states}, note: v.optional(v.string()) });
+        defineSchema({ orders });`,
+      errors: [onOrders("orders.note")],
+    },
+    // A const union that is also a machine's field is still checked.
+    {
+      code: `const s = ${notedStates};
+        defineSchema({ renewals: defineTable({ state: s }), orders: defineTable({ state: s }) });`,
+      options: notMachines,
+      errors: [{ messageId: "optionalEverywhere" }],
+    },
+    // Members the file doesn't show.
+    {
+      code: `defineSchema({ orders: defineTable({ state: v.union(...members), note: v.optional(v.string()) }) });`,
+      errors: [onOrders("orders.note")],
+    },
+    {
+      code: `defineSchema({ orders: defineTable({ state: v.union(openState, v.object({ kind: v.literal("done") })), note: v.optional(v.string()) }) });`,
+      errors: [onOrders("orders.note")],
+    },
+    // Deeper than the old limit.
+    {
+      code: `defineSchema({ orders: defineTable({ state: ${states}, a: ${"v.object({ a: ".repeat(8)}v.optional(v.string())${" })".repeat(8)} }) });`,
+      errors: [onOrders(`orders${".a".repeat(9)}`)],
+    },
+  ],
+});
+
+typedTester.run("no-optional-on-machine-tables, indirection with types", rule, {
+  valid: typed(prelude, [
+    // An array of literals is a plain value, however it's built.
+    `import { countryCode } from "./states";
+      defineSchema({ users: defineTable({ state: countryCode, note: v.optional(v.string()) }) });`,
+    `defineSchema({ users: defineTable({ state: v.union(...["us", "ca"].map((code) => v.literal(code))), note: v.optional(v.string()) }) });`,
+  ]),
+  invalid: typed(prelude, [
+    // An imported object of fields, as the table and in a v.object.
+    { code: `import { orderFields } from "./states";\ndefineSchema({ orders: defineTable(orderFields) });`, errors: [onOrders("orders.note")] },
+    { code: `import { orderFields } from "./states";\ndefineSchema({ orders: defineTable(v.object(orderFields)) });`, errors: [onOrders("orders.note")] },
+    {
+      code: `import { buildingFields } from "./states";
+        defineSchema({ orders: defineTable({ state: v.union(v.object(buildingFields)), note: v.optional(v.string()) }) });`,
+      errors: [onOrders("orders.note")],
+    },
+    // A union built from an array of tagged objects.
+    {
+      code: `import { listedState } from "./states";
+        defineSchema({ orders: defineTable({ state: listedState, note: v.optional(v.string()) }) });`,
+      errors: [{ messageId: "optional" }],
+    },
+    // Nested, in an imported type.
+    {
+      code: `declare const deep: VObject<any, { a: VObject<any, { a: VObject<any, { a: VObject<any, { a: VObject<any, { a: VString<string | undefined, "optional"> }> }> }> }> }>;
+        import type { VObject, VString } from "convex/values";
+        defineSchema({ orders: defineTable({ state: orderState, deep }) });`,
+      errors: [{ messageId: "optional" }],
+    },
+  ]),
+});
