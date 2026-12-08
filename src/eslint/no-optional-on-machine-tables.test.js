@@ -418,7 +418,6 @@ typedTester.run("no-optional-on-machine-tables, with types", rule, {
 // Tables and unions written through a const, a spread or another module.
 const onOrders = (path) => ({ messageId: "optional", data: { path, how: "optional", owner: "a machine's state (orders.state)", union: "orders.state" } });
 const states = `v.union(v.object({ kind: v.literal("open") }), v.object({ kind: v.literal("shipped") }))`;
-const notedStates = `v.union(v.object({ kind: v.literal("pending"), note: v.optional(v.string()) }), v.object({ kind: v.literal("paid"), note: v.optional(v.string()) }))`;
 syntaxTester.run("no-optional-on-machine-tables, indirection", rule, {
   valid: [
     // A const table is listed under its defineSchema key.
@@ -427,16 +426,11 @@ syntaxTester.run("no-optional-on-machine-tables, indirection", rule, {
         defineSchema({ renewals: renewalsTable });`,
       options: notMachines,
     },
-    // A const union used only as listed fields.
-    {
-      code: `const renewalState = ${notedStates};
-        type RenewalState = Infer<typeof renewalState>;
-        defineSchema({ renewals: defineTable({ state: v.optional(renewalState) }) });`,
-      options: notMachines,
-    },
     // A later key replaces the spread's optional field.
     `const audit = { failedAt: v.optional(v.number()) };
       defineSchema({ orders: defineTable({ state: ${states}, ...audit, failedAt: v.number() }) });`,
+    // Members in a spread, without types: most often literals built from an array.
+    `defineSchema({ users: defineTable({ state: v.union(...codes.map((code) => v.literal(code))), note: v.optional(v.string()) }) });`,
     // Not state unions, as the runtime reads them: a member that isn't a tagged object.
     `defineSchema({ drafts: defineTable({ state: v.union(v.literal("a"), other), note: v.optional(v.string()) }) });`,
     `defineSchema({ drafts: defineTable({ state: v.union(v.object({ kind: v.literal("a") }), v.null()), note: v.optional(v.string()) }) });`,
@@ -464,18 +458,7 @@ syntaxTester.run("no-optional-on-machine-tables, indirection", rule, {
         defineSchema({ orders });`,
       errors: [onOrders("orders.note")],
     },
-    // A const union that is also a machine's field is still checked.
-    {
-      code: `const s = ${notedStates};
-        defineSchema({ renewals: defineTable({ state: s }), orders: defineTable({ state: s }) });`,
-      options: notMachines,
-      errors: [{ messageId: "optionalEverywhere" }],
-    },
     // Members the file doesn't show.
-    {
-      code: `defineSchema({ orders: defineTable({ state: v.union(...members), note: v.optional(v.string()) }) });`,
-      errors: [onOrders("orders.note")],
-    },
     {
       code: `defineSchema({ orders: defineTable({ state: v.union(openState, v.object({ kind: v.literal("done") })), note: v.optional(v.string()) }) });`,
       errors: [onOrders("orders.note")],

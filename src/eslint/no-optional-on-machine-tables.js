@@ -69,8 +69,11 @@ export default {
       if (onV && name === "optional") return { ...read(first, depth + 1), optional: "optional" };
       if (onV && name === "nullable") return { ...read(first, depth + 1), optional: "nullable" };
       if (onV && name === "union") {
-        // `v.union(...members)` doesn't list its members, but the call's type does.
-        if (types && node.arguments.some((member) => member.type === "SpreadElement")) return fromType(node);
+        // `v.union(...members)` doesn't list its members, but the call's type
+        // does. Without types it reads as a union with none, so
+        // `v.union(...codes.map((code) => v.literal(code)))` stays app data.
+        if (node.arguments.some((member) => member.type === "SpreadElement"))
+          return types ? fromType(node) : { kind: "union", members: [], optional: null };
         const members = node.arguments.map((member) => read(member, depth + 1));
         return { kind: "union", members, optional: members.some((member) => member.kind === "null") ? "nullable" : null };
       }
@@ -197,29 +200,14 @@ export default {
       return { table, name: keyName(property, context) };
     }
 
-    const isListed = (field) => notMachines.has(`${tableName(field.table) ?? ""}.${field.name}`);
-
-    // A const union whose every use in this file is a `notMachines` field.
-    // `typeof` uses, as in `Infer<typeof x>`, don't count.
-    function isOnlyListed(call) {
-      if (call.parent.type !== "VariableDeclarator" || call.parent.id.type !== "Identifier") return false;
-      const uses = context.sourceCode
-        .getDeclaredVariables(call.parent)[0]
-        .references.filter((ref) => !ref.init && ref.identifier.parent.type !== "TSTypeQuery");
-      return uses.length > 0 && uses.every((ref) => {
-        const field = fieldOf(ref.identifier);
-        return field && isListed(field);
-      });
-    }
-
-    // Whether a union is app data. Inside a table: anywhere but as a state
-    // field's value, or on a state field that isn't a machine yet. Outside one
-    // it may be any table's state, so it's checked unless isOnlyListed.
+    // Whether a union written inside a table is app data: anywhere but as a
+    // state field's value, or on a state field that isn't a machine yet. A
+    // union outside a table may be any table's state, so it's checked.
     function isAppData(call) {
       const field = fieldOf(call);
-      if (field) return !isStateName(field.name) || isListed(field);
+      if (field) return !isStateName(field.name) || notMachines.has(`${tableName(field.table) ?? ""}.${field.name}`);
       for (let up = call.parent; up; up = up.parent) if (up.type === "CallExpression" && isDefineTable(unwrap(up.callee))) return true;
-      return isOnlyListed(call);
+      return false;
     }
 
     // A `v.union(...)`'s name, for the message: its const, the table it's

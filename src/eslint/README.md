@@ -41,7 +41,7 @@ projects: defineTable({ state: v.optional(projectState) }),   // the state itsel
 deliveries: defineTable({ state: deliveryState, location: v.optional(position) }),   // a live position
 ```
 
-and, in any state union, a field that's optional in every member, which is the same field moved inside to get past the first check. A union written in a table is a state union only as a state field's value; one in a const may be any table's, so it's checked wherever it is, unless every use of it in that file is a field on the `notMachines` list. A union exported to the schema from another file can't be matched to the list, so it takes a disable.
+and, in any state union, a field that's optional in every member, which is the same field moved inside to get past the first check. A union written in a table is a state union only as a state field's value; one in a const may be any table's, so it's checked wherever it is.
 
 What an agent sees:
 
