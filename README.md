@@ -25,8 +25,10 @@ The great thing about doing this on Convex is that the states live right in your
 
 ## Install
 
+It isn't on npm yet, so install it from GitHub (you need access to the repository):
+
 ```bash
-npm install @convex-dev/state-machines
+npm install github:convex/state-machines
 ```
 
 Then install its component in `convex/convex.config.ts`. It keeps history and runs the timers' loop, on a Batch Worker of its own:
@@ -448,7 +450,7 @@ await leapTime(t, COLLECT_WITHIN_MS); // a long wait in one jump, in which the l
 expect(await listWorkerJobs(t)).toEqual([]); // with no deadline pending, nothing is scheduled
 ```
 
-`getInternalCtx(machines, ctx)` gives a test the internal ctx, for `server` events and purge, and `runLoopOnce(t)` runs the loop once at the current instant. [examples/tea](examples/tea/convex/tea.test.ts) tests each timer at its deadline and not before.
+`getInternalCtx(machines, ctx)` gives a test the internal ctx, for `server` events and purge, and `runLoopOnce(t)` runs the loop once at the current instant. `getInternalCtx` hands back the ctx after the catalog's `internalMutation` has already returned, so to test that a send which fails half done rolls back even when the caller catches the error, send inside `runAsInternal(machines, ctx, async (inner) => ...)`. [examples/tea](examples/tea/convex/tea.test.ts) tests each timer at its deadline and not before.
 
 ## Lint rules
 

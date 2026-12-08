@@ -27,8 +27,14 @@ export async function listHistoryOf(
   machine: string,
   subject: string,
 ) {
-  const list = await t.run((ctx) => ctx.runQuery(component.lib.list, { machine, subject, paginationOpts: { numItems: 1000, cursor: null } }));
-  return list.page;
+  const page = (cursor: string | null) => t.run((ctx) => ctx.runQuery(component.lib.list, { machine, subject, paginationOpts: { numItems: 1000, cursor } }));
+  let list = await page(null);
+  const entries = [...list.page];
+  while (!list.isDone) {
+    list = await page(list.continueCursor);
+    entries.push(...list.page);
+  }
+  return entries;
 }
 
 // The ctx the catalog's internal functions take: the internal brand, typed by the catalog itself.
@@ -47,27 +53,42 @@ export async function runAsInternal<C extends Catalog, Ctx extends object, R>(ca
   return await fn._handler(ctx, {});
 }
 
-/** A test's ctx as the app's internalMutation gives it to a handler: how a test sends `server` events and purges. */
+/**
+ * A test's ctx as the app's internalMutation gives it to a handler: how a test
+ * sends `server` events and purges. The builder's check has already run when
+ * this returns, so a send that fails half done and is caught still commits
+ * its writes. Use runAsInternal around the send to test that rollback.
+ */
 export const getInternalCtx = <C extends Catalog, Ctx extends object>(catalog: C, ctx: Ctx) => runAsInternal(catalog, ctx, async (inner) => inner);
 
 /**
- * Moves fake time on by `ms` (with `vi.useFakeTimers()`), letting every
- * scheduled function due on the way run, the timers' loop included. A
- * delivery can set the next state's deadline, so time moves in small steps
- * and each step runs until it settles.
+ * Moves fake time on by `ms` (with `vi.useFakeTimers()`), running every
+ * scheduled function due on the way, the timers' loop included, at its due
+ * time, and whatever those schedule that is also due.
  */
 export async function advanceTime(t: { finishInProgressScheduledFunctions(): Promise<void> }, ms: number) {
-  const until = Date.now() + ms;
+  const until = Date.now() + Math.ceil(ms); // fake timers count whole milliseconds
+  let now = Date.now();
+  let ranNow = 0;
   for (;;) {
-    for (let hop = 0; hop < 3; hop++) {
-      vi.advanceTimersByTime(0);
-      await t.finishInProgressScheduledFunctions();
-    }
-    if (Date.now() >= until) return;
-    vi.advanceTimersByTime(Math.min(STEP_MS, until - Date.now()));
+    await t.finishInProgressScheduledFunctions();
+    // A timer of our own at `until`. advanceTimersToNextTimer fires every timer
+    // due at the earliest time, so we're done when ours was the only one to fire.
+    let reached = false;
+    const end = setTimeout(() => (reached = true), Math.min(Math.max(0, until - Date.now()), MAX_DELAY_MS));
+    const waiting = vi.getTimerCount();
+    vi.advanceTimersToNextTimer();
+    const fired = waiting - vi.getTimerCount();
+    clearTimeout(end);
+    if (reached && fired === 1 && Date.now() >= until) return;
+    ranNow = Date.now() === now ? ranNow + 1 : 0;
+    now = Date.now();
+    if (ranNow > MAX_AT_ONE_TIME) throw new Error(`advanceTime: over ${MAX_AT_ONE_TIME} timers fired at one instant. Do scheduled functions keep scheduling each other with no delay?`);
   }
 }
-const STEP_MS = 50;
+// setTimeout's longest delay, about 24.8 days: a longer one fires at once.
+const MAX_DELAY_MS = 2 ** 31 - 1;
+const MAX_AT_ONE_TIME = 10_000;
 
 /**
  * Moves fake time on by `ms` in one leap, then runs what fell due until it

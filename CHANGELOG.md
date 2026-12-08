@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The `./test` helpers: `advanceTime` jumps from one due timer to the next, so
+  a day-long wait finishes at once, and runs a whole chain of immediate jobs.
+  `listHistoryOf` returns every entry, not the first 1000.
 - A `ctx.db` wrapper (triggers, row-level security) layered over the
   catalog's builders now makes `create`, `tryCreate`, `send`, `trySend`,
   `purge` and `deliverEvent` throw `WRAPPED_DB` before writing. Before, the
