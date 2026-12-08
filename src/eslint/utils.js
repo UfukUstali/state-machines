@@ -129,7 +129,8 @@ export function typesOf(context) {
 
 /**
  * Each table's state fields, read off the app's DataModel: the nearest
- * `_generated/dataModel.d.ts` above the linted file. A state field is named
+ * `_generated/dataModel.d.ts` above the linted file, or `dataModel.ts`
+ * (codegen's `fileType: "ts"`). A state field is named
  * `state` or `<name>State` and holds a union of objects tagged with a string
  * `kind`, which is what `defineMachine` and the catalog require. A timer's
  * deadline is a field of its state, so it's in there too. Null when there's
@@ -138,9 +139,12 @@ export function typesOf(context) {
 export function stateFieldsOf(types, filename) {
   if (!types) return null;
   const files = new Map(types.program.getSourceFiles().map((file) => [file.fileName, file]));
-  let dir = filename.slice(0, filename.lastIndexOf("/"));
+  // TypeScript's fileNames use "/", and ESLint's filename on Windows uses "\".
+  const path = filename.replaceAll("\\", "/");
+  let dir = path.slice(0, path.lastIndexOf("/"));
   let file;
-  while (dir && !(file = files.get(`${dir}/_generated/dataModel.d.ts`))) dir = dir.slice(0, dir.lastIndexOf("/"));
+  const dataModelIn = (folder) => files.get(`${folder}/_generated/dataModel.d.ts`) ?? files.get(`${folder}/_generated/dataModel.ts`);
+  while (dir && !(file = dataModelIn(dir))) dir = dir.slice(0, dir.lastIndexOf("/"));
   const module = file && types.checker.getSymbolAtLocation(file);
   const dataModel = module && types.checker.getExportsOfModule(module).find((symbol) => symbol.name === "DataModel");
   if (!dataModel) return null;

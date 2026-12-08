@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The lint rules report more of what they already refuse: a destructured
+  delivery or `_handler`, a state written through a reassigned variable or a
+  `Record` spread beside other keys, and a quoted, self-naming or
+  `/* eslint */` disable with no reason.
+- With types, the rules find the data model on Windows, and when codegen
+  writes `dataModel.ts`.
 - A timer is a deadline field in its state: `{ at: "startBy" }`, which the
   effect writes, or `{ at: "startBy", after: ms }`, which the library sets on
   entering the state. Each needs an index on `["state.kind", "state.startBy"]`,

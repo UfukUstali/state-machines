@@ -76,6 +76,32 @@ describe("require-disable-reason", () => {
     expect(lint(`/* eslint-disable -- generated */\n${write}`)).toEqual([]);
   });
 
+  test("quoted rule names need a reason too", () => {
+    expect(lint(`// eslint-disable-next-line "machines/no-direct-state-writes"\n${write}`)).toMatchObject([
+      { ruleId: "machines/require-disable-reason", line: 1 },
+    ]);
+  });
+
+  test("naming this rule in a reasonless disable doesn't hide its report", () => {
+    const names = "machines/require-disable-reason, machines/no-direct-state-writes";
+    for (const code of [
+      `/* eslint-disable ${names} */\n${write}`,
+      `${write} // eslint-disable-line ${names}`,
+    ])
+      // ESLint adds its own note (ruleId null) that the directive's first name suppressed nothing.
+      expect(lint(code).filter((m) => m.ruleId)).toMatchObject([{ ruleId: "machines/require-disable-reason", line: 1 }]);
+  });
+
+  test("an inline config comment that turns a machines rule down needs a reason", () => {
+    for (const setting of [`off`, `"off"`, `0`, `warn`, `["off"]`])
+      expect(lint(`/* eslint machines/no-direct-state-writes: ${setting} */\n${write}`).map((m) => m.ruleId)).toContain(
+        "machines/require-disable-reason",
+      );
+    expect(lint(`/* eslint machines/no-direct-state-writes: off -- one-off backfill */\n${write}`)).toEqual([]);
+    expect(lint(`/* eslint no-console: off */\nconsole.log(1);`)).toEqual([]);
+    expect(lint(`/* eslint machines/no-direct-state-writes: error */`)).toEqual([]);
+  });
+
   test("a disable that names only other rules is left alone", () => {
     expect(lint(`// eslint-disable-next-line no-console\nconsole.log(1);`)).toEqual([]);
   });

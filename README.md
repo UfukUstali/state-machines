@@ -456,14 +456,17 @@ expect(await listWorkerJobs(t)).toEqual([]); // with no deadline pending, nothin
 ```js
 // eslint.config.js
 import machines from "@convex-dev/state-machines/eslint";
+import tseslint from "typescript-eslint";
 
-export default [{ files: ["convex/**/*.ts"], ...machines.configs.recommended }];
+const languageOptions = { parser: tseslint.parser, parserOptions: { projectService: true } };
+
+export default [{ files: ["convex/**/*.ts"], languageOptions, ...machines.configs.recommended }];
 ```
 
 With state fields that aren't machines yet, pass the list `defineMachines` has:
 
 ```js
-export default [{ files: ["convex/**/*.ts"], ...machines.recommended({ notMachines: ["renewals.state"] }) }];
+export default [{ files: ["convex/**/*.ts"], languageOptions, ...machines.recommended({ notMachines: ["renewals.state"] }) }];
 ```
 
 ## Examples

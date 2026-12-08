@@ -35,6 +35,8 @@ syntaxTester.run("no-direct-state-writes", rule, {
     // A table the rule can't name, with nothing a machine owns in it.
     `await ctx.db.patch(table, id, { updatedAt: Date.now() });`,
     `await ctx.db.patch(id, { name });`,
+    // A variable reassigned to values with only the app's fields.
+    `let update = {}; if (done) update = { ...update, name }; await ctx.db.patch("projects", id, update);`,
     // Not a db.
     `await cache.patch("projects", id, { state: "draft" });`,
     `await ctx.runMutation(internal.projects.patch, { state: "draft" });`,
@@ -105,6 +107,11 @@ syntaxTester.run("no-direct-state-writes", rule, {
         if (args.name) update.name = args.name;
         if (args.versionId) update.state = { kind: "ready", current: args.versionId };
         await ctx.db.patch("projects", args.projectId, update);`,
+      errors: [{ messageId: "patch", data: { verb: "writes", via: " through `update`", key: "state", table: "projects" } }],
+    },
+    // The whole variable reassigned.
+    {
+      code: `let update = {}; if (done) update = { state: { kind: "ready" } }; await ctx.db.patch("projects", id, update);`,
       errors: [{ messageId: "patch", data: { verb: "writes", via: " through `update`", key: "state", table: "projects" } }],
     },
     // Computed keys.
@@ -281,6 +288,11 @@ typedTester.run("no-direct-state-writes, with types", rule, {
     `declare const api: { patch(id: string, value: object): Promise<void> }; await api.patch("x", { state: 1 });`,
     // A loose value on a table no machine holds is the app's business.
     `declare const value: Record<string, unknown>; await ctx.db.patch(accountId, value);`,
+    `declare const value: Record<string, unknown>; await ctx.db.patch(accountId, { ...value, credits: 1 });`,
+    // Spreads and Object.assign sources whose types list their keys.
+    `declare const rename: { name: string } | undefined; await ctx.db.patch(projectId, { ...rename, name: "x" });`,
+    `declare const rename: Partial<Record<"name", string>>; await ctx.db.patch(projectId, Object.assign({}, rename, { name: "x" }));`,
+    `declare const done: boolean; await ctx.db.patch(projectId, { ...(done && { name: "x" }), name: "y" });`,
   ]),
   invalid: typed(prelude, [
     // A building version's deadline, which the data model has in its state: a migration's write, refused like any.
@@ -293,6 +305,24 @@ typedTester.run("no-direct-state-writes, with types", rule, {
       code: `declare const current: Id<"versions">;
         await ctx.db.patch(projectId, { state: { kind: "ready", current } });`,
       errors: [{ messageId: "patch", data: { verb: "writes", via: "", key: "state", table: "projects" } }],
+    },
+    // A loose spread or Object.assign source, beside other keys: TypeScript drops its index signature from the literal.
+    {
+      code: `declare const updates: Record<string, unknown>; await ctx.db.patch(projectId, { ...updates, name: "x" });`,
+      errors: [{ messageId: "unresolved" }],
+    },
+    {
+      code: `declare const updates: Record<string, unknown>; const next = { ...updates, name: "x" }; await ctx.db.patch(projectId, next);`,
+      errors: [{ messageId: "unresolved" }],
+    },
+    {
+      code: `declare const updates: any; const next = { name: "x" }; Object.assign(next, updates); await ctx.db.patch(projectId, next);`,
+      errors: [{ messageId: "unresolved" }],
+    },
+    // An ID of either table: the message names the one that holds a machine.
+    {
+      code: `declare const either: Id<"accounts"> | Id<"projects">; await ctx.db.delete(either);`,
+      errors: [{ messageId: "delete", data: { table: "projects", owned: "state" } }],
     },
     // A typed update object, spread in or passed.
     {

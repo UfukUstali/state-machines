@@ -5,11 +5,15 @@ Guardrails that keep the schema-first design (the root README) intact when an ag
 ```js
 // eslint.config.js
 import machines from "@convex-dev/state-machines/eslint";
+import tseslint from "typescript-eslint";
 
-export default [{ files: ["convex/**/*.ts"], ...machines.configs.recommended }];
+// The rules bring no parser: this one reads TypeScript, and projectService gives them types.
+const languageOptions = { parser: tseslint.parser, parserOptions: { projectService: true } };
 
-// With state fields that aren't machines yet: the list defineMachines has.
-export default [{ files: ["convex/**/*.ts"], ...machines.recommended({ notMachines: ["renewals.state"] }) }];
+export default [{ files: ["convex/**/*.ts"], languageOptions, ...machines.configs.recommended }];
+
+// Or, with state fields that aren't machines yet (the list defineMachines has):
+// export default [{ files: ["convex/**/*.ts"], languageOptions, ...machines.recommended({ notMachines: ["renewals.state"] }) }];
 ```
 
 | | |
@@ -19,7 +23,7 @@ export default [{ files: ["convex/**/*.ts"], ...machines.recommended({ notMachin
 | `no-brand-bypass.js` | No direct call to the machines' delivery outside `convex/machines.ts`, and no `_handler` outside tests: the two ways round the internal brand |
 | `require-disable-reason.js` | An `eslint-disable` that turns any of them off must say why |
 
-`configs.recommended` turns all four on, and `recommended({ notMachines })` does too, with the catalog's list of state fields that aren't machines yet, as `"table.field"`: `no-optional-on-machine-tables` and `no-direct-state-writes` leave those to the app, and each takes the list as its own `notMachines` option. Give them type information (typescript-eslint's `projectService`) and they see further. There's nothing else to configure but where `no-brand-bypass` is off (below). This repo's `eslint.config.js` runs them on the example apps. With types, the rules read the app's `DataModel` (the nearest `_generated/dataModel.d.ts`): a field named `state` or `<name>State` that holds a union of objects tagged with a string `kind` is a machine's. Without types, a field with that name is taken to be one.
+`configs.recommended` turns all four on, and `recommended({ notMachines })` does too, with the catalog's list of state fields that aren't machines yet, as `"table.field"`: `no-optional-on-machine-tables` and `no-direct-state-writes` leave those to the app, and each takes the list as its own `notMachines` option. Give them type information (typescript-eslint's `projectService`) and they see further. There's nothing else to configure but where `no-brand-bypass` is off (below). This repo's `eslint.config.js` runs them on the example apps. With types, the rules read the app's `DataModel` (the nearest `_generated/dataModel.d.ts` or `dataModel.ts`): a field named `state` or `<name>State` that holds a union of objects tagged with a string `kind` is a machine's. Without types, a field with that name is taken to be one.
 
 ## `no-optional-on-machine-tables`
 
@@ -53,7 +57,7 @@ It allows optional data inside one state's member (`hint?` on `failed`), a field
 
 ## `no-direct-state-writes`
 
-Refuses a write that sets a machine's state field, and an insert, replace or delete on a machine's table: an insert skips the start transition (and its guards and deadlines), a replace rewrites the state, and a delete leaves whatever the machine was doing half done (a building version's project stuck in `building`, its refund never paid). A timer's deadline is a field of its state, so a write to it is refused the same way: a migration that has to write one disables the rule with its reason and calls `machines.wakeTimerLoop(ctx)` after, so the timers' loop sees it. It follows the db however it's reached (`ctx.db`, `const { db } = ctx`, `({ db }) =>`, `ctx.db as any`, `const { patch } = ctx.db`, `ctx.db.patch.bind(ctx.db)`, `ctx["db"]["patch"]`), and the value however it's built (shorthand, spreads, conditional spreads, computed keys with a const name, `update.state = ...` and `Object.assign(update, ...)` before the call). With types it also reads an ID's table (`patch(projectId, ...)`, `delete(versionId)`) and the fields of any typed value, spread or parameter.
+Refuses a write that sets a machine's state field, and an insert, replace or delete on a machine's table: an insert skips the start transition (and its guards and deadlines), a replace rewrites the state, and a delete leaves whatever the machine was doing half done (a building version's project stuck in `building`, its refund never paid). A timer's deadline is a field of its state, so a write to it is refused the same way: a migration that has to write one disables the rule with its reason and calls `machines.wakeTimerLoop(ctx)` after, so the timers' loop sees it. It follows the db however it's reached (`ctx.db`, `const { db } = ctx`, `({ db }) =>`, `ctx.db as any`, `const { patch } = ctx.db`, `ctx.db.patch.bind(ctx.db)`, `ctx["db"]["patch"]`), and the value however it's built (shorthand, spreads, conditional spreads, computed keys with a const name, `update = ...`, `update.state = ...` and `Object.assign(update, ...)`). With types it also reads an ID's table (`patch(projectId, ...)`, `delete(versionId)`) and the fields of any typed value, spread or parameter.
 
 ```
 This patch writes `state`, a machine's state on projects. Only its machine changes it: send it an event, `<machine>.send(ctx, id, event)`. If no event does what you need, add a transition to the machine.
@@ -63,7 +67,7 @@ versions rows hold a machine's state (state), and deleting one skips the machine
 
 In this repo it runs on the example apps, and it's off for their tests, `types.check.ts` and the fixtures, which write it on purpose to prove the guards refuse it. Machine modules aren't exempt.
 
-A write it can't read, it reports rather than passes: a call with spread arguments (`ctx.db.patch(...args)`, what a helper extraction produces), and with types, a value whose type allows any field (`any`, `Record<string, unknown>`) on a machine's table.
+A write it can't read, it reports rather than passes: a call with spread arguments (`ctx.db.patch(...args)`, what a helper extraction produces), and with types, a value, spread or `Object.assign` source whose type allows any field (`any`, `Record<string, unknown>`) on a machine's table.
 
 Without types it can't tell a delete's table, or a replace whose value it can't see, so it misses those (convex/ is linted with types, which see both). With or without, it misses a key only known at runtime, a helper that wraps the db, and writes in another function through `ctx.runMutation`. The compile-time types and the runtime guard (`STATE_WRITE_OUTSIDE_MACHINE`) still cover the app's mutations. The rule's value on top of them is the cast: when the types refuse a write, an agent's next move is often `ctx.db as any`, and this catches that before a test does.
 
@@ -86,7 +90,7 @@ It finds the delivery as `machines.deliverEvent` (the catalog, under any import 
 nickname: v.optional(v.string()),
 ```
 
-`require-disable-reason` refuses a disable that turns off a machines rule without `-- <reason>`, and a bare `eslint-disable` with no rule names (it turns these off too) without one. A disable that names only other rules is left alone.
+`require-disable-reason` refuses a disable that turns off a machines rule without `-- <reason>`, a bare `eslint-disable` with no rule names (it turns these off too) without one, and an `/* eslint */` config comment that sets a machines rule to off or warn without one. A disable that names only other rules is left alone.
 
 ## Tests
 

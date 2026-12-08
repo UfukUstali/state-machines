@@ -19,9 +19,9 @@ import {
 // Only a machine changes its state, and its rows go through it. A db write
 // that sets a machine's state field is refused, and so is an insert, replace
 // or delete on a machine's table (each skips the machine: its start, its
-// deadlines, its links), and any write to the library's own tables. Machine
-// modules aren't exempt: an effect returns the next state and the library
-// writes it, and the runtime guard refuses an effect's own write.
+// deadlines, its links). Machine modules aren't exempt: an effect returns the
+// next state and the library writes it, and the runtime guard refuses an
+// effect's own write.
 //
 // Which tables hold a machine: with type information (convex/ is linted
 // with it), the app's DataModel says, by the union's shape. Without it, a
@@ -33,11 +33,12 @@ import {
 //
 // What it follows: `ctx.db` and `db` however they're named, destructured or
 // aliased (`const write = ctx.db.patch`), casts, computed keys with a const
-// name, spreads, `Object.assign` and update objects filled in later, as far
-// as the file shows them. With types it also reads an ID's table
+// name, spreads, `Object.assign` and update objects filled in or reassigned
+// later, as far as the file shows them. With types it also reads an ID's table
 // (`patch(projectId, ...)`) and the fields of anything spread or passed in.
 // A write it can't read, it reports rather than passes: spread arguments,
-// and with types, a value whose type allows any field on a machine's table.
+// and with types, a value, spread or `Object.assign` source whose type allows
+// any field, on a machine's table.
 // What it can't see: a key only known at runtime, a helper that wraps the
 // db, and writes from another function. The runtime guard has those.
 
@@ -143,25 +144,33 @@ export default {
     // reported where the call shows it: the property, the spread, or the
     // value passed.
     // `keys` null: the table's fields aren't known, so any key named like a state field.
+    // `loose`: the value, or something spread or assigned into it, has a type that allows any field.
     function keysIn(value, keys) {
       const found = new Map();
       const add = (key, node, verb, via) => {
         if ((keys ? keys.has(key) : isStateName(key)) && !found.has(key)) found.set(key, { key, node, verb, via });
       };
-      collect(value, { at: value, via: "", keys, add, depth: 0 });
+      let loose = false;
+      // TypeScript drops a Record's index signature from `{ ...record, name }`, so collect() checks each source.
+      const source = (node) => {
+        if (isLoose(types, unwrap(node))) loose = true;
+      };
+      source(value);
+      collect(value, { at: value, via: "", keys, add, source, seen: new Set(), depth: 0 });
       if (types)
         for (const key of typedKeys(value, keys))
           if (!found.has(key) && typeHas(types, value, key)) add(key, value, "can write", " (its type has it)");
-      return [...found.values()];
+      return { written: [...found.values()], loose };
     }
     // The keys to look for in a value's type: the known ones, or its state-named properties.
     const typedKeys = (node, keys) =>
       keys ?? (types ? types.checker.getApparentType(types.typeAt(unwrap(node))).getProperties().map((p) => p.name).filter(isStateName) : []);
 
-    function collect(node, { at, via, keys, add, depth }) {
+    // `seen`: the variables being read, so `update = { ...update, name }` isn't followed round again.
+    function collect(node, { at, via, keys, add, source, seen, depth }) {
       node = unwrap(node);
       if (!node || depth > 5) return;
-      const deeper = { at, via, keys, add, depth: depth + 1 };
+      const deeper = { at, via, keys, add, source, seen, depth: depth + 1 };
       if (node.type === "ObjectExpression") {
         for (const property of node.properties) {
           const here = depth ? at : property;
@@ -172,6 +181,7 @@ export default {
             continue;
           }
           const through = depth ? via : ` through \`${textOf(context, property)}\``;
+          source(property.argument);
           collect(property.argument, { ...deeper, at: here, via: through });
           if (types)
             for (const key of typedKeys(property.argument, keys))
@@ -190,17 +200,25 @@ export default {
         return;
       }
       if (isObjectAssign(node)) {
-        for (const source of node.arguments) collect(source, deeper);
+        for (const argument of node.arguments) {
+          source(argument);
+          collect(argument, deeper);
+        }
         return;
       }
       if (node.type !== "Identifier") return;
       const variable = variableOf(context, node);
+      if (seen.has(variable)) return;
+      const inside = { ...deeper, seen: new Set(seen).add(variable) };
       const binding = bindingOf(variable);
       const named = depth ? via : ` through \`${node.name}\``;
-      if (binding?.init && !binding.path.length) collect(binding.init, { ...deeper, via: named });
+      if (binding?.init && !binding.path.length) collect(binding.init, { ...inside, via: named });
       // `const update = {}; update.stage = next;`, or `Object.assign(update, { stage })`.
       for (const reference of variable?.references ?? []) {
         const parent = reference.identifier.parent;
+        // `update = { state }`, after the declaration.
+        if (parent.type === "AssignmentExpression" && parent.left === reference.identifier)
+          collect(parent.right, { ...inside, via: named });
         if (
           parent.type === "MemberExpression" &&
           parent.object === reference.identifier &&
@@ -211,7 +229,10 @@ export default {
           if (name) add(name, at, "writes", named);
         }
         if (isObjectAssign(parent) && parent.arguments[0] === reference.identifier)
-          for (const source of parent.arguments.slice(1)) collect(source, { ...deeper, via: named });
+          for (const argument of parent.arguments.slice(1)) {
+            source(argument);
+            collect(argument, { ...inside, via: named });
+          }
       }
     }
 
@@ -236,9 +257,11 @@ export default {
         // them, a key named like a state field is taken to be one.
         const fields = tables && owned ? tables.flatMap((table) => owned.get(table) ?? []) : null;
         if (fields && !fields.length) return;
-        const table = tables?.[0];
+        // The message names a table that holds a machine, if the ID or name could be one of several.
+        const table = tables?.find((name) => owned?.has(name)) ?? tables?.[0];
         // Without types, a state-named key on a table the list names is the app's.
-        const written = (value ? keysIn(value, fields ? new Set(fields) : null) : []).filter((item) => !tables?.every((name) => isFree(name, item.key)));
+        const { written: keys, loose } = value ? keysIn(value, fields ? new Set(fields) : null) : { written: [], loose: false };
+        const written = keys.filter((item) => !tables?.every((name) => isFree(name, item.key)));
         if (method !== "patch") {
           // The message names the state fields.
           const named = fields ?? written.map((item) => item.key);
@@ -249,7 +272,7 @@ export default {
           if (table) report("patch", { verb, via, key, table }, node);
           else report("unknownTable", { method, verb, via, key, named: 'ctx.db.patch("<table>", id, value)' }, node);
         // A machine's table, and a value whose type allows any field: it could hold the state.
-        if (fields && !written.length && value && isLoose(types, unwrap(value))) report("unresolved", { method, why: `writes a value whose type allows any field, on ${table}` });
+        if (fields && !written.length && loose) report("unresolved", { method, why: `writes a value whose type allows any field, on ${table}` });
       },
     };
   },

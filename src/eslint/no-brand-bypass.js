@@ -1,4 +1,4 @@
-import { initOf, keyName, memberName, staticString, textOf, unwrap, variableOf } from "./utils.js";
+import { bindingOf, initOf, keyName, memberName, staticString, textOf, unwrap, variableOf } from "./utils.js";
 
 // Two ways round the internal brand that only deliberate code takes. The
 // types and the runtime can't refuse them, as Convex lets any server
@@ -23,8 +23,19 @@ function isCatalog(node, context, depth = 0) {
   if (node.name === "machines") return true;
   const def = variableOf(context, node)?.defs[0];
   if (def?.type === "ImportBinding") return def.node.imported?.name === "machines";
+  // `const { machines: m } = internal`.
+  if (bindingOf(variableOf(context, node))?.path.at(-1) === "machines") return true;
   const init = initOf(context, node);
   return init ? isCatalog(init, context, depth + 1) : false;
+}
+
+// The catalog an object pattern takes keys from, as source text: the pattern's
+// init or right side, or `machines` in `{ machines: { deliverEvent } }`. Null otherwise.
+function catalogBehind(pattern, context) {
+  const parent = pattern.parent;
+  if (parent.type === "Property" && keyName(parent, context) === "machines") return "machines";
+  const source = parent.type === "VariableDeclarator" ? parent.init : parent.type === "AssignmentExpression" ? parent.right : null;
+  return source && isCatalog(source, context) ? textOf(context, source) : null;
 }
 
 export default {
@@ -49,13 +60,15 @@ export default {
         if (deliverEvent && name === "deliverEvent" && isCatalog(node.object, context)) report(node, "deliverEvent", textOf(context, node));
         if (handler && name === "_handler") report(node.property, "handler");
       },
-      // `const { deliverEvent } = machines`, and `const { _handler } = fn`.
-      VariableDeclarator(node) {
-        if (node.id.type !== "ObjectPattern" || !node.init) return;
-        for (const property of node.id.properties) {
+      // `const { deliverEvent } = machines`, and `({ _handler }) => ...`: every
+      // object pattern, in a declaration, a parameter or an assignment.
+      ObjectPattern(node) {
+        for (const property of node.properties) {
           const key = property.type === "Property" ? keyName(property, context) : null;
-          if (deliverEvent && key === "deliverEvent" && isCatalog(node.init, context)) report(property, "deliverEvent", `{ deliverEvent } = ${textOf(context, node.init)}`);
           if (handler && key === "_handler") report(property, "handler");
+          if (!deliverEvent || key !== "deliverEvent") continue;
+          const catalog = catalogBehind(node, context);
+          if (catalog) report(property, "deliverEvent", `{ deliverEvent } = ${catalog}`);
         }
       },
       // `makeFunctionReference("machines:deliverEvent")`.

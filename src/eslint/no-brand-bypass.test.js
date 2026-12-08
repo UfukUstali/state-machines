@@ -21,6 +21,12 @@ syntaxTester.run("no-brand-bypass", rule, {
     // Something else's deliverEvent, and a handler that isn't Convex's.
     `await runtime.deliverEvent(ctx, args);`,
     `const { deliverEvent } = options;`,
+    // Destructuring that reaches neither the delivery nor `_handler`.
+    `const { runtime: { deliverEvent } } = app;`,
+    `const { machines: { listFailingTimers } } = internal;`,
+    `function run({ deliverEvent }) { deliverEvent(); }`,
+    `const { machines: m } = internal;\nawait ctx.scheduler.runAfter(0, m.listFailingTimers, {});`,
+    `({ deliverEvent } = options);`,
     `export const send = mutation({ args, handler: async (ctx) => null });`,
     `const ref = makeFunctionReference("projects:report");`,
     // convex/machines.ts registers the delivery, and hands the catalog its reference.
@@ -53,6 +59,12 @@ syntaxTester.run("no-brand-bypass", rule, {
     { code: `const branded = await internalMutation({ args: {}, handler: async (ctx) => ctx })._handler(ctx, {});`, errors: [{ messageId: "handler" }] },
     { code: `await fn["_handler"](ctx, {});`, errors: [{ messageId: "handler" }] },
     { code: `const { _handler } = fn;`, errors: [{ messageId: "handler" }] },
+    // Destructured nested, through an alias, in a parameter, or by assignment.
+    { code: `const { machines: { deliverEvent } } = internal;`, errors: [{ messageId: "deliverEvent" }] },
+    { code: `const { machines: m } = internal;\nawait ctx.runMutation(m.deliverEvent, args);`, errors: [{ messageId: "deliverEvent" }] },
+    { code: `let deliverEvent;\n({ deliverEvent } = internal.machines);`, errors: [{ messageId: "deliverEvent" }] },
+    { code: `await (({ _handler }) => _handler(ctx, {}))(fn);`, errors: [{ messageId: "handler" }] },
+    { code: `let h;\n({ _handler: h } = fn);`, errors: [{ messageId: "handler" }] },
     // convex/machines.ts may register the delivery, but not reach for `_handler`.
     { code: `await fn._handler(ctx, {});`, options: [{ deliverEvent: false }], errors: [{ messageId: "handler" }] },
     // And a test may reach for `_handler`, but not run the delivery outside the catalog.
