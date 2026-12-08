@@ -37,5 +37,5 @@ jobs:
           npm test
           npm run test:viewer
           npm run test:site
-          npm run diagrams:check --workspaces
+          npm run diagrams:check --workspaces --if-present
           npm run check:probes -w examples/coordination
