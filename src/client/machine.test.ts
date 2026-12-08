@@ -466,6 +466,83 @@ describe("creates", () => {
   });
 });
 
+describe("creating a row that two machines share", () => {
+  // An order is paid and shipped on one row. A cart's CHECKOUT creates it.
+  const waiting = v.union(v.object({ kind: v.literal("waiting") }));
+  const shop = defineSchema({
+    carts: defineTable({ state: v.union(v.object({ kind: v.literal("open") }), v.object({ kind: v.literal("checkedOut") })) }),
+    orders: defineTable({ paymentState: waiting, shippingState: waiting }),
+  });
+  const onOrders = <const N extends "payment" | "shipping">(name: N) =>
+    defineMachine(
+      shop,
+      { name, table: "orders", field: `${name}State`, history: false, events: { cart: { PLACE: {} } }, states: { start: { on: { PLACE: { to: "waiting" } } }, waiting: {} } } as never,
+      {} as never,
+    );
+
+  test.each(["payment", "shipping"] as const)("a `creates` naming %s starts both machines on one row", async (named) => {
+    const orders = { payment: onOrders("payment"), shipping: onOrders("shipping") };
+    const cart = defineMachine(
+      shop,
+      {
+        name: "cart",
+        table: "carts",
+        history: false,
+        callers: { anyone: "" },
+        events: { anyone: { OPEN: {}, CHECKOUT: {} } },
+        states: { start: { on: { OPEN: { to: "open" } } }, open: { on: { CHECKOUT: { to: "checkedOut", effect: "place", creates: { machine: named, event: "PLACE" } } } }, checkedOut: {} },
+      },
+      {
+        callers: { anyone: () => true },
+        effects: {
+          place: async (_ctx, { create }) => {
+            await create(orders[named] as never, {} as never, { type: "PLACE" } as never);
+            return { kind: "checkedOut" as const };
+          },
+        },
+      },
+    );
+    defineMachines(shop, [cart, orders.payment, orders.shipping], builders);
+    const t = convexTest(shop, modules);
+    const id = await created(t.run((ctx) => cart.create(ctx, {}, { type: "OPEN" })));
+    await t.run((ctx) => cart.send(ctx, id, { type: "CHECKOUT" }));
+    expect(await t.run((ctx) => ctx.db.query("orders").collect())).toMatchObject([{ paymentState: { kind: "waiting" }, shippingState: { kind: "waiting" } }]);
+  });
+
+  test("an event the machines take after their start still needs a link to each", () => {
+    // `creates` starts both rows' machines, and sends neither anything later.
+    const events = { events: { cart: { PLACE: {}, VOID: {} } } };
+    const states = { start: { on: { PLACE: { to: "waiting" } } }, waiting: { on: { VOID: {} } } };
+    const [payment, shipping] = ["payment", "shipping"].map((name) =>
+      defineMachine(shop, { name, table: "orders", field: `${name}State`, history: false, ...events, states } as never, {} as never),
+    );
+    const cart = defineMachine(
+      shop,
+      {
+        name: "cart",
+        table: "carts",
+        history: false,
+        callers: { anyone: "" },
+        events: { anyone: { OPEN: {}, CHECKOUT: {} } },
+        states: {
+          start: { on: { OPEN: { to: "open" } } },
+          open: { on: { CHECKOUT: { to: "checkedOut", effect: "place", creates: { machine: "payment", event: "PLACE" }, sends: { machine: "payment", event: "VOID", onRefused: "ignore" } } } },
+          checkedOut: {},
+        },
+      } as never,
+      { callers: { anyone: () => true }, effects: { place: async () => ({ kind: "checkedOut" }) }, links: { "payment.VOID": () => [] } } as never,
+    );
+    const functions = {
+      deliverEvent: makeFunctionReference<"mutation">("x:deliverEvent"),
+      findDueTimers: makeFunctionReference<"query">("x:findDueTimers"),
+      deliverDueTimers: makeFunctionReference<"mutation">("x:deliverDueTimers"),
+    };
+    expect(thrown(() => defineMachines(shop, [cart, payment, shipping], { ...builders, functions: functions as never }))).toContain(
+      "shipping takes VOID from cart, which never sends it.",
+    );
+  });
+});
+
 describe("who may send what", () => {
   test("a role's events need its check, `server` events the internal ctx, and machines' and timers' events can't be sent", async () => {
     const t = initFixtureTest();

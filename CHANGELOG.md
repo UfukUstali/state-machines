@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `creates` can target a table that several machines share. Naming one of
+  them is enough, as one `create` starts them all. Before, the catalog failed
+  to load, saying the creator never sends the others their start event.
 - The lint rules report more of what they already refuse: a destructured
   delivery or `_handler`, a state written through a reassigned variable or a
   `Record` spread beside other keys, and a quoted, self-naming or

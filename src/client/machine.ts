@@ -1798,7 +1798,12 @@ function linkProblems(machines: Manifest[]): string[] {
     for (const { type, from } of machine.events) {
       if (from === "server" || from in machine.callers) continue;
       const sender = byName.get(from);
-      const sent = sender?.transitions.some((item) => [...item.sends, ...item.creates].some((link) => link.machine === machine.name && link.event === type));
+      // `birth` starts every machine on the new row's table, so a `creates` naming any machine on this one's table sends this one the event too.
+      const sent = sender?.transitions.some(
+        (item) =>
+          item.sends.some((link) => link.machine === machine.name && link.event === type) ||
+          item.creates.some((link) => link.event === type && byName.get(link.machine)?.table === machine.table),
+      );
       if (!sender) problems.push(`${machine.name} takes ${type} from "${from}", which isn't a role or a defined machine.`);
       else if (!sent) problems.push(`${machine.name} takes ${type} from ${from}, which never sends it.`);
     }
