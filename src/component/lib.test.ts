@@ -28,6 +28,20 @@ describe("history", () => {
     expect(first.page[0]).toEqual({ kind: "step", event: "ONE", from: "a", to: "b", by: "server", reasons: [], at: expect.any(Number) });
   });
 
+  // README.md tells apps to page history with convex-helpers' usePaginatedQuery, which re-runs a loaded page with its `endCursor`.
+  test("a re-run first page keeps every row only when it's given its endCursor", async () => {
+    const t = convexTest(schema, modules);
+    const read = async (paginationOpts: { numItems: number; cursor: string | null; endCursor?: string }) =>
+      (await t.query(api.lib.list, { machine: "order", subject: "row1", order: "desc", paginationOpts })).page.map((entry) => entry.event);
+    await t.mutation(api.lib.record, { facts: [fact("ONE"), fact("TWO"), fact("THREE")] });
+    const { continueCursor } = await page(t, { order: "desc" });
+    await t.mutation(api.lib.record, { facts: [fact("FOUR")] });
+    expect(await read({ numItems: 2, cursor: continueCursor })).toEqual(["ONE"]);
+    // Without it, TWO falls between the two pages.
+    expect(await read({ numItems: 2, cursor: null })).toEqual(["FOUR", "THREE"]);
+    expect(await read({ numItems: 2, cursor: null, endCursor: continueCursor })).toEqual(["FOUR", "THREE", "TWO"]);
+  });
+
   test("prune deletes what was recorded before `before`, and keeps the rest", async () => {
     const t = convexTest(schema, modules);
     await t.mutation(api.lib.record, { facts: [fact("OLD"), fact("OLDER")] });
