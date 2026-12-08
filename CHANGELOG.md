@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `defineMachines` refuses machines on one table whose start events declare
+  different payloads. Every `create` of such a row failed, or any create
+  that sent the extra field.
+- `defineMachine` refuses `timers` on `states.start`, which were never armed.
+- A `state` or `<name>State` field whose `kind` is typed `v.string()` is a
+  plain field to the types, as it already was at runtime.
 - `creates` can target a table that several machines share. Naming one of
   them is enough, as one `create` starts them all. Before, the catalog failed
   to load, saying the creator never sends the others their start event.

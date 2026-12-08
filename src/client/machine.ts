@@ -139,15 +139,18 @@ type HasData<DM extends DM0, C, K> = [Exclude<keyof Member<DM, C, K>, "kind" | O
  * A table's state fields: `state` or `<name>State`, holding a union tagged
  * with `kind`. `Free` is the catalog's `notMachines`, as "table.field": those
  * are left out, as the app writes them. `-?`, or an optional field adds
- * `undefined` to the list, and a plain table would read as a machine's.
+ * `undefined` to the list, and a plain table would read as a machine's. A
+ * `kind` typed as any `string` isn't a tag, as `stateUnion` wants literals.
  */
 type StateFieldsOf<DM extends DM0, T, Free extends string = never> = T extends TableNamesInDataModel<DM>
   ? {
       [F in keyof DocumentByName<DM, T>]-?: F extends "state" | `${string}State`
         ? `${T}.${F & string}` extends Free
           ? never
-          : DocumentByName<DM, T>[F] extends { kind: string }
-            ? F
+          : DocumentByName<DM, T>[F] extends { kind: infer K extends string }
+            ? string extends K
+              ? never
+              : F
             : never
         : never;
     }[keyof DocumentByName<DM, T>] &
@@ -330,7 +333,13 @@ type Validate<DM extends DM0, C> = {
   table: Is<TableOf<C>, TableNamesInDataModel<DM>, "not a table in the schema">;
   field?: Is<FieldOf<C>, StateFieldsOf<DM, TableOf<C>>, "not `state` or `<name>State` holding a union tagged with `kind`">;
   // `start`, every state in the union, and nothing else.
-  states: { start: { on: OnCheck<DM, C, OnOf<StartOf<C>>, never, "start">; description?: { problem: "start isn't a state: describe its transitions instead" } } } & {
+  states: {
+    start: {
+      on: OnCheck<DM, C, OnOf<StartOf<C>>, never, "start">;
+      description?: { problem: "start isn't a state: describe its transitions instead" };
+      timers?: "start takes no timers: there's no row yet to keep them on";
+    };
+  } & {
     [K in KindOf<DM, C>]: StateCheck<DM, C, K, K extends keyof StatesOf<C> ? StatesOf<C>[K] : Empty>;
   } & { [K in Exclude<keyof StatesOf<C>, KindOf<DM, C> | "start">]: "not a state in the schema's union" };
 };
@@ -519,6 +528,8 @@ const LINK_BUDGET = 100;
 
 const list = <T>(value: T | readonly T[] | undefined): T[] => (value === undefined ? [] : Array.isArray(value) ? [...value] : [value as T]);
 const same = (a: unknown, b: unknown) => compareValues(a as Value, b as Value) === 0;
+// A `JSON.stringify` replacer, so two payloads that list their fields in another order read the same.
+const sortedKeys = (_: string, value: unknown) => (value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort()) : value);
 const tablesOf = (schema: AnySchema) => schema.tables as Record<string, { validator: AnyValidator }>;
 /** A table's indexes, as its TableDefinition lists them: each name and its fields. */
 const indexesOf = (schema: AnySchema, table: string): { indexDescriptor: string; fields: string[] }[] =>
@@ -1282,9 +1293,20 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
     if (!entry.includes(".") || !stateFields(schema).get(table)?.includes(field))
       problems.push(`notMachines has "${entry}", which isn't a state field in the schema: name it "table.field", where the field is \`state\` or \`<name>State\` holding a union tagged with \`kind\`.`);
   }
-  // Machines on one row are born together: by the same events, from the same senders.
-  const starts = ({ manifest }: Runtime) =>
-    [...new Set(manifest.transitions.filter((item) => item.from === "start").map((item) => `${item.event} from ${manifest.events.find((e) => e.type === item.event)?.from}`))]
+  // Machines on one row are born together: by the same events, from the same
+  // senders, with the same payloads, as `birth` checks one event against each.
+  const starts = ({ manifest, rules }: Runtime) =>
+    [
+      ...new Set(
+        manifest.transitions
+          .filter((item) => item.from === "start")
+          .map((item) => {
+            const from = manifest.events.find((e) => e.type === item.event)!.from;
+            const payload = v.object(rules.events[from][item.event]) as unknown as { json: unknown };
+            return `${item.event} from ${from} ${JSON.stringify(payload.json, sortedKeys)}`;
+          }),
+      ),
+    ]
       .sort()
       .join(", ");
   for (const run of runs) {
@@ -1292,7 +1314,7 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
     if (run.catalog) problems.push(`${run.name} is already in a catalog: an app has one, in convex/machines.ts.`);
     const sibling = runs.find((other) => other !== run && other.table === run.table && starts(other) !== starts(run));
     if (sibling)
-      problems.push(`${[run.name, sibling.name].sort().join(" and ")} share ${run.table}, so their starts take the same events, from the same senders.`);
+      problems.push(`${[run.name, sibling.name].sort().join(" and ")} share ${run.table}, so their starts take the same events, from the same senders, with the same payloads.`);
     if (!stateFields(schema).get(run.table)?.includes(run.field)) problems.push(`${run.name}'s ${run.table}.${run.field} isn't a state union in this schema.`);
     for (const role of Object.keys(run.rules.callers ?? {})) if (byName.has(role)) problems.push(`${run.name}'s role "${role}" is also a machine's name.`);
     if (!options.component && run.manifest.history)
@@ -1728,6 +1750,8 @@ function check(rules: Rules, union: AnyValidator, members: Map<string, AnyValida
   }
   if (!rules.states.start?.on) problems.push(`It needs \`states.start\`: the events a row is born by.`);
   if (rules.states.start && "description" in rules.states.start) problems.push(`\`start\` isn't a state, so it has no description: describe its transitions instead.`);
+  // `buildManifest` takes states from the schema's union, so a timer on `start` would never be armed.
+  if (rules.states.start && "timers" in rules.states.start) problems.push(`\`states.start\` has timers, but there's no row yet to keep them on: put them on a state.`);
   const rulesOf = Object.values(rules.states);
   const explained: (Described | undefined)[] = [rules, ...rulesOf, ...rulesOf.flatMap((rule) => [...Object.values(rule.timers ?? {}), ...Object.values(rule.on ?? {}).flatMap((entry) => list<Transition>(entry))])];
   for (const rule of explained)

@@ -1227,7 +1227,7 @@ describe("the checks at definition and in the catalog", () => {
     // Color born by the server's INSTALL, power by anyone's: a public create would throw halfway through the birth.
     const serverColor = defineMachine(schema, { name: "light", table: "lamps", field: "colorState", events: { server: { INSTALL: {} } }, states: { start: { on: { INSTALL: { to: "white" } } }, ...colorStates } }, {});
     expect(thrown(() => defineMachines(schema, [power, serverColor], builders))).toContain(
-      "light and power share lamps, so their starts take the same events, from the same senders.",
+      "light and power share lamps, so their starts take the same events, from the same senders, with the same payloads.",
     );
     // A guarded list is still one start event.
     const listColor = defineMachine(
@@ -1244,6 +1244,47 @@ describe("the checks at definition and in the catalog", () => {
       { callers: { anyone: () => true }, guards: { warmFirst: () => false } },
     );
     expect(thrown(() => defineMachines(schema, [power, listColor], builders))).not.toContain("share lamps");
+  });
+
+  test("machines on one row declare the same payload for each start event, in any field order", () => {
+    const lamp = (name: string, field: "powerState" | "colorState", kind: string, payload: Record<string, ReturnType<typeof v.number>>) =>
+      defineMachine(
+        schema,
+        {
+          name,
+          table: "lamps",
+          field,
+          callers: { anyone: "" },
+          events: { anyone: { INSTALL: payload } },
+          states: { start: { on: { INSTALL: { to: kind } } }, ...(field === "powerState" ? { off: {}, on: {} } : { white: {}, warm: {}, colored: {} }) },
+        } as never,
+        { callers: { anyone: () => true } } as never,
+      );
+    const refusal = "light and mains share lamps, so their starts take the same events, from the same senders, with the same payloads.";
+    const problems = (a: Record<string, ReturnType<typeof v.number>>, b: Record<string, ReturnType<typeof v.number>>) =>
+      thrown(() => defineMachines(schema, [lamp("mains", "powerState", "off", a), lamp("light", "colorState", "white", b)], builders));
+    // One create() event can't pass both: mains refuses `hue`, and light refuses the event without it.
+    expect(problems({}, { hue: v.number() })).toContain(refusal);
+    expect(problems({ hue: v.number(), watts: v.number() }, { watts: v.number(), hue: v.number() })).not.toContain(refusal);
+  });
+
+  test("start takes no timers: there's no row yet to keep them on", () => {
+    expect(
+      thrown(() =>
+        defineMachine(
+          tiny,
+          {
+            name: "thing",
+            table: "things",
+            callers: { anyone: "" },
+            events: { anyone: { MAKE: {} } },
+            // @ts-expect-error start takes no timers
+            states: { start: { timers: { EXPIRE: { at: "lateAt", after: 1_000 } }, on: { MAKE: { to: "gone" } } }, here: {}, gone: {} },
+          },
+          { callers: { anyone: () => true } },
+        ),
+      ),
+    ).toContain("`states.start` has timers");
   });
 
   test("names are plain and not reserved, and a role can't share a machine's name", () => {
@@ -1386,6 +1427,22 @@ describe("state fields that aren't machines yet", () => {
     expect(thrown(() => defineMachines(adopting, [makeThing()], { ...builders, notMachines: [...notMachines, "things.state"] }))).toContain(
       "things.state is in notMachines, but thing is on it: take it off the list.",
     );
+  });
+
+  test("a field whose `kind` is any string is the app's, to the types as at runtime", async () => {
+    const synced = defineSchema({ feeds: defineTable({ syncState: v.object({ kind: v.string() }), jobState: v.union(v.object({ kind: v.string() }), v.object({ kind: v.literal("idle") })) }) });
+    const catalog = defineMachines(synced, [], builders);
+    const t = convexTest(synced, modules);
+    const sync = catalog.mutation({
+      args: {},
+      handler: async (ctx) => {
+        const id = await ctx.db.insert("feeds", { syncState: { kind: "new" }, jobState: { kind: "idle" } });
+        await ctx.db.patch("feeds", id, { syncState: { kind: "synced" } });
+        await ctx.db.replace("feeds", id, { syncState: { kind: "new" }, jobState: { kind: "idle" } });
+        await ctx.db.delete("feeds", id);
+      },
+    });
+    await t.run((ctx) => body(sync, ctx, {}));
   });
 
   test("the catalog's builders write a field on the list, types and runtime, and still guard the machines'", async () => {
