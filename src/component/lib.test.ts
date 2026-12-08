@@ -37,4 +37,11 @@ describe("history", () => {
     expect(await t.mutation(api.lib.prune, { before })).toEqual({ deleted: 2, more: false });
     expect((await page(t)).page.map((entry) => entry.event)).toEqual(["NEW"]);
   });
+
+  test("prune refuses a NaN `before`, which sorts above every time, and keeps every row", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.lib.record, { facts: [fact("ONE"), fact("TWO")] });
+    await expect(t.mutation(api.lib.prune, { before: Date.parse("not a date") })).rejects.toThrow("`before` is NaN");
+    expect((await page(t)).page.map((entry) => entry.event)).toEqual(["ONE", "TWO"]);
+  });
 });

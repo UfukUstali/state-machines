@@ -42,6 +42,8 @@ export const prune = mutation({
   args: { before: v.number() },
   returns: v.object({ deleted: v.number(), more: v.boolean() }),
   handler: async (ctx, { before }) => {
+    // v.number() accepts NaN (`Date.parse` of a bad string), and Convex orders it above every number, so `lt` in the query below would match all history.
+    if (Number.isNaN(before)) throw new Error("`before` is NaN: pass a time in ms.");
     const rows = await ctx.db
       .query("history")
       .withIndex("by_creation_time", (q) => q.lt("_creationTime", before))
