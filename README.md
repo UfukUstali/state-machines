@@ -318,7 +318,10 @@ Those fields are then the app's, as before: the catalog's builders insert, patch
 
 - **Events, by who sends them.** A role (`customer`), `server` (internal code), another machine, or a timer. A role comes with the sentence a refused caller gets, and its check runs before any guard.
 - **Guards** are named in the rules with their "why not", and get a database reader and who's asking. A list of transitions for one event is tried in order: `[1. retriesLeft]`, then `[else]`.
-- **Effects** return the whole next state, typed as the state the transition enters. They can write your tables (the refund), never a machine's state. A transition into a state with no data of its own can leave `effect` out.
+- **Effects** return the whole next state, typed as the state the transition enters. They can write your tables (the refund), never a machine's state, and have no `runMutation` or `runQuery` so a nested call can't step the row out from under them. A transition into a state with no data of its own can leave `effect` out.
+- **Jobs** let a transition, including a `start`, queue background work with `job: "charge"` or `job: ["charge", "notify"]`. After the step and its links succeed, the outermost call runs each declared handler in order, in the same mutation. A refused step or a discarded `ignore` branch contributes no jobs. With the catalog's builders, if a handler throws, the mutation rolls back even if the caller catches the error.
+  - The handler gets the guarded `ctx.db` and can call components with `runMutation` and `runQuery`. Await the enqueue. A nested mutation gets its own context, so keep further machine moves in links or send an event later from the worker's completion callback.
+  - `state` and `next` describe that transition. On `start`, `state` is undefined. The handler reads `row` afresh, so a link may already have moved it on. Check that the work still applies before queuing it. If you use row-level security, the outer mutation needs read access to those rows.
 - **A row is born by an event.** `create(ctx, fields, event)` runs the `start` transition. A transition can also `creates` rows of another machine, as a project's BUILD creates a version. If several machines share that table, name any one of them: one `create` starts them all.
 - **Links** tell another machine about a step, once it's saved. `rollback` means both steps happen or neither does. `ignore` means a refusal over there doesn't undo this step, and history records why. A bug over there fails this step either way, so it gets retried once it's fixed.
 - **Timers** are events the clock sends, at a deadline that's a field of the state: `{ at: "startBy", after: ms }` has the library set it on entering the state, and `{ at: "countBy" }` has the effect write it. Each needs an index on `["state.kind", "state.<at>"]`. Nothing else is kept: no job per row, and nothing to cancel, as leaving the state takes the deadline with it. A transition with no `to` keeps the deadline. One loop delivers them, on the component's own Batch Worker, by calling the app's `findDueTimers` and `deliverDueTimers` (from the catalog's `functions`). A timer fires at or after its deadline, never before, and once. The loop delivers up to 25 rows a run, the most overdue first, so in a burst of thousands due together the last ones can be seconds late. With nothing due it sleeps until the next deadline (at most 7 days at a time), and with no deadline anywhere nothing is scheduled at all.
@@ -339,9 +342,10 @@ Those fields are then the app's, as before: the catalog's builders insert, patch
 //               events: { [role | "server" | machine]: { [EVENT]: payload } }, states: { start: { on }, [kind]: { description?, timers?, on? } } }
 // a timer:    { [EVENT]: { at: "requiredNumberField", after?: ms, description? } }, with `after` the library sets the field on entering the state
 // on:         { [EVENT]: transition | transition[] }, a list tried in order, never empty
-// transition: { to?, guard?, effect?, sends?: [{ machine, event, onRefused: "rollback" | "ignore" }], creates?: { machine, event }, description? }
+// transition: { to?, guard?, effect?, job?: name | name[], sends?: [{ machine, event, onRefused: "rollback" | "ignore" }], creates?: { machine, event }, description? }
 // code:       callers: { [role]: (ctx, { id, row }) => boolean },  guards: { [name]: (ctx, { id, row, state, event, from }) => boolean },
 //             effects: { [name]: async (ctx, { id, row, state, event, from, to, create }) => nextState },
+//             jobs: { [name]: async (ctx, { id, row, state, next, event, from }) => void },
 //             links: { "machine.EVENT": ({ db, id, row, state, next, event }) => id | id[] }
 
 await order.create(ctx, fields, event)       // { id, from: "start", to }, or throws ConvexError({ code, message, reasons })
@@ -374,7 +378,9 @@ drawStateDiagram(manifest, all?), drawLinkedDiagram(manifests), explainTransitio
 - **A wide fan-out.** One step sends 100 links at most. To tell more rows than that, have the effect schedule an internal mutation that sends a server event to one page of rows and schedules the next.
 - **Webhook dedupe.** Keep the provider's event ID once the step is done, as Let's Build It's `projects.report` does, so a retry is dropped and a refused report can run again.
 - **Suspend and restore.** Keep the state to go back to in the suspended state's data, and give the restoring event a guarded list, one guard per state it can return to.
-- **Calling an outside service.** A step is one mutation, so its effect schedules an action, the state says the call is out (`building`), and the action reports back through an internal mutation as a `server` event (Let's Build It's `projects.report`).
+- **Calling an outside service.** For a payment, enter `charging` with a unique `opId`. Have the transition's job await `pool.enqueueAction(ctx, internal.payments.charge, { opId }, { retry: true, context: { id, opId }, onComplete: internal.payments.finish })`. [Workpool](https://www.convex.dev/components/workpool) can retry the action, so use the same `opId` as the provider's idempotency key on every attempt.
+  - Define `finish` with `machines.internalMutation` and `args: vOnCompleteArgs(v.object({ id: v.id("payments"), opId: v.string() }))` so it can send a `server` event. Ignore a late result unless the row is still `charging` with that `opId`. Map the action's return value to `PAID` or `DECLINED` and handle failed and canceled work too.
+  - The charge can go through even if the completion callback fails. Give `charging` a deadline that checks the payment with the provider before deciding what to do next.
 - **Two independent things on one row.** Give each its own machine on its own field (`paymentState`, `fulfillmentState`), both born by the same event. Each draws its own diagram.
 
 ## FAQ
