@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { color, guest, HEARTBEAT_MS, job, kit, KIT_MS, machines, MAX_RUN_MS, part, ping, poll, power, probe, room, tester, TICK_MS } from "./fixtures/machines.fixture.js";
 import * as fixture from "./fixtures/machines.fixture.js";
 import schema from "./fixtures/schema.fixture.js";
-import { defineMachine, defineMachines, deliverEventArgs, listMissingDescriptions, type AppCtx } from "./machine.js";
+import { defineMachine, defineMachines, deliverEventArgs, listMissingDescriptions, type AppCtx, type GuardedDb } from "./machine.js";
 import { drawLinkedDiagram, drawStateDiagram, explainTransitions, formatDuration } from "./mermaid.js";
 import { advanceTime, getInternalCtx, components, listHistoryOf, initFixtureTest, modules } from "./setup.test.js";
 
@@ -2110,5 +2110,206 @@ describe("jobs", () => {
         { callers: { anyone: () => true } },
       ),
     ).toThrow();
+  });
+});
+
+describe("middleware primitives: runMutation, runInternalMutation, runInternalQuery", () => {
+  test("composes with triggers before guarding, preserves custom ctx properties before and after, and enforces the write guard", async () => {
+    const plain = defineSchema({
+      things: defineTable({
+        label: v.string(),
+        state: v.union(v.object({ kind: v.literal("here") }), v.object({ kind: v.literal("gone") })),
+      }),
+    });
+    type PlainDM = DataModelFromSchemaDefinition<typeof plain>;
+    type LogCtx = { log: (entry: string) => void };
+    const seen: string[] = [];
+    const logs: string[] = [];
+    const triggers = new Triggers<PlainDM>();
+    triggers.register("things", async (_ctx, change) => {
+      seen.push(`${change.operation} ${change.newDoc?.label}:${change.newDoc?.state.kind}`);
+    });
+    const thing = defineMachine(
+      plain,
+      {
+        name: "thing",
+        table: "things",
+        history: false,
+        callers: { anyone: "" },
+        events: { anyone: { MAKE: {}, DROP: {} } },
+        states: { start: { on: { MAKE: { to: "here" } } }, here: { on: { DROP: { to: "gone" } } }, gone: {} },
+      },
+      { callers: { anyone: () => true } },
+    );
+    const catalog = defineMachines(plain, [thing]);
+    const t = convexTest(plain, modules);
+
+    const writeError = await t.run(async (rawCtx) => {
+      // Onion order: custom log ctx -> triggers.wrapDB -> machines.runMutation -> inner custom prop -> handler.
+      const withLog: typeof rawCtx & LogCtx = { ...rawCtx, log: (entry) => logs.push(entry) };
+      const withTriggers = triggers.wrapDB(withLog);
+      return await catalog.runMutation(withTriggers, async (guarded) => {
+        const db: GuardedDb<PlainDM> = guarded.db;
+        guarded.log("before-create");
+        const enriched = { ...guarded, requestId: "req-1" };
+        const { id } = await thing.create(enriched, { label: "v1" }, { type: "MAKE" });
+        await db.patch("things", id, { label: "v2" });
+        await thing.send(enriched, id, { type: "DROP" });
+        enriched.log(`after-drop:${enriched.requestId}`);
+        // @ts-expect-error things.state belongs to a machine
+        const patchErr = await codeOf(enriched.db.patch("things", id, { state: { kind: "here" } }));
+        // @ts-expect-error things rows hold a machine's state
+        const deleteErr = await codeOf(enriched.db.delete("things", id));
+        return { patchErr, deleteErr };
+      });
+    });
+
+    expect(writeError).toEqual({ patchErr: "STATE_WRITE_OUTSIDE_MACHINE", deleteErr: "STATE_WRITE_OUTSIDE_MACHINE" });
+    expect(seen).toEqual(["insert v1:here", "update v2:here", "update v2:gone"]);
+    expect(logs).toEqual(["before-create", "after-drop:req-1"]);
+  });
+
+  test("runMutation refuses internal operations with INTERNAL_ONLY; runInternalMutation and runInternalQuery attach InternalCtx and preserve custom properties", async () => {
+    const t = initFixtureTest();
+    const id = await created(t.withIdentity(MIA).run((ctx) => job.create(ctx, { owner: "mia" }, { type: "SUBMIT" })));
+
+    // Public runMutation: compile error and runtime INTERNAL_ONLY for server events, purge, survey, and operator queries.
+    const publicErrors = await t.run((ctx) =>
+      machines.runMutation({ ...ctx, trace: "pub-1" }, async (guarded) => {
+        const trace: string = guarded.trace;
+        // @ts-expect-error server events need InternalCtx
+        const sendErr = await codeOf(job.send(guarded, id, { type: "START" }));
+        // @ts-expect-error purge needs InternalCtx
+        const purgeErr = await codeOf(job.purge(guarded, id, { force: true }));
+        // @ts-expect-error survey needs InternalCtx
+        const surveyErr = await codeOf(job.survey(guarded, id));
+        // @ts-expect-error listFailingTimers needs InternalCtx
+        const failingErr = await codeOf(machines.listFailingTimers(guarded));
+        return { trace, sendErr, purgeErr, surveyErr, failingErr };
+      }),
+    );
+    expect(publicErrors).toEqual({
+      trace: "pub-1",
+      sendErr: "INTERNAL_ONLY",
+      purgeErr: "INTERNAL_ONLY",
+      surveyErr: "INTERNAL_ONLY",
+      failingErr: "INTERNAL_ONLY",
+    });
+
+    // runInternalQuery: attaches InternalCtx and preserves custom properties before and after.
+    const queryResult = await t.run((ctx) =>
+      machines.runInternalQuery({ ...ctx, trace: "qry-1" }, async (internalCtx) => {
+        const enriched = { ...internalCtx, viewer: "ops" };
+        const surveyed = await job.survey(enriched, id);
+        const failingTimers = await machines.listFailingTimers(enriched);
+        return { trace: enriched.trace, viewer: enriched.viewer, kind: surveyed?.kind, failingCount: failingTimers.length };
+      }),
+    );
+    expect(queryResult).toEqual({ trace: "qry-1", viewer: "ops", kind: "queued", failingCount: 0 });
+
+    // runInternalMutation: attaches InternalCtx, enforces write guard, and preserves custom properties.
+    const internalResult = await t.run((ctx) =>
+      machines.runInternalMutation({ ...ctx, trace: "int-1" }, async (internalCtx) => {
+        const enriched = { ...internalCtx, actor: "worker" };
+        const started = await job.send(enriched, id, { type: "START" });
+        // @ts-expect-error jobs.state belongs to a machine even inside runInternalMutation
+        const guardErr = await codeOf(enriched.db.patch("jobs", id, { state: { kind: "queued" } }));
+        await job.send(enriched, id, { type: "FINISH" });
+        await job.purge(enriched, id);
+        return { trace: enriched.trace, actor: enriched.actor, startedTo: started.to, guardErr };
+      }),
+    );
+    expect(internalResult).toEqual({ trace: "int-1", actor: "worker", startedTo: "running", guardErr: "STATE_WRITE_OUTSIDE_MACHINE" });
+    expect(await t.run((ctx) => ctx.db.get("jobs", id))).toBeNull();
+  });
+
+  test("post-write failures roll back even when caught inside runMutation and runInternalMutation; caught pre-write refusals commit earlier writes", async () => {
+    const t = initFixtureTest();
+    const [testerId] = await makeTesters(t, 1);
+    const jobId = await created(t.withIdentity(MIA).run((ctx) => job.create(ctx, { owner: "mia" }, { type: "SUBMIT" })));
+
+    vi.spyOn(probe, "poke").mockImplementation(async (ctx) => {
+      await (ctx as Ctx).db.insert("ledger", { note: "half-written by effect" });
+      throw new Error("boom after write");
+    });
+
+    // Public runMutation: caught post-write failure still throws and rolls back the whole transaction.
+    await expect(
+      t.run((ctx) =>
+        machines.runMutation(ctx, async (guarded) => {
+          await guarded.db.insert("ledger", { note: "earlier public write" });
+          try {
+            await tester.send(guarded, testerId, { type: "POKE" });
+            return "unexpected";
+          } catch {
+            return "swallowed";
+          }
+        }),
+      ),
+    ).rejects.toThrow("boom after write");
+    expect(await ledger(t)).toEqual([]);
+    expect(await testerState(t, testerId)).toMatchObject({ kind: "idle", n: 0 });
+
+    // Internal runInternalMutation: same rollback guarantee when caught.
+    await expect(
+      t.run((ctx) =>
+        machines.runInternalMutation(ctx, async (internalCtx) => {
+          await internalCtx.db.insert("ledger", { note: "earlier internal write" });
+          try {
+            await tester.send(internalCtx, testerId, { type: "POKE" });
+            return "unexpected";
+          } catch {
+            return "swallowed";
+          }
+        }),
+      ),
+    ).rejects.toThrow("boom after write");
+    expect(await ledger(t)).toEqual([]);
+    expect(await testerState(t, testerId)).toMatchObject({ kind: "idle", n: 0 });
+
+    // Caught pre-write refusal inside runMutation leaves earlier writes intact.
+    const caughtRefusal = await t.withIdentity({ subject: "sam" }).run((ctx) =>
+      machines.runMutation(ctx, async (guarded) => {
+        await guarded.db.insert("ledger", { note: "kept after pre-write refusal" });
+        try {
+          await job.send(guarded, jobId, { type: "CANCEL" });
+          return "unexpected";
+        } catch (error) {
+          return error instanceof ConvexError ? (error.data as { code: string }).code : String(error);
+        }
+      }),
+    );
+    expect(caughtRefusal).toBe("NOT_ALLOWED");
+    expect(await ledger(t)).toEqual(["kept after pre-write refusal"]);
+  });
+
+  test("wrapping ctx.db after runMutation or runInternalMutation rejects with WRAPPED_DB before writing", async () => {
+    const t = initFixtureTest();
+    const [id] = await makeTesters(t, 1);
+    const triggers = new Triggers<DataModelFromSchemaDefinition<typeof schema>>();
+    triggers.register("testers", async () => {});
+
+    vi.spyOn(probe, "poke").mockImplementation(async (ctx, args) => {
+      await (ctx as Ctx).db.insert("ledger", { note: "should never write" });
+      return { ...args.state, n: args.state.n + 1 };
+    });
+
+    const publicErr = await t.run((ctx) =>
+      machines.runMutation(ctx, async (guarded) => {
+        const wrappedAfter = triggers.wrapDB(guarded as never);
+        return await codeOf(tester.send(wrappedAfter, id, { type: "POKE" }));
+      }),
+    );
+    expect(publicErr).toBe("WRAPPED_DB");
+    expect(await ledger(t)).toEqual([]);
+
+    const internalErr = await t.run((ctx) =>
+      machines.runInternalMutation(ctx, async (internalCtx) => {
+        const wrappedAfter = { ...internalCtx, db: wrapDatabaseWriter({}, internalCtx.db as never, {}) };
+        return await codeOf(tester.purge(wrappedAfter, id, { force: true }));
+      }),
+    );
+    expect(internalErr).toBe("WRAPPED_DB");
+    expect(await t.run((ctx) => ctx.db.get("testers", id))).not.toBeNull();
   });
 });

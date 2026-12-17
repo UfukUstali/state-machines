@@ -366,7 +366,7 @@ type Refused<DM extends DM0, T, Advice extends string, Free extends string> = [S
  * deleting its row, is a compile error and a runtime one. `Free`: the
  * catalog's `notMachines`, which the app writes like any other field.
  */
-type GuardedDb<DM extends DM0, Free extends string = never> = Omit<GenericDatabaseWriter<DM>, "insert" | "patch" | "replace" | "delete"> & {
+export type GuardedDb<DM extends DM0, Free extends string = never> = Omit<GenericDatabaseWriter<DM>, "insert" | "patch" | "replace" | "delete"> & {
   insert<T extends TableNamesInDataModel<DM>>(
     table: Refused<DM, T, "create them with the machine's create()", Free>,
     value: WithoutSystemFields<DocumentByName<DM, T>>,
@@ -1497,20 +1497,42 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
     }
     return { status: result.status, reasons: [], budget: shared.budget };
   }
+  type MutationInputCtx = Omit<GenericMutationCtx<DM>, "db"> & { db: GenericDatabaseWriter<DM> | GuardedDb<DM, Free> };
+
+  // Prepares the guarded db, guard marker, any extra brand, and the post-step
+  // failure check shared by the catalog's builders and middleware primitives.
+  const prepareMutation = <Extra extends object>(ctx: { db: unknown }, extra: Extra) => {
+    const db = raw(ctx);
+    return {
+      ctx: { db: guardDb(db, owned) as unknown as GuardedDb<DM, Free>, ...({ [GUARDED]: true } as object), ...extra },
+      checkFailure: () => {
+        if (failures.has(db)) throw failures.get(db);
+      },
+    };
+  };
+
   // The app's mutation builders (convex-helpers' customMutation): a guarded
   // db, and after the handler returns, a machine step that threw once it had
   // begun writing fails the mutation, even if the handler caught it. Only
   // the internal ones add the brand, and nothing else here exposes it.
   const builder = <Extra extends object>(extra: Extra) => ({
     args: {},
-    input: (ctx: GenericMutationCtx<DM>) => ({
-      ctx: { db: guardDb(raw(ctx), owned) as unknown as GuardedDb<DM, Free>, ...({ [GUARDED]: true } as object), ...extra },
-      args: {},
-      onSuccess: () => {
-        if (failures.has(raw(ctx))) throw failures.get(raw(ctx));
-      },
-    }),
+    input: (ctx: GenericMutationCtx<DM>) => {
+      const prepared = prepareMutation(ctx, extra);
+      return { ctx: prepared.ctx, args: {}, onSuccess: prepared.checkFailure };
+    },
   });
+
+  async function runPrepared<Ctx extends MutationInputCtx, Extra extends object, R>(
+    ctx: Ctx,
+    extra: Extra,
+    fn: (ctx: Omit<Ctx, "db"> & { db: GuardedDb<DM, Free> } & Extra) => R,
+  ): Promise<Awaited<R>> {
+    const { ctx: patch, checkFailure } = prepareMutation(ctx, extra);
+    const result = await fn({ ...ctx, ...patch } as unknown as Omit<Ctx, "db"> & { db: GuardedDb<DM, Free> } & Extra);
+    checkFailure();
+    return result;
+  }
 
   // Convex's generic builders are what an app's _generated/server re-exports, typed by its schema.
   const mutation = customMutation(options.mutation ?? (mutationGeneric as MutationBuilder<DM, "public">), builder({}));
@@ -1701,6 +1723,40 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
     internalMutation,
     /** The app's `internalQuery`: the internal brand on a query's ctx, so a page can watch `listFailingTimers` live. A query can't write, so its db isn't guarded. */
     internalQuery,
+    /**
+     * Middleware primitive for public mutations: wraps `ctx.db` over whatever
+     * wrapper ran before it (such as `triggers.wrapDB`), preserves custom
+     * `ctx` properties, runs `fn`, and rethrows any remembered post-write
+     * machine failure even if `fn` caught it.
+     */
+    runMutation<Ctx extends MutationInputCtx, R>(
+      ctx: Ctx,
+      fn: (ctx: Omit<Ctx, "db"> & { db: GuardedDb<DM, Free> }) => R,
+    ): Promise<Awaited<R>> {
+      return runPrepared(ctx, {}, fn);
+    },
+    /**
+     * Middleware primitive for internal mutations: same as `runMutation`, plus
+     * attaches `InternalCtx` so `fn` may send `server` events, purge, and call
+     * operator functions.
+     */
+    runInternalMutation<Ctx extends MutationInputCtx, R>(
+      ctx: Ctx,
+      fn: (ctx: Omit<Ctx, "db"> & { db: GuardedDb<DM, Free> } & InternalCtx) => R,
+    ): Promise<Awaited<R>> {
+      return runPrepared(ctx, { [INTERNAL]: true } as InternalCtx, fn);
+    },
+    /**
+     * Middleware primitive for internal queries: attaches `InternalCtx` while
+     * preserving custom `ctx` properties. A query can't write, so its db isn't
+     * guarded.
+     */
+    async runInternalQuery<Ctx extends GenericQueryCtx<DM>, R>(
+      ctx: Ctx,
+      fn: (ctx: Ctx & InternalCtx) => R,
+    ): Promise<Awaited<R>> {
+      return await fn({ ...ctx, [INTERNAL]: true } as Ctx & InternalCtx);
+    },
     ...handlers,
     /**
      * The catalog's functions, registered, for convex/machines.ts to export:
