@@ -400,6 +400,36 @@ export type AppCtx<DM extends DM0, Free extends string = never> = Omit<GenericMu
  * and `runQuery` so it can call Convex components (Workpool, Workflow, Resend).
  */
 export type JobCtx<DM extends DM0, Free extends string = never> = Omit<GenericMutationCtx<DM>, "db"> & { db: GuardedDb<DM, Free> };
+/**
+ * The ctx `onTransition` gets once the outermost step (and its links and jobs)
+ * succeed: a read-only `db`, `auth`, `runQuery`, and any extra properties
+ * carried on the outer mutation's `ctx` (`runMutation`, `scheduler`, and
+ * internal/guard symbols are stripped at runtime).
+ */
+export type TransitionCtx<DM extends DM0 = DM0> = {
+  db: GenericDatabaseReader<DM>;
+  auth: Auth;
+  runQuery: GenericQueryCtx<DM>["runQuery"];
+  runMutation?: never;
+  scheduler?: never;
+} & Record<string, unknown>;
+/**
+ * One committed transition, passed to `defineMachines`'s `onTransition` hook
+ * once the outermost step, its links, and its jobs succeed.
+ */
+export type TransitionInfo = {
+  machine: string;
+  table: string;
+  id: string;
+  event: string;
+  from: string;
+  to: string;
+  by: string;
+  state: Readonly<Record<string, unknown> & { kind: string }> | undefined;
+  next: Readonly<Record<string, unknown> & { kind: string }>;
+  isFinal: boolean;
+  created: boolean;
+};
 
 // ---------------------------------------------------------- The machine
 
@@ -574,6 +604,13 @@ function unwrapped(ctx: { db: unknown }) {
 const reader = (db: Db) =>
   ({ get: db.get.bind(db), query: db.query.bind(db), normalizeId: db.normalizeId.bind(db), system: db.system }) as unknown as GenericDatabaseReader<DM0>;
 const guardCtx = (ctx: { db: unknown; auth: unknown }) => ({ db: reader(raw(ctx)), auth: ctx.auth });
+const transitionCtx = (ctx: AnyCtx): TransitionCtx => {
+  const { db: _db, runMutation: _runMutation, scheduler: _scheduler, [INTERNAL]: _internal, [GUARDED]: _guarded, ...rest } = ctx as unknown as Loose & {
+    [INTERNAL]?: unknown;
+    [GUARDED]?: unknown;
+  };
+  return { ...rest, db: reader(raw(ctx)), auth: ctx.auth, runQuery: ctx.runQuery } as TransitionCtx;
+};
 
 // Callers, guards, effects and links get frozen copies of the row, the state
 // and the event, so `state.n++` throws instead of changing the snapshot the
@@ -600,14 +637,29 @@ const remember = (db: object, error: unknown) => {
 // `ignore` link sub-transaction can hand its committed jobs back to the caller.
 // `next` is omitted when identical to `state` (stay-put with no data change).
 type QueuedJobs = { machine: string; jobs: string[]; id: string; state?: State; next?: State; event: Event; from?: { machine: string; id: string } };
-// What a call shares with the links, creates and jobs it runs: the link budget left, whether it has begun writing, and its deferred jobs.
-type Run = { budget: number; wrote: boolean; jobs: QueuedJobs[] };
+// One committed transition for `onTransition`, serializable as a Convex Value so an
+// `ignore` link sub-transaction can hand its committed transitions back to the caller.
+type QueuedTransition = {
+  machine: string;
+  table: string;
+  id: string;
+  event: string;
+  from: string;
+  to: string;
+  by: string;
+  state?: State;
+  next: State;
+  isFinal: boolean;
+  created: boolean;
+};
+// What a call shares with the links, creates, jobs and transitions it runs: the link budget left, whether it has begun writing, its deferred jobs, and its committed transitions.
+type Run = { budget: number; wrote: boolean; jobs: QueuedJobs[]; transitions: QueuedTransition[] };
 async function exclusive<T>(ctx: { db: unknown }, go: (run: Run) => Promise<T>, budget = LINK_BUDGET): Promise<T> {
   unwrapped(ctx);
   const db = raw(ctx);
   if (busy.has(db)) fail("CONCURRENT_SEND", "A machine step is already running on this ctx. Await each send in turn, and tell other machines from a transition's `sends`.");
   busy.add(db);
-  const run: Run = { budget, wrote: false, jobs: [] };
+  const run: Run = { budget, wrote: false, jobs: [], transitions: [] };
   try {
     return await go(run);
   } catch (error) {
@@ -677,7 +729,7 @@ export const deliverEventArgs = {
   link: v.optional(v.object({ machine: v.string(), id: v.string(), depth: v.number(), budget: v.number(), loop: v.optional(v.boolean()) })),
 };
 type DeliveryArgs = ObjectType<typeof deliverEventArgs>;
-type Delivered = { status: "done" | "rejected" | "skipped"; reasons: string[]; budget: number; jobs?: QueuedJobs[] };
+type Delivered = { status: "done" | "rejected" | "skipped"; reasons: string[]; budget: number; jobs?: QueuedJobs[]; transitions?: QueuedTransition[] };
 type DeliveryRef = FunctionReference<"mutation", "internal", DeliveryArgs, Delivered>;
 
 // ------------------------------------------------------ Deadline timers
@@ -817,7 +869,8 @@ function runtimeOf(machine: unknown): Runtime {
   if (!run) throw new Error("That isn't a machine: pass what defineMachine returned.");
   return run;
 }
-type Catalog = { machines: Map<string, Runtime>; owned: Map<string, string[]>; deliverEvent?: DeliveryRef; component?: ComponentApi; timers?: TimerRefs };
+type OnTransition = (ctx: TransitionCtx, info: TransitionInfo) => void | Promise<void>;
+type Catalog = { machines: Map<string, Runtime>; owned: Map<string, string[]>; deliverEvent?: DeliveryRef; component?: ComponentApi; timers?: TimerRefs; onTransition?: OnTransition };
 function catalogOf(run: Runtime): Catalog {
   if (!run.catalog)
     throw new Error(`${run.name} isn't in a catalog: add it to defineMachines, or import convex/machines (or convex/functions) in this file so the catalog loads.`);
@@ -857,6 +910,30 @@ async function flushJobs(ctx: AnyCtx, catalog: Catalog, shared: Run) {
   for (const item of shared.jobs) await catalog.machines.get(item.machine)!.runJobs(ctx, item);
 }
 
+/** Runs `onTransition` for every committed transition in the step and its committed links, once at the outermost mutation after links and jobs succeed. */
+async function flushTransitions(ctx: AnyCtx, catalog: Catalog, shared: Run) {
+  const hook = catalog.onTransition;
+  if (!hook || !shared.transitions.length) return;
+  const own = transitionCtx(ctx);
+  for (const item of shared.transitions)
+    await hook(
+      own,
+      Object.freeze({
+        machine: item.machine,
+        table: item.table,
+        id: item.id,
+        event: item.event,
+        from: item.from,
+        to: item.to,
+        by: item.by,
+        state: item.state ? snapshot(item.state) : undefined,
+        next: snapshot(item.next),
+        isFinal: item.isFinal,
+        created: item.created,
+      }),
+    );
+}
+
 // A fixed sentence when it fails: the validator's own message quotes the value, which may be a stored one.
 function checked(validator: AnyValidator, value: unknown, db: Db, code: ErrorCode, message: string) {
   try {
@@ -887,6 +964,7 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
   check(rules, union!, members, manifest, code);
   // The deadlines the library owns: each `at` timer with an `after`, by state.
   const ownedDeadlines = new Map(manifest.states.map((state) => [state.kind, state.timers.filter((timer) => timer.at !== undefined && timer.after !== undefined)]));
+  const finalStates = new Set(manifest.states.filter((state) => state.final).map((state) => state.kind));
 
   const roles = Object.keys(rules.callers ?? {});
   const groupOf = new Map(manifest.events.map((event) => [event.type, event.from]));
@@ -1050,6 +1128,7 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
         });
         step.run.budget = result.budget;
         if (result.status === "done" && result.jobs?.length) step.run.jobs.push(...result.jobs);
+        if (result.status === "done" && result.transitions?.length) step.run.transitions.push(...result.transitions);
         if (result.status === "rejected") ignored.push(`${send.machine} ${targetId} refused ${send.event}: ${result.reasons.join(" ")}`);
       }
     }
@@ -1199,6 +1278,24 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
     });
   }
 
+  function queueTransition(shared: Run, id: string, before: State | undefined, next: State, event: Event, by: By) {
+    if (!catalogOf(runtime).onTransition) return;
+    const cleanBefore = before ? snapshot(before) : undefined;
+    shared.transitions.push({
+      machine: name,
+      table,
+      id,
+      event: event.type,
+      from: before ? before.kind : "start",
+      to: next.kind,
+      by: byText(by),
+      ...(cleanBefore ? { state: cleanBefore } : {}),
+      next: snapshot(next),
+      isFinal: finalStates.has(next.kind),
+      created: before === undefined,
+    });
+  }
+
   const runtime: Runtime = {
     ...{ name, table, field, rules, manifest, record, survey, operator },
 
@@ -1223,6 +1320,7 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
       await wake(ctx, catalogOf(runtime), setDeadlines(stored, next));
       await record(ctx, { subject: id, kind: "step", event: event.type, from: state.kind, to: next.kind, by, reasons: [] });
       queueJobs(step.run, id, stored, next, transition, args.event, by);
+      queueTransition(step.run, id, stored, next, args.event, by);
       await deliver(ctx, id, state, next, transition, args.event, by, step);
       // Where the row is now: a link back to it may have moved it on.
       const now = transition.sends.length ? (((await db.get(id as GenericId<string>)) as Loose)[field] as State) : next;
@@ -1240,6 +1338,7 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
       await wake(ctx, catalogOf(runtime), setDeadlines(null, state));
       await record(ctx, { subject: id, kind: "step", event: event.type, from: "start", to: state.kind, by, reasons: [] });
       queueJobs(shared, id, undefined, state, transition, event, by);
+      queueTransition(shared, id, undefined, state, event, by);
     },
     async runJobs(ctx: AnyCtx, item: QueuedJobs) {
       const db = raw(ctx);
@@ -1276,7 +1375,10 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
       const catalog = catalogOf(runtime);
       const result = await exclusive(ctx, async (shared) => {
         const created = await birth(ctx, runtime, fields, event, sender(event, ctx), shared);
-        if (created.status === "done") await flushJobs(ctx, catalog, shared);
+        if (created.status === "done") {
+          await flushJobs(ctx, catalog, shared);
+          await flushTransitions(ctx, catalog, shared);
+        }
         return created;
       });
       if (result.status === "rejected") throwRefused(result);
@@ -1287,7 +1389,10 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
       const catalog = catalogOf(runtime);
       return await exclusive(ctx, async (shared) => {
         const created = await birth(ctx, runtime, fields, event, sender(event, ctx), shared);
-        if (created.status === "done") await flushJobs(ctx, catalog, shared);
+        if (created.status === "done") {
+          await flushJobs(ctx, catalog, shared);
+          await flushTransitions(ctx, catalog, shared);
+        }
         return created;
       });
     },
@@ -1295,7 +1400,10 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
       const catalog = catalogOf(runtime);
       const result = await exclusive(ctx, async (shared) => {
         const sent = await runtime.apply(ctx, id, event, sender(event, ctx), { id, depth: 0, run: shared });
-        if (sent.status === "done") await flushJobs(ctx, catalog, shared);
+        if (sent.status === "done") {
+          await flushJobs(ctx, catalog, shared);
+          await flushTransitions(ctx, catalog, shared);
+        }
         return sent;
       });
       if (result.status === "rejected") throwRefused(result);
@@ -1306,7 +1414,10 @@ export function defineMachine<Schema extends AnySchema, const C extends Rules>(
       const catalog = catalogOf(runtime);
       return await exclusive(ctx, async (shared) => {
         const sent = await runtime.apply(ctx, id, event, sender(event, ctx), { id, depth: 0, run: shared });
-        if (sent.status === "done") await flushJobs(ctx, catalog, shared);
+        if (sent.status === "done") {
+          await flushJobs(ctx, catalog, shared);
+          await flushTransitions(ctx, catalog, shared);
+        }
         return sent;
       });
     },
@@ -1372,6 +1483,8 @@ const FUNCTIONS_LINE = "export const { deliverEvent, findDueTimers, deliverDueTi
  * `components.stateMachines`. `notMachines` lists state fields that aren't
  * machines yet, as "table.field": the app writes them like any other field,
  * and nothing checks them, until a machine takes one and it comes off the list.
+ * `onTransition` runs once per committed transition at the outermost step,
+ * after its links and jobs succeed, with a read-only `ctx` for telemetry.
  */
 export function defineMachines<Schema extends AnySchema, const Free extends StatePaths<DataModelFromSchemaDefinition<Schema>> = never>(
   schema: Schema,
@@ -1383,6 +1496,7 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
     functions?: CatalogFunctions;
     component?: ComponentApi;
     notMachines?: readonly Free[];
+    onTransition?: (ctx: TransitionCtx<DataModelFromSchemaDefinition<Schema>>, info: TransitionInfo) => void | Promise<void>;
   } = {},
 ) {
   type DM = DataModelFromSchemaDefinition<Schema>;
@@ -1463,7 +1577,14 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
   }
   if (problems.length) throw new Error(`defineMachines:\n- ${[...new Set(problems)].join("\n- ")}`);
   const refs = options.functions;
-  const catalog: Catalog = { machines: byName, owned, deliverEvent: refs?.deliverEvent, component: options.component, timers: refs && { work: refs.findDueTimers, run: refs.deliverDueTimers } };
+  const catalog: Catalog = {
+    machines: byName,
+    owned,
+    deliverEvent: refs?.deliverEvent,
+    component: options.component,
+    timers: refs && { work: refs.findDueTimers, run: refs.deliverDueTimers },
+    onTransition: options.onTransition as OnTransition | undefined,
+  };
   for (const run of runs) run.catalog = catalog;
   const machineOf = (name: string) => {
     const run = byName.get(name);
@@ -1495,6 +1616,7 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
       // A job can put the row back on an expired deadline.
       await checkDue();
     }
+    await flushTransitions(ctx, catalog, shared);
     return { status: result.status, reasons: [], budget: shared.budget };
   }
   // The app's mutation builders (convex-helpers' customMutation): a guarded
@@ -1549,6 +1671,7 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
               reasons: result.status === "rejected" ? result.reasons : [],
               budget: shared.budget,
               ...(result.status === "done" && shared.jobs.length ? { jobs: shared.jobs } : {}),
+              ...(result.status === "done" && shared.transitions.length ? { transitions: shared.transitions } : {}),
             };
           } catch (error) {
             // A refusal goes back with the budget its branch left. A bug the step remembered can't pass for one.
@@ -1754,13 +1877,19 @@ export function defineMachines<Schema extends AnySchema, const Free extends Stat
             send: (ctx, id, event) =>
               exclusive(ctx, async (shared) => {
                 const sent = await run.apply(ctx as unknown as AnyCtx, id, event, run.operator(event), { id, depth: 0, run: shared });
-                if (sent.status === "done") await flushJobs(ctx as unknown as AnyCtx, catalog, shared);
+                if (sent.status === "done") {
+                  await flushJobs(ctx as unknown as AnyCtx, catalog, shared);
+                  await flushTransitions(ctx as unknown as AnyCtx, catalog, shared);
+                }
                 return sent;
               }),
             create: (ctx, fields, event) =>
               exclusive(ctx, async (shared) => {
                 const created = await birth(ctx as unknown as AnyCtx, run, fields, event, run.operator(event), shared);
-                if (created.status === "done") await flushJobs(ctx as unknown as AnyCtx, catalog, shared);
+                if (created.status === "done") {
+                  await flushJobs(ctx as unknown as AnyCtx, catalog, shared);
+                  await flushTransitions(ctx as unknown as AnyCtx, catalog, shared);
+                }
                 return created;
               }),
           })),
